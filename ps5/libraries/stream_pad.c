@@ -42,9 +42,14 @@ static const struct {
 #define HOLD_US 600000u
 #define TAP_US 100000u
 
-static stream_hand g_hands[2][2]; /* [the one in use][hand] */
-static uint32_t g_current;
-static int g_valid[2];
+/* Written by the network thread, read by the game's: see stream_publish. */
+typedef struct {
+    stream_hand hand[2];
+    int valid[2];
+} pad_sample;
+_Static_assert(sizeof(pad_sample) % 4 == 0, "pad_sample");
+static stream_pass g_pass;
+static uint32_t g_copies[STREAM_COPIES(pad_sample)];
 static uint64_t g_received, g_menu_since, g_tap_until;
 static int g_pressed_grip[2], g_pressed_trigger[2];
 
@@ -92,9 +97,9 @@ static void to_body(const float q[4], const float v[3], float out[3])
 void pad_receive(const avr_state *state, uint64_t now)
 {
     static const float gravity[3] = {0.0f, 1.0f, 0.0f};
-    uint32_t next = !g_current;
+    pad_sample next;
     for (int hand = 0; hand < 2; hand++) {
-        stream_hand *out = &g_hands[next][hand];
+        stream_hand *out = &next.hand[hand];
         memset(out, 0, sizeof(*out));
         for (size_t i = 0; i < sizeof(g_map) / sizeof(*g_map); i++) {
             if (g_map[i].hand != hand)
@@ -119,9 +124,9 @@ void pad_receive(const avr_state *state, uint64_t now)
         out->trigger = level(state->trigger[hand]);
         out->grip = level(state->grip[hand]);
         const avr_pose *pose = &state->hand[hand];
-        g_valid[hand] = (pose->flags & AVR_POSE_VALID) && usable(pose->orientation, 4) &&
-                        usable(pose->angular_velocity, 3);
-        if (!g_valid[hand])
+        next.valid[hand] = (pose->flags & AVR_POSE_VALID) && usable(pose->orientation, 4) &&
+                           usable(pose->angular_velocity, 3);
+        if (!next.valid[hand])
             continue;
         for (int i = 0; i < 4; i++)
             out->orientation[i] = pose->orientation[i];
@@ -133,18 +138,18 @@ void pad_receive(const avr_state *state, uint64_t now)
         if (!g_menu_since)
             g_menu_since = now;
         if (now - g_menu_since >= HOLD_US)
-            g_hands[next][0].buttons |= PAD_CREATE;
+            next.hand[0].buttons |= PAD_CREATE;
     } else if (g_menu_since) {
         if (now - g_menu_since < HOLD_US)
             g_tap_until = now + TAP_US;
         g_menu_since = 0;
     }
     if (now < g_tap_until || state->buttons & AVR_BUTTON_OPTIONS)
-        g_hands[next][1].buttons |= PAD_OPTIONS;
+        next.hand[1].buttons |= PAD_OPTIONS;
     if (state->buttons & AVR_BUTTON_CREATE)
-        g_hands[next][0].buttons |= PAD_CREATE;
+        next.hand[0].buttons |= PAD_CREATE;
 
-    __atomic_store_n(&g_current, next, __ATOMIC_RELEASE);
+    stream_publish(&g_pass.fresh, g_copies, &next, sizeof(next));
     __atomic_store_n(&g_received, now, __ATOMIC_RELEASE);
 }
 
@@ -162,8 +167,10 @@ void pad_forget(void)
 int pad_hand(int hand, stream_hand *out)
 {
     uint64_t received = __atomic_load_n(&g_received, __ATOMIC_ACQUIRE);
-    if (!CONFIG->hands || !received || vr_time_us() - received > ALIVE_US || !g_valid[hand])
+    pad_sample sample;
+    if (!CONFIG->hands || !received || vr_time_us() - received > ALIVE_US ||
+        !stream_take(&g_pass, g_copies, &sample, sizeof(sample)) || !sample.valid[hand])
         return 0;
-    *out = g_hands[__atomic_load_n(&g_current, __ATOMIC_ACQUIRE)][hand];
+    *out = sample.hand[hand];
     return 1;
 }

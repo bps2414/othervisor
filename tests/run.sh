@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests on the PC (Linux/WSL, clang 18), with ASan and UBSan:  tests/run.sh [test...]
-# With no name, all of them: pose buttons config memory encoder bitrate packets network simulators
+# With no name, all of them: pose buttons handoff config memory encoder bitrate packets network simulators
 # jitter tv image lens menu.
 # TIMES=n repeats the network one; PHOTOS=folder says where the converter's photos are (default: logs).
 cd "$(dirname "$0")/.." || exit 2
@@ -25,7 +25,7 @@ export PYTHONDONTWRITEBYTECODE=1
 CHECKS="-g -O1 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=alignment -fno-sanitize-recover=all"
 FLAGS="$CHECKS -mavx2 -Wall -Wextra -Ips5/libraries -Iprotocol -DOTHERVISOR_HOST -DOTHERVISOR_BUILD=\"test\" -DSTREAM_FOLDER=\"$OUT/data\""
 LIBKERNEL="-Wno-incompatible-library-redeclaration"
-ALL="pose buttons config memory encoder bitrate packets network simulators jitter tv image lens menu"
+ALL="pose buttons handoff config memory encoder bitrate packets network simulators jitter tv image lens menu"
 FAILED=""
 
 c() { # object source [options]
@@ -52,6 +52,9 @@ test_pose() {
 }
 test_buttons() {
     c t_buttons tests/buttons.c && link buttons t_buttons pose pad config common host && "$OUT/buttons"
+}
+test_handoff() {
+    c t_handoff tests/handoff.c && link handoff t_handoff pose pad config common host && "$OUT/handoff"
 }
 test_config() { # stream_link.c names half of libSceHmd2, which this test does not call
     c t_config tests/config.c $LIBKERNEL -fno-pie &&
