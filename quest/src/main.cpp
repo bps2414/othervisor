@@ -128,6 +128,7 @@ constexpr uint64_t HUB_US = 200000;    // the service forgets the app after 1 s 
 constexpr uint64_t SWAP_US = 4000000;  // the game and the PS5 screen take up to this to trade places
 constexpr uint64_t SLOW_US = 12000000; // still searching after this: say what to check
 constexpr uint64_t HINT_US = 7000000;
+constexpr uint64_t UPDATE_US = 150000000; // the PS5 gives up on a download before this
 constexpr float PANEL_WIDE = 1.2f, PANEL_FAR = 1.3f; // meters
 constexpr float PANEL_POINT = PANEL_WIDE / Panel::WIDTH;
 constexpr int HINT_WIDTH = 860, HINT_HEIGHT = 84;
@@ -283,6 +284,7 @@ private:
     void open_panel(bool open);
     void point(PanelPointer &pointer);
     void draw_panel(XrTime display);
+    void watch_update(PanelView &view);
     void recenter_here(XrTime now);
     void show_hint();
     void watch();
@@ -380,6 +382,7 @@ private:
     Screen panel_screen_, hint_, beam_;
     bool panel_open_ = false, curves_ = false;
     XrPosef panel_pose_ = IDENTITY;
+    uint64_t update_asked_ = 0; // when the update of the app was asked for
     uint64_t panel_at_ = 0, drawn_at_ = 0; // when it was placed (0 = place it); when it was last drawn
     int pointing_ = 1;                     // the hand with the laser
     bool ray_ = false;
@@ -1180,6 +1183,7 @@ void App::draw_panel(XrTime display)
     view.testing = checkup_.running();
     view.progress = checkup_.progress();
     view.checks = checkup_.results();
+    watch_update(view);
     PanelAsk ask = panel_.draw(view, pointer, static_cast<float>(now - drawn_at_) / 1e6f);
     drawn_at_ = now;
     if (ui_.changed())
@@ -1208,12 +1212,35 @@ void App::draw_panel(XrTime display)
         console_.post("/api/level?name=" + ask.level);
     if (ask.recenter)
         recenter_here(display);
+    if (ask.update_ps5)
+        console_.post("/api/update");
+    if (ask.update_app) {
+        update_asked_ = now;
+        console_.post("/api/update?only=app"); // it may have it already: then it only checks
+    }
     if (ask.test)
         checkup_.start(client_, console_, facts_);
     if (ask.close) {
         open_panel(false);
         wait_release_ = true;
     }
+}
+
+// The update of the app: waits for the PS5 to have the file, then hands it to Android.
+void App::watch_update(PanelView &view)
+{
+    auto &known = view.summary;
+    std::string app = known["app_version"], error = known["update_error"];
+    if (update_asked_ && known["update"] == "idle" && app == known["version"] && newer(app, OTHERVISOR_VERSION)) {
+        update_asked_ = 0;
+        java_.update("http://" + view.ps5 + ":9780/api/app");
+    } else if (update_asked_ && local_us() - update_asked_ > UPDATE_US) {
+        update_asked_ = 0;
+    }
+    Java::Update state = java_.updating();
+    view.update_busy = (update_asked_ && error.empty()) || state == Java::Update::Getting;
+    view.update = view.update_busy ? "p.update_getting" : state == Java::Update::Confirm ? "p.update_confirm"
+                  : state == Java::Update::Failed ? "p.update_failed" : "";
 }
 
 // How to open the panel, for a few seconds after the first picture.

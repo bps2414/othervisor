@@ -10,6 +10,9 @@ Othervisor is meant for **your own home network**.
   your browser.
 - The stream between console and headset is **not encrypted**. Someone on the network can watch it, and can try
   to send inputs.
+- **Updates** come from GitHub over HTTPS with the certificate checked, and each file must match the published
+  SHA-256. Anyone on your network can start an update, but only to an official build. The app goes from the PS5 to the
+  headset without encryption; Android refuses one that is not signed with the same key.
 - The list of allowed headsets prevents accidents, not an attacker on your network.
 - It runs on a modified console, inside games, with the rights that implies. There is no guarantee that it will
   not crash a game or the console.

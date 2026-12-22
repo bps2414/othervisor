@@ -8,7 +8,7 @@
 | `libSceVrTracker2.sprx` | inside the game | `ps5/libraries/vrtracker2.c` | head and hand poses |
 | `libSceVrSetupDialog.sprx` | inside the game | `ps5/libraries/vrsetupdialog.c` | the setup screen a game may open: already done |
 | `libOthervisorStream.sprx` | inside the game | `ps5/libraries/stream_*.c`, `*.cl` | conversion, encoding, sound, network, pose prediction, TV picture |
-| `othervisor.elf` | PS5 background | `ps5/service/` | web page, settings, pairing, connection test, PS5 screen capture, virtual DualSense |
+| `othervisor.elf` | PS5 background | `ps5/service/` | web page, settings, pairing, connection test, PS5 screen capture, virtual DualSense, updates |
 | `Othervisor.apk` | Quest | `quest/src/` | OpenXR app: decodes, redraws for the current head pose, panel, big screen |
 
 The libraries take the place of the system ones through the global fake-library folder of ShadowMount+. A game
@@ -35,6 +35,14 @@ The protocol is in [PROTOCOL.md](PROTOCOL.md).
 The app sends poses, velocities, buttons and sticks at the display rate. The stream library keeps the newest,
 predicts to the time the picture will be seen (measured delay, or `prediction`), and the tracker and controller
 functions answer the game with it.
+
+## Path of an update
+
+The service reads `update.txt` (version, hash and size of each file) from GitHub every six hours. When asked, it
+downloads all files, checks them, keeps the current ones in `/data/othervisor/previous`, swaps them by renaming and
+sends the new service to the ELF loader (port 9021). The new one asks the old one to leave; if that does not happen
+in 40 seconds, the old one puts its files back. The app then gets its APK from the service (`/api/app`) and hands it
+to Android's package installer, through the only Java class of the project.
 
 ## Problems met and how they were solved
 

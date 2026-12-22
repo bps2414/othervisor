@@ -9,10 +9,15 @@ Runs on Linux/WSL:  python3 ps5/service/build.py [--host OUTPUT FOLDER]
 
 import argparse
 import base64
+import hashlib
+import io
 import json
 import os
 import subprocess
 import sys
+import tarfile
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -24,6 +29,53 @@ sys.path.insert(0, str(ROOT / "brand"))
 from brand import css, icon, languages, logo  # noqa: E402
 
 SDK = Path(os.environ.get("OTHERVISOR_SDK", Path.home() / "ps5-payload-sdk-0.43"))
+VERSION = (ROOT / "VERSION").read_text().strip()
+# What the updates are downloaded with. Both are fetched the first time into build/.
+TLS = "mbedtls-3.6.8"
+TLS_URL = f"https://github.com/Mbed-TLS/mbedtls/releases/download/{TLS}/{TLS}.tar.bz2"
+TLS_SHA256 = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"
+AUTHORITIES_URL = "https://curl.se/ca/cacert-2026-12-03.pem"
+AUTHORITIES_SHA256 = "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"
+
+
+def fetch(url, sha256):
+    kept = ROOT / "build/downloads" / url.rsplit("/", 1)[1]
+    if not kept.exists():
+        print(f"downloading {url}")
+        request = urllib.request.Request(url, headers={"User-Agent": "othervisor-build"})
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            data = answer.read()
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_bytes(data)
+    data = kept.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        kept.unlink()
+        raise SystemExit(f"{url}: not the expected file; nothing was used")
+    return data
+
+
+def tls_objects(compiler, flags, kind):
+    """Mbed TLS compiled for the PS5 or for this computer: (include folder, objects)."""
+    folder = ROOT / "build" / TLS
+    if not (folder / "library/ssl_tls.c").exists():
+        with tarfile.open(fileobj=io.BytesIO(fetch(TLS_URL, TLS_SHA256))) as archive:
+            archive.extractall(ROOT / "build", filter="data")
+    out = folder / kind
+    out.mkdir(exist_ok=True)
+
+    def one(source):
+        target = out / f"{source.stem}.o"
+        if not target.exists():
+            partial = target.with_suffix(".tmp")
+            subprocess.run([str(part) for part in (compiler, "-Os", "-ffunction-sections", "-fdata-sections", "-w",
+                                                   f"-I{folder / 'include'}", f"-I{folder / 'library'}", *flags,
+                                                   "-c", source, "-o", partial)], check=True)
+            partial.rename(target)
+        return target
+
+    sources = [path for path in sorted((folder / "library").glob("*.c")) if path.stem not in ("net_sockets", "timing")]
+    with ThreadPoolExecutor() as pool:
+        return folder / "include", list(pool.map(one, sources))
 
 
 def page():
@@ -58,10 +110,16 @@ def main():
                                 + c_array("icon_png", (out / "icon0.png").read_bytes()))
     build = datetime.now().strftime("%Y%m%d-%H%M%S")
     sources = [HERE / "service.c", HERE / "screen.c", HERE / "settings.c",
+               HERE / "https.c", HERE / "update.c",
                *(LIBRARIES / f"{name}.c" for name in ("common", "stream_net", "stream_config", "stream_sound"))]
     folder = args.host[1] if args.host else "/data/othervisor"
-    flags = ["-O2", "-Wall", "-Wextra", f"-I{out}", f'-DOTHERVISOR_BUILD="{build}"',
-             f'-DSTREAM_STATUS="{folder}/screen.txt"', *sources]
+    (out / "authorities.h").write_text(c_array("authorities_pem", fetch(AUTHORITIES_URL, AUTHORITIES_SHA256) + b"\0"))
+    include, objects = tls_objects("clang-18", ["-g"], "host") if args.host else \
+        tls_objects(SDK / "bin/prospero-clang", [], "ps5")
+    flags = ["-O2", "-Wall", "-Wextra", f"-I{out}", f"-I{include}", f'-DOTHERVISOR_BUILD="{build}"',
+             f'-DOTHERVISOR_VERSION="{VERSION}"',
+             "-ffunction-sections", "-Wl,--gc-sections",
+             f'-DSTREAM_STATUS="{folder}/screen.txt"', *sources, *objects]
     if args.host:
         target = Path(args.host[0])
         command = ["clang-18", "-g", "-D_GNU_SOURCE", "-fsanitize=address,undefined", "-DOTHERVISOR_HOST",

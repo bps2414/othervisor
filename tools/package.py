@@ -4,7 +4,8 @@
 
     uv run --no-project python tools/package.py --version 0.1.0 [--output dist/release]
 
-The folder gets the files one by one and Othervisor-VERSION.zip, which has the installer and everything it
+The folder gets the files one by one, update.txt (what the PS5 reads to update itself, see
+ps5/service/update.c) and Othervisor-VERSION.zip, which has the installer and everything it
 installs: unzip it anywhere and run  uv run othervisor.py install --host PS5_ADDRESS
 """
 
@@ -44,6 +45,8 @@ def main():
     version = args.version.removeprefix("v")
     if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]*", version):
         parser.error("the version is used in a file name: letters, digits, dot, dash")
+    if version != (ROOT / "VERSION").read_text().strip():
+        parser.error("not the version in the file VERSION, which is the one built")
     built = [ROOT / "dist" / name for name in BUILT]
     missing = [str(path.relative_to(ROOT)) for path in built if not path.exists()]
     missing += [name for name in TEXTS if not (ROOT / name).exists()]
@@ -61,10 +64,13 @@ def main():
             zipped.write(path, f"{folder}/{name}")
         zipped.writestr(f"{folder}/SHA256SUMS.txt", sums(inside))
 
+    (args.output / "update.txt").write_text(
+        f"version={version}\n" + "".join(f"{path.name}={digest(path)} {path.stat().st_size}\n" for path in built),
+        encoding="utf-8", newline="\n")
     released = [(path.name, path) for path in (args.output / name for name in BUILT)] + [(archive.name, archive)]
     (args.output / "SHA256SUMS.txt").write_text(sums(released), encoding="utf-8", newline="\n")
     print(sums(released), end="")
-    print(f"{args.output}: {len(released)} files and SHA256SUMS.txt")
+    print(f"{args.output}: {len(released)} files, update.txt and SHA256SUMS.txt")
 
 
 if __name__ == "__main__":

@@ -9,6 +9,9 @@ O Othervisor foi feito para a **sua rede de casa**.
   mudanças precisam de um cabeçalho próprio, para que uma página da internet não a use pelo seu navegador.
 - A transmissão entre console e headset **não é criptografada**. Alguém na rede pode assistir e pode tentar
   mandar comandos.
+- As **atualizações** vêm do GitHub por HTTPS com o certificado conferido, e cada arquivo precisa bater com o
+  SHA-256 publicado. Qualquer um na sua rede pode iniciar uma atualização, mas só para uma versão oficial. O app vai do
+  PS5 para o headset sem criptografia; o Android recusa um que não tenha sido assinado com a mesma chave.
 - A lista de headsets permitidos evita acidentes, não um invasor na sua rede.
 - Ele roda num console modificado, dentro dos jogos, com os poderes que isso traz. Não há garantia de que não
   vá derrubar um jogo ou o console.

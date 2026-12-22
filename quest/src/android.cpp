@@ -238,6 +238,46 @@ int Java::battery(bool &charging)
     return percent;
 }
 
+// FindClass does not see the classes of the app from this thread: the activity does.
+jclass Java::updater()
+{
+    if (updater_)
+        return updater_;
+    env_->PushLocalFrame(16);
+    jobject activity = app_->activity->clazz;
+    jobject loader = env_->CallObjectMethod(
+        activity, env_->GetMethodID(env_->GetObjectClass(activity), "getClassLoader", "()Ljava/lang/ClassLoader;"));
+    if (!failed("class loader") && loader) {
+        jobject type = env_->CallObjectMethod(
+            loader, env_->GetMethodID(env_->GetObjectClass(loader), "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
+            env_->NewStringUTF("dev.othervisor.quest.Updater"));
+        if (!failed("updater") && type)
+            updater_ = static_cast<jclass>(env_->NewGlobalRef(type));
+    }
+    env_->PopLocalFrame(nullptr);
+    return updater_;
+}
+
+void Java::update(const std::string &url)
+{
+    if (!updater())
+        return;
+    env_->PushLocalFrame(4);
+    env_->CallStaticVoidMethod(updater_,
+                               env_->GetStaticMethodID(updater_, "start",
+                                                       "(Landroid/content/Context;Ljava/lang/String;)V"),
+                               app_->activity->clazz, env_->NewStringUTF(url.c_str()));
+    failed("update");
+    env_->PopLocalFrame(nullptr);
+}
+
+Java::Update Java::updating()
+{
+    if (!updater_)
+        return Update::Idle;
+    return static_cast<Update>(env_->GetStaticIntField(updater_, env_->GetStaticFieldID(updater_, "state", "I")));
+}
+
 std::vector<uint32_t> Java::text(const std::vector<TextLine> &lines, int width, int height)
 {
     std::vector<uint32_t> out(static_cast<size_t>(width) * static_cast<size_t>(height));

@@ -1,14 +1,16 @@
-**Experimental.** Tried on one PS5 (firmware 13.60), a Quest 2 and two games with the build from before the
-rename to Othervisor. Version 0.1.0 was installed on that PS5 and that Quest 2, but no game has been opened with it
-yet; the files below have been built and tested on a PC only.
+**Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2. Most of what works was seen with the build from
+before the rename to Othervisor; since then one game entered VR with it. A game crashed that console once while
+Othervisor was running; the cause is not known.
 
-### Changes in 0.1.1
+### New in 0.2.0
 
-Only the installer changed:
+- **Updates without a computer or a cable.** The PS5 looks for new versions and installs them when you press
+  **Update** on its page or in the headset panel (**Connection**). The headset then gets its app from the PS5.
+- If a new version does not start on the PS5, the previous one comes back.
+- The panel shows the version of the app and of the PS5.
 
-- It no longer stops halfway when the FTP server of the PS5 answers `226` to a deleted file.
-- It recognizes its own libraries again. With 0.1.0, a second `install` refused to run and `uninstall` left them
-  on the console. Consoles that already have 0.1.0 are recognized too: just run the new installer.
+This version still has to be installed once from a computer, as below. The PS5 side was tried on the console;
+the update of the headset app **has not been tried on a headset yet**. If it fails, install the app over USB.
 
 ### Install on Windows
 

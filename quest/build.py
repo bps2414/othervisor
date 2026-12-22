@@ -40,6 +40,7 @@ OPENXR_SHA256 = "a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e864
 EXE, BAT = (".exe", ".bat") if os.name == "nt" else ("", "")
 HOST = {"nt": "windows-x86_64"}.get(os.name, "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64")
 PASSWORD = "OTHERVISOR_KEY_PASSWORD"
+VERSION = (ROOT / "VERSION").read_text().strip()
 LICENSES = ("NOTICE.md", "LICENSE", "brand/Onest-OFL.txt", "licenses/Apache-2.0.txt",
             "licenses/LLVM-exception.txt")
 
@@ -129,7 +130,7 @@ def texts():
     """The texts of the app, from locales/*.json, as code."""
     lines = [f'{{"{code}", "{key.removeprefix("app.")}", {json.dumps(text, ensure_ascii=False)}}},'
              for code, table in languages().items()
-             for key, text in table.items() if key.startswith(("app.", "level.", "test.", "_name"))]
+             for key, text in table.items() if key.startswith(("app.", "level.", "test.", "update.error.", "_name"))]
     return ("static const struct {\n    const char *language, *key, *text;\n} TEXTS[] = {\n    "
             + "\n    ".join(lines) + "\n};\n")
 
@@ -155,7 +156,7 @@ def main():
 
     flags = ["--target=aarch64-linux-android29", "-O2", "-g", "-fPIC", "-fvisibility=hidden",
              "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-missing-field-initializers",
-             f"-ffile-prefix-map={ROOT}=.", f"-ffile-prefix-map={ndk}=ndk",  # no paths of this computer
+             f'-DOTHERVISOR_VERSION="{VERSION}"', f"-ffile-prefix-map={ROOT}=.", f"-ffile-prefix-map={ndk}=ndk",  # no paths of this computer
              f"-I{out}", f"-I{glue}", f"-I{openxr / 'prefab/modules/headers/include'}"]
 
     def compile_one(source):
@@ -175,6 +176,12 @@ def main():
     run(clang.with_name(f"llvm-strip{EXE}"), unstripped, "-o", libs / "libothervisor.so")
     shutil.copy2(loader, libs)
 
+    classes = out / "classes"
+    run(jdk / f"bin/javac{EXE}", "-Xlint:-options", "-source", "8", "-target", "8", "-bootclasspath",
+        platform / "android.jar", "-d", classes, HERE / "src/Updater.java")
+    run(jdk / f"bin/java{EXE}", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8", "--release", "--min-api", "29",
+        "--lib", platform / "android.jar", "--output", out, *sorted(classes.rglob("*.class")))
+
     icon(out / "res/drawable-nodpi/icon.png")
     run(tools / f"aapt2{EXE}", "compile", "--dir", out / "res", "-o", out / "res.zip")
     (out / "assets").mkdir()
@@ -182,11 +189,14 @@ def main():
     for name in LICENSES:  # they go with the app, which also carries what they cover
         shutil.copy2(ROOT / name, out / "assets")
     package = out / "base.apk"
+    major, minor, patch = map(int, VERSION.split("."))
     run(tools / f"aapt2{EXE}", "link", "-I", platform / "android.jar", "-A", out / "assets",
+        "--version-code", major * 10000 + minor * 100 + patch, "--version-name", VERSION,
         "--manifest", HERE / "AndroidManifest.xml", "-o", package, out / "res.zip")
     with zipfile.ZipFile(package, "a", zipfile.ZIP_DEFLATED) as apk:
         for lib in sorted(libs.iterdir()):
             apk.write(lib, f"lib/arm64-v8a/{lib.name}")
+        apk.write(out / "classes.dex", "classes.dex")
     aligned, final = out / "aligned.apk", ROOT / "dist/Othervisor.apk"
     run(tools / f"zipalign{EXE}", "-f", "-p", "4", package, aligned)
     key, password = signing_key(jdk)

@@ -19,7 +19,7 @@ constexpr uint32_t PS = 1u << 16, CREATE = 1u << 0, OPTIONS = 1u << 3, TOUCHPAD 
 enum : uint32_t { // widget numbers; the same plus MOVING for a second animation of the widget
     TABS = 1, LANGUAGE = 10, CLOSE = 11, PADS = 20, SHOW = 30, STICK = 40, SIZE = 50, FAR, CURVE, CENTER, RESET,
     LEVELS = 60, HERTZ = 70, TEST = 80, BACK = 81, PROGRESS = 82, SWAPS = 100, AROUND = 110,
-    FRAME = 120, POWER = 130, SHARP = 140, TV = 150, MOVING = 1000,
+    FRAME = 120, POWER = 130, SHARP = 140, TV = 150, UPDATE = 160, MOVING = 1000,
 };
 
 std::string meters(float value, char comma)
@@ -129,7 +129,46 @@ std::string Panel::phrase(const std::string &key, const std::string &value) cons
     return at == std::string::npos ? out : out.replace(at, 3, value);
 }
 
-void Panel::rail()
+// The PS5 gets the new version first; the app then takes from it the one that goes with it.
+Panel::Offer Panel::offer(const PanelView &view)
+{
+    auto known = [&](const char *key) {
+        auto found = view.summary.find(key);
+        return found == view.summary.end() ? std::string() : found->second;
+    };
+    std::string ps5 = known("version");
+    return ps5.empty() ? Offer::None : newer(known("latest"), ps5) ? Offer::Ps5
+           : newer(ps5, OTHERVISOR_VERSION) ? Offer::App : Offer::None;
+}
+
+void Panel::version(const PanelView &view, float y)
+{
+    auto known = [&](const char *key) {
+        auto found = view.summary.find(key);
+        return found == view.summary.end() ? std::string() : found->second;
+    };
+    std::string ps5 = known("version"), state = known("update"), error = known("update_error");
+    std::string words = "App " OTHERVISOR_VERSION + (ps5.empty() ? "" : "  ·  PS5 " + ps5);
+    bool busy = view.update_busy || state == "downloading" || state == "installing";
+    Offer what = offer(view);
+    if (*view.update)
+        words = text_(view.update);
+    else if (busy)
+        words = text_("p.update_busy");
+    else if (what != Offer::None && !error.empty())
+        words = text_(error == "game" ? "update.error.game" : "p.update_failed");
+    ui_.text(LEFT, y, text_("p.version"), 27, 600, TEXT, Align::Left, 300);
+    if (what == Offer::None) {
+        ui_.text(RIGHT, y, words, 27, 480, SOFT, Align::Right, WIDE - 320);
+        return;
+    }
+    ui_.text(RIGHT - 296, y, words, 27, 480, SOFT, Align::Right, WIDE - 296 - 180);
+    if (button(UPDATE, {RIGHT - 276, y - 37, 276, 56}, text_(what == Offer::Ps5 ? "p.update_ps5" : "p.update_app"), true,
+               !busy, 25))
+        (what == Offer::Ps5 ? ask_.update_ps5 : ask_.update_app) = true;
+}
+
+void Panel::rail(bool notice)
 {
     // The logo, as in brand/logo.svg: a visor with the sun in the gap for the nose.
     constexpr float UNIT = 60 / 64.0f;
@@ -159,6 +198,8 @@ void Panel::rail()
         Tint ink = i == tab_ ? TEXT : blend(SOFT, TEXT, lit);
         ui_.icon(PAGES[i].icon, 68, at.y + 36, 38, i == tab_ ? ACCENT : ink);
         ui_.text(104, at.y + 46, text_(PAGES[i].text), 28, i == tab_ ? 650 : 520, ink, Align::Left, RAIL - 140);
+        if (notice && PAGES[i].icon == Icon::Wifi)
+            ui_.box({RAIL - 48, at.y + 14, 12, 12}, 6, ACCENT);
     }
     static const char *const CODES[] = {"", "en", "pt-BR", "es"};
     Box at = {24, HEIGHT - 100, RAIL - 48, 64};
@@ -500,6 +541,7 @@ void Panel::page_connection(const PanelView &view)
     if (facts.battery >= 0)
         line(text_("p.battery"),
              std::to_string(facts.battery) + "%" + (facts.charging ? "  ·  " + text_("p.charging") : ""));
+    version(view, y);
 }
 
 void Panel::page_test(const PanelView &view)
@@ -569,7 +611,7 @@ PanelAsk Panel::draw(const PanelView &view, const PanelPointer &pointer, float s
         return ask_;
     }
     ui_.box({RAIL, 40, 2, HEIGHT - 80}, 0, LINE.fade(0.7f));
-    rail();
+    rail(offer(view) != Offer::None);
     static const char *const TITLES[] = {"p.ps5_title", "p.screen_title", "p.picture_title", "p.connection_title",
                                          "p.controllers_title"};
     ui_.text(LEFT, 86, text_(test_page_ ? "p.test_title" : TITLES[tab_]), 42, 700, TEXT, Align::Left, WIDE - 90);

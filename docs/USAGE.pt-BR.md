@@ -40,7 +40,8 @@ analógicos.
 - **Tela**: tamanho, distância, curvatura, cenário e moldura do telão. Vale também para jogos que desenham fora
   do VR.
 - **Imagem**: nível de qualidade, taxa da tela, nitidez, desempenho do headset e o que a TV mostra durante o VR.
-- **Conexão**: estado da rede e o teste que confere o Wi-Fi, o console e a rede e escolhe a qualidade.
+- **Conexão**: estado da rede e o teste que confere o Wi-Fi, o console e a rede e escolhe a qualidade. A versão e as
+  atualizações também ficam aqui: veja [INSTALL.pt-BR.md](INSTALL.pt-BR.md#atualizar).
 
 ## A página
 

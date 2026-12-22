@@ -8,6 +8,8 @@
 #include "settings.hpp"
 #include "ui.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <functional>
 
 struct PanelPointer {
@@ -28,11 +30,23 @@ struct PanelView { // what there is to show
     bool testing = false;
     float progress = 0;
     std::vector<Check> checks;
+    const char *update = ""; // the text for what the update of the app is doing, "" = nothing
+    bool update_busy = false;
 };
+
+// Whether version a came after b ("0.2.0"); an empty one never did.
+inline bool newer(const std::string &a, const std::string &b)
+{
+    int x[3] = {}, y[3] = {};
+    sscanf(a.c_str(), "%d.%d.%d", &x[0], &x[1], &x[2]);
+    sscanf(b.c_str(), "%d.%d.%d", &y[0], &y[1], &y[2]);
+    return std::lexicographical_compare(y, y + 3, x, x + 3) && !b.empty();
+}
 
 struct PanelAsk { // what the person did in this frame
     uint32_t buttons = 0; // DualSense, while held
     bool close = false, recenter = false, test = false, tick = false; // tick = a short vibration
+    bool update_ps5 = false, update_app = false;
     int screen = -1; // 1 = show the PS5 screen, 0 = back to automatic
     std::string level;
 };
@@ -67,6 +81,9 @@ private:
                 float high, float step);
     float glow(uint32_t id, float target); // a value that follows target smoothly
     std::string phrase(const std::string &key, const std::string &value) const;
+    enum class Offer { None, Ps5, App };
+    static Offer offer(const PanelView &view);
+    void version(const PanelView &view, float y);
 
     // A name on the left, the options on the right.
     void row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &chosen);
@@ -74,7 +91,7 @@ private:
     void controllers(float x, float y, float scale); // 904 x 240 points, times scale
     void combinations(float x, float y, float wide, float height, float size);
 
-    void rail();
+    void rail(bool notice);
     void page_controls();
     void draw_guide();
     void page_ps5(const PanelView &view);

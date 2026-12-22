@@ -78,7 +78,17 @@ uv run --no-project python othervisor.py status --host ENDERECO_DO_PS5
 
 ## Atualizar
 
-Compile ou baixe os arquivos novos e rode `install` de novo. Os ajustes e os headsets permitidos continuam. Um
+A partir da 0.2.0, não precisa de computador nem de cabo:
+
+1. **PS5**: feche o jogo de VR e aperte **Atualizar** na página (`http://ENDERECO_DO_PS5:9780`), ou **Atualizar PS5**
+   no painel do headset, em **Conexão**. Se a versão nova não iniciar, a que você tinha volta.
+2. **Headset**: no mesmo lugar do painel, aperte **Atualizar app** e confirme na janela que o Android abre. Na
+   primeira vez, ele pede para permitir que o Othervisor instale apps. Depois, abra o app de novo.
+
+O headset pega o app do PS5, então atualize o PS5 antes. Isso só vale para as versões oficiais: um app que você
+compilou tem outra assinatura.
+
+Para vir de uma versão anterior, ou se isso falhar, compile ou baixe os arquivos novos e rode `install` de novo. Os ajustes e os headsets permitidos continuam. Um
 app assinado com outra chave não substitui o que está instalado; remova antes
 (`adb uninstall dev.othervisor.quest`), o que apaga os ajustes do próprio app.
 

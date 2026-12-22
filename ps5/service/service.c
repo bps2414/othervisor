@@ -31,6 +31,7 @@
 #include "../../protocol/stream_proto.h"
 #include "settings.h"
 #include "screen.h"
+#include "update.h"
 #include "page.h" /* made by build.py: the whole page */
 
 #ifndef FOLDER
@@ -323,7 +324,7 @@ static void game_name(const char *title, char *out, size_t size)
 
 /* ---- answers ---- */
 
-static int g_quit;
+static volatile int g_quit;
 
 static void send_all(int fd, const void *data, size_t size)
 {
@@ -417,6 +418,22 @@ static int libraries_ready(void)
     return 1;
 }
 
+/* A VR game is open: its files are not to be replaced now. */
+int service_game_open(void)
+{
+    char state[4096];
+    if (screen_vr())
+        return 1;
+    read_file(FOLDER "/state.txt", state, sizeof(state));
+    const char *at = strstr(state, "time=");
+    return at && time(0) - atoll(at + 5) < 10;
+}
+
+int service_leaving(void)
+{
+    return g_quit;
+}
+
 /* What the headset app needs, as "key=value" lines. Only the app itself (?app=1) takes the request. */
 static void send_summary(int fd, const char *path)
 {
@@ -436,6 +453,7 @@ static void send_summary(int fd, const char *path)
     int asked = g_test_asked && time(0) - g_test_asked < TEST_WAIT;
     add(&out, "title=%s\ngame=%s\nvr=%d\nlibraries=%d\ntest=%d\n", title, name, screen_vr(),
         libraries_ready(), asked);
+    out.used += update_lines(out.data + out.used, out.size - out.used);
     if (asked && query(path, "app", value, sizeof(value)))
         g_test_asked = 0;
     reply_text(fd, 200, data);
@@ -510,6 +528,8 @@ static void send_state(int fd)
     add(&out, "],\"shortcut\":%s,\"screen\":",
         stat(SHORTCUT_FOLDER "/sce_sys/param.json", &info) ? "false" : "true");
     out.used += screen_status(out.data + out.used, out.size - out.used);
+    add(&out, ",\"update\":");
+    out.used += update_json(out.data + out.used, out.size - out.used);
     add(&out, ",\"level\":\"%s\",\"libraries\":%s,\"test\":{\"time\":%lld,\"text\":",
         settings_level(), libraries_ready() ? "true" : "false", (long long)g_test_done);
     add_json(&out, g_test_result, sizeof(g_test_result));
@@ -559,6 +579,29 @@ static void send_cover(int fd, const char *path)
         reply(fd, 200, "image/png", data, (size_t)size, 1);
     else
         reply_text(fd, 404, "no cover");
+}
+
+/* The app of this version, for the headset to install. */
+static void send_app(int fd)
+{
+    static char data[65536];
+    struct stat info;
+    const char *path = update_app();
+    int file = path ? open(path, O_RDONLY) : -1;
+    if (file < 0 || fstat(file, &info)) {
+        if (file >= 0)
+            close(file);
+        reply_text(fd, 404, "no app");
+        return;
+    }
+    int length = snprintf(data, sizeof(data),
+                          "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\n"
+                          "Content-Length: %lld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                          (long long)info.st_size);
+    send_all(fd, data, (size_t)length);
+    for (ssize_t got; (got = read(file, data, sizeof(data))) > 0;)
+        send_all(fd, data, (size_t)got);
+    close(file);
 }
 
 /* ---- changes ---- */
@@ -685,6 +728,10 @@ static void change(int fd, const char *path, const char *body, size_t size)
             result = take_line(FOLDER "/paired.txt", strtoull(value, 0, 16), 0, 0) ? 0 : -1;
     } else if (!strncmp(path, "/api/shortcut", 13)) {
         result = query(path, "remove", value, sizeof(value)) ? drop_shortcut() : make_shortcut();
+    } else if (!strncmp(path, "/api/update", 11)) {
+        query(path, "only", value, sizeof(value)); /* check, app or nothing */
+        update_ask(value);
+        result = 0;
     } else if (!strcmp(path, "/api/quit")) {
         g_quit = 1;
         result = 0;
@@ -810,6 +857,8 @@ static void serve(int fd)
         snprintf(file, sizeof(file), FOLDER "/profiles/%s.ini", title);
         read_file(file, profile, sizeof(profile));
         reply_text(fd, 200, profile);
+    } else if (!strcmp(path, "/api/app")) {
+        send_app(fd);
     } else if (!strncmp(path, "/api/log?", 9)) {
         send_log(fd, path);
     } else if (!strncmp(path, "/api/cover?", 11)) {
@@ -895,6 +944,7 @@ int main(void)
             move_old_data();
             mkdir(FOLDER, 0777);
             screen_start();
+            update_start();
         }
         struct pollfd wait[2] = {{web, POLLIN, 0}, {radio, POLLIN, 0}};
         int ready = poll(wait, 2, 1000);

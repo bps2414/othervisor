@@ -77,7 +77,17 @@ uv run --no-project python othervisor.py status --host PS5_ADDRESS
 
 ## Update
 
-Build or download the new files and run `install` again. Settings and allowed headsets stay. A headset app
+From 0.2.0 on, neither a computer nor a cable is needed:
+
+1. **PS5**: close the VR game and press **Update** on the web page (`http://PS5_ADDRESS:9780`), or **Update PS5** in
+   the headset panel, under **Connection**. If the new version does not start, the one you had comes back.
+2. **Headset**: in the same place of the panel, press **Update app** and confirm in the window Android opens. The
+   first time, it asks you to allow Othervisor to install apps. Open the app again afterwards.
+
+The headset takes the app from the PS5, so update the PS5 first. This works only with the official builds: an app
+you built yourself has another signature.
+
+To come from an earlier version, or if that fails, build or download the new files and run `install` again. Settings and allowed headsets stay. A headset app
 signed with a different key does not replace the installed one; remove it first
 (`adb uninstall dev.othervisor.quest`), which erases the app's own settings.
 

@@ -233,6 +233,10 @@ summary b { display: block; font-weight: 600; font-size: 1.125rem; }
       </section>
       <section><h2 data-t="headsets"></h2><div id="headset-list"></div></section>
       <section>
+        <h2 data-t="update"></h2><p class="soft" id="update-text" role="status"></p>
+        <button class="button outline" id="update"></button>
+      </section>
+      <section>
         <h2 data-t="shortcut"></h2><p class="soft" data-t="shortcut.d"></p>
         <button class="button outline" id="shortcut"></button><p id="shortcut-error" role="alert"></p>
       </section>
@@ -593,6 +597,29 @@ function show() {
   }
   $("shortcut").textContent = t(state.shortcut ? "shortcut.remove" : "shortcut.create");
   showTest();
+  showUpdate();
+}
+
+/* ---- update ---- */
+function newer(a, b) {
+  var x = a.split("."), y = b.split(".");
+  for (var i = 0; i < 3; i++) if (+(x[i] || 0) !== +(y[i] || 0)) return +(x[i] || 0) > +(y[i] || 0);
+  return false;
+}
+var loaded = "";
+function showUpdate() {
+  var u = state.update;
+  if (!u) return;
+  if (loaded && loaded !== u.version) { location.reload(); return; } /* the page of the new version */
+  loaded = u.version;
+  var fresh = u.latest && newer(u.latest, u.version), busy = u.state !== "idle" && u.state !== "error";
+  $("update-text").textContent = busy ? t("update." + u.state) : u.error ? t("update.error." + u.error)
+    : fresh ? t("update.new", { v: u.version, latest: u.latest }) : u.latest ? t("update.current", { v: u.version })
+    : t("update.version", { v: u.version });
+  $("update").textContent = t(fresh ? "update.install" : "update.check");
+  $("update").classList.toggle("outline", !fresh);
+  $("update").setAttribute("data-path", "/api/update" + (fresh ? "" : "?only=check"));
+  $("update").disabled = busy;
 }
 
 /* ---- test ----
@@ -658,6 +685,10 @@ $("shortcut").addEventListener("click", function () {
   ask("/api/shortcut" + (state && state.shortcut ? "?remove=1" : ""), "").then(null, function (error) {
     $("shortcut-error").textContent = t("shortcut.error", { code: error.message });
   }).then(refresh).then(function () { button.disabled = false; });
+});
+$("update").addEventListener("click", function () {
+  this.disabled = true;
+  ask(this.getAttribute("data-path"), "").then(refresh, refresh);
 });
 $("test").addEventListener("click", function () {
   testing = Date.now();

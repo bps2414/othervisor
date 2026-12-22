@@ -16,9 +16,8 @@ your head, hands and buttons go back to the game. No PS VR2 and no PC in between
 
 > [!IMPORTANT]
 > **Experimental.** It was tried with one console (firmware 13.60), one headset (Quest 2) and two games.
-> The project was renamed just before publication, and **the renamed build has not been run on a console or a
-> headset yet**; what is said to work was seen with the build before the rename. Releases before 1.0 are marked
-> as pre-releases.
+> Most of what is said to work was seen with the build before the project was renamed. Since then it was installed
+> on that console and headset and one game entered VR with it. Releases before 1.0 are marked as pre-releases.
 
 ## Why
 
@@ -47,6 +46,7 @@ small service serves the settings page. Details in [docs/ARCHITECTURE.md](docs/A
 - Game sound on the TV, the headset or both.
 - Outside VR, the PS5 screen on a big virtual screen, with the headset controllers as a DualSense.
 - Settings and a connection test on a web page of the console and in a panel inside the headset.
+- Updates the console and the headset over the network, when you ask.
 - English, Português (Brasil) and Español.
 
 ## What you need
@@ -84,7 +84,7 @@ Everything ends up in `dist/`. More in [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Install
 
-The ready files are in [Releases](https://github.com/bps2414/othervisor/releases): the zip has the installer and
+The ready files are in [Releases](https://github.com/bps2414/othervisor-releases/releases): the zip has the installer and
 everything it installs, so building is not needed.
 
 **On Windows:** unzip it and double-click `Install-Windows.bat`. An installer opens in your browser: it finds
@@ -142,7 +142,8 @@ ShadowMount+, and `uninstall` removes them.
 **Is it safe for the console?** It is homebrew on a modified console: no promise can be made. See
 [SECURITY.md](SECURITY.md).
 
-**Does it need the internet?** No. Everything stays on your network.
+**Does it need the internet?** Not to play: everything stays on your network. The PS5 asks GitHub now and then
+whether there is a new version, and downloads it only when you say so.
 
 **PC VR headsets?** Not supported. The protocol does not depend on the Quest, but only the Quest app exists.
 

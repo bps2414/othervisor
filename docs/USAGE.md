@@ -39,7 +39,7 @@ In the panel you can make the left stick a D-pad and swap A with B, trigger with
   draw outside VR.
 - **Picture**: quality level, display rate, sharpness, headset performance, and what the TV shows during VR.
 - **Connection**: network state and **Test and set up**, which checks the Wi-Fi, the console and the network
-  and picks a quality level.
+  and picks a quality level. The version and its updates are here too: see [INSTALL.md](INSTALL.md#update).
 
 ## The web page
 

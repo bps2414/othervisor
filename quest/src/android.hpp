@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //
-// What only exists in Java: the Wi-Fi lock and text drawn into a picture.
+// What only exists in Java: the Wi-Fi lock, text drawn into a picture and installing an app.
 #pragma once
 
 #include <jni.h>
@@ -43,13 +43,19 @@ public:
     int battery(bool &charging); // %, -1 = unknown
     std::string language(); // "pt-BR"
 
+    enum class Update { Idle, Getting, Confirm, Failed }; // as in Updater.java
+    void update(const std::string &url); // downloads the app and asks Android to install it
+    Update updating();
+
 private:
     bool failed(const char *where);
     bool font();
     jobject painter(float size, int weight); // the shared Paint, set up; null = no Java
     jobject service(const char *name);
+    jclass updater();
 
     android_app *app_ = nullptr;
     JNIEnv *env_ = nullptr;
     jobject multicast_ = nullptr, wifi_ = nullptr, font_ = nullptr, paint_ = nullptr;
+    jclass updater_ = nullptr;
 };

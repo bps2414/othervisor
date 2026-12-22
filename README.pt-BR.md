@@ -10,9 +10,9 @@ a cabeça, as mãos e os botões voltam para o jogo. Sem PS VR2 e sem PC no meio
 
 > [!IMPORTANT]
 > **Experimental.** Foi testado com um console (firmware 13.60), um headset (Quest 2) e dois jogos.
-> O projeto mudou de nome pouco antes de ser publicado, e **a versão renomeada ainda não foi executada num
-> console nem num headset**; o que se diz que funciona foi visto com a versão anterior à mudança. As releases
-> anteriores à 1.0 são marcadas como pré-release.
+> A maior parte do que se diz que funciona foi vista com a versão anterior à mudança de nome do projeto. Depois
+> dela, ele foi instalado nesse console e nesse headset e um jogo entrou em VR com ele. As releases anteriores à
+> 1.0 são marcadas como pré-release.
 
 ## Por quê
 
@@ -41,6 +41,7 @@ pequeno serviço fornece a página de ajustes. Detalhes (em inglês) em [docs/AR
 - Som do jogo na TV, no headset ou nos dois.
 - Fora do VR, a tela do PS5 num telão virtual, com os controles do headset como um DualSense.
 - Ajustes e teste de conexão numa página servida pelo console e num painel dentro do headset.
+- Atualiza o console e o headset pela rede, quando você pede.
 - English, Português (Brasil) e Español.
 
 ## O que você precisa
@@ -78,7 +79,7 @@ Tudo vai para `dist/`. Mais em [docs/BUILDING.md](docs/BUILDING.md).
 
 ## Instalar
 
-Os arquivos prontos estão em [Releases](https://github.com/bps2414/othervisor/releases): o zip traz o instalador
+Os arquivos prontos estão em [Releases](https://github.com/bps2414/othervisor-releases/releases): o zip traz o instalador
 e tudo o que ele instala, sem precisar compilar.
 
 **No Windows:** descompacte e dê dois cliques em `Install-Windows.bat`. Abre um instalador no navegador: ele
@@ -131,7 +132,8 @@ pelo ShadowMount+, e o `uninstall` as remove.
 **É seguro para o console?** É homebrew num console modificado: não há como prometer. Veja
 [SECURITY.pt-BR.md](SECURITY.pt-BR.md).
 
-**Precisa de internet?** Não. Tudo fica na sua rede.
+**Precisa de internet?** Para jogar, não: tudo fica na sua rede. O PS5 pergunta ao GitHub de vez em quando se há
+versão nova, e só baixa quando você manda.
 
 **Headset de PC VR?** Não há suporte. O protocolo não depende do Quest, mas só existe o app do Quest.
 

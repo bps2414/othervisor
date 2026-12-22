@@ -42,6 +42,8 @@ The idea of replacing one system library per game, through the global fake-libra
 | [Khronos OpenXR loader](https://github.com/KhronosGroup/OpenXR-SDK) 1.1.65, prebuilt | Apache-2.0 ([text](licenses/Apache-2.0.txt)) | inside `Othervisor.apk` |
 | Android NDK: `android_native_app_glue` and the LLVM C++ runtime, statically linked | Apache-2.0, with the [LLVM exception](licenses/LLVM-exception.txt) | inside `Othervisor.apk` |
 | [Onest](https://github.com/simpals/onest) typeface, © 2021 The Onest Project Authors | SIL OFL 1.1 ([text](brand/Onest-OFL.txt)) | app, PS5 page and the letters drawn on the TV |
+| [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) 3.6.8, compiled without changes | Apache-2.0 or GPL-2.0-or-later, used here under Apache-2.0 ([text](licenses/Apache-2.0.txt)) | inside `othervisor.elf` |
+| [Certificate authorities of Mozilla](https://curl.se/docs/caextract.html), as extracted by curl | MPL-2.0 | inside `othervisor.elf` |
 | Startup code and headers of [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk) | GPL-3.0-or-later | `othervisor.elf` and the `.sprx` files |
 
 ## Names

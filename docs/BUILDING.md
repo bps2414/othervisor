@@ -37,7 +37,10 @@ uv run --no-project python quest/build.py
 ```
 
 The Khronos OpenXR loader is downloaded from Maven Central on the first build and checked against a pinned
-SHA-256. `OTHERVISOR_OPENXR` can point to an already unpacked copy.
+SHA-256. `OTHERVISOR_OPENXR` can point to an already unpacked copy. The PS5 service gets Mbed TLS and the certificate
+authorities of Mozilla the same way, into `build/`.
+
+The number of the version is in the file `VERSION`.
 
 ## Signing
 
@@ -52,11 +55,12 @@ Keep your key: an app signed with another one does not replace the installed app
 ## Package
 
 ```sh
-uv run --no-project python tools/package.py --version 0.1.0
+uv run --no-project python tools/package.py --version 0.2.0
 python3 tools/privacy_scan.py dist
 ```
 
-`dist/release/` gets each file, a zip with the installer, and `SHA256SUMS.txt`.
+`dist/release/` gets each file, a zip with the installer, `SHA256SUMS.txt`, and `update.txt`, which the PS5
+reads to update itself.
 
 ## GitHub Actions
 
@@ -64,4 +68,6 @@ python3 tools/privacy_scan.py dist
   and no secrets.
 - `.github/workflows/release.yml` runs only on a tag `v*`, signs with the repository secrets
   `OTHERVISOR_KEYSTORE_BASE64` and `OTHERVISOR_KEY_PASSWORD`, and publishes the release (a pre-release for 0.x),
-  with the text of `.github/release-notes.md`.
+  with the text of `.github/release-notes.md`. The workflow of
+  [othervisor-releases](https://github.com/bps2414/othervisor-releases) then copies it there: that is where the PS5
+  looks for updates.
