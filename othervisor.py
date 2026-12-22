@@ -32,7 +32,8 @@ CONFIG = "/data/shadowmount/config.ini"
 LOGS = "/data/othervisor"
 LIBS = ("libSceHmd2.sprx", "libSceVrTracker2.sprx", "libSceVrSetupDialog.sprx",
         "libOthervisorStream.sprx")
-MARK = b"[OTHERVISOR] "
+# Text of ours that is in the four libraries. The prefix of the log is not: the compiler takes it apart.
+MARK = b"Othervisor: %s loaded in %s"
 
 PLDMGR = "/data/pldmgr"
 AUTOLOAD = f"{PLDMGR}/autoload.txt"
@@ -83,8 +84,14 @@ def require(names):
 # ---- files of the PS5 ----
 
 
+class Ftp(ftplib.FTP):
+    def delete(self, filename):
+        """ftpsrv answers 226 to DELE, which ftplib takes for a failure; any 2xx is a success."""
+        return self.voidcmd("DELE " + filename)
+
+
 def connect(host):
-    ftp = ftplib.FTP()
+    ftp = Ftp()
     try:
         ftp.connect(host, FTP_PORT, timeout=10)
         ftp.login()

@@ -27,6 +27,7 @@ LINK = ROOT / "ps5/link"
 sys.path.insert(0, str(LINK))
 from prxinfo import IDS, Prx  # noqa: E402
 
+INSTALLER_MARK = b"Othervisor: %s loaded in %s"  # MARK in othervisor.py
 SDK = Path(os.environ.get("OTHERVISOR_SDK",Path.home() / "ps5-payload-sdk-0.43"))
 CLANG = SDK / "bin/prospero-clang"
 FSELF_VERSION = "0x02000001"
@@ -411,6 +412,8 @@ def build(module, build_id):
     finalize(data, module, libs, list(imported))
     prx_path.write_bytes(data)
     prx = verify(prx_path, module, libs, first_lib)
+    if INSTALLER_MARK not in data:
+        raise SystemExit(f"{module}: without the text othervisor.py recognizes it by")
 
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)

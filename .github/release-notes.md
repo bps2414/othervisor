@@ -1,5 +1,14 @@
 **Experimental.** Tried on one PS5 (firmware 13.60), a Quest 2 and two games with the build from before the
-rename to Othervisor; these files have been built and tested on a PC only.
+rename to Othervisor. Version 0.1.0 was installed on that PS5 and that Quest 2, but no game has been opened with it
+yet; the files below have been built and tested on a PC only.
+
+### Changes in 0.1.1
+
+Only the installer changed:
+
+- It no longer stops halfway when the FTP server of the PS5 answers `226` to a deleted file.
+- It recognizes its own libraries again. With 0.1.0, a second `install` refused to run and `uninstall` left them
+  on the console. Consoles that already have 0.1.0 are recognized too: just run the new installer.
 
 ### Install on Windows
 

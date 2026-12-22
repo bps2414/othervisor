@@ -160,6 +160,7 @@ class Ftp(socketserver.StreamRequestHandler):
                 code = f'257 "{path}"'
             elif command == "DELE" and path in files:
                 del files[path]
+                code = "226 File deleted"  # what ftpsrv answers
             elif command == "RMD" and path in dirs and not any(
                     i.startswith(path + "/") for i in [*files, *dirs]):
                 dirs.discard(path)
@@ -196,6 +197,9 @@ def check(text, condition, detail=""):
 
 
 def main():
+    libraries = othervisor.ROOT / "ps5/libraries"
+    check("the libraries have the text the installer recognizes them by",
+          all(othervisor.MARK in (libraries / name).read_bytes() for name in ("common.c", "build.py")))
     folder = tempfile.TemporaryDirectory()
     othervisor.ROOT = Path(folder.name)
     dist = othervisor.ROOT / "dist"
