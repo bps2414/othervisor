@@ -4,17 +4,21 @@
  *
  *   version=0.2.0
  *   othervisor.elf=<sha256> <bytes>
+ *   signature=<ECDSA P-256 over SHA-256 of all the bytes before this line, DER in hexadecimal>
  *
- * All of them are downloaded and checked before the first one is replaced. The ones they replace stay in
- * previous/, and come back if the new service does not start. */
+ * Nothing in it is used before the signature is checked against the keys in update_keys.pub. All the files
+ * are downloaded and checked before the first one is replaced. The ones they replace stay in previous/, and
+ * come back if the new service does not start. */
 #include "update.h"
 
 #include "https.h"
 #include "settings.h"
+#include "update_keys.h" /* made by build.py, from update_keys.pub */
 
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mbedtls/pk.h>
 #include <mbedtls/sha256.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -51,7 +55,9 @@ void vr_log(const char *fmt, ...); /* stream.h does not go together with the soc
 #define FIRST_CHECK 20        /* seconds after the service starts */
 #define CHECK_EVERY (6 * 3600)
 #define LARGEST (32u << 20)
+#ifndef START_SECONDS
 #define START_SECONDS 40
+#endif
 
 static const struct {
     const char *name, *folder; /* no folder: for the headset */
@@ -115,6 +121,41 @@ static int keep_text(void *context, const void *data, size_t size)
     return 0;
 }
 
+#define SIGNATURE "\nsignature="
+
+/* 0 = the list is signed by one of our keys. Cuts the text where the signature starts, so that nothing after
+ * what was signed is ever read; a list with anything after its signature is refused. */
+static int check_signature(char *text, size_t size)
+{
+    char *line = strlen(text) == size ? strstr(text, SIGNATURE) : 0;
+    if (!line)
+        return -1;
+    const char *hex = line + strlen(SIGNATURE);
+    size_t digits = strspn(hex, "0123456789abcdef");
+    unsigned char signature[80], hash[32];
+    if (!digits || digits % 2 || digits / 2 > sizeof(signature) || strcmp(hex + digits, "\n"))
+        return -1;
+    for (size_t i = 0; i < digits / 2; i++) {
+        unsigned byte;
+        if (sscanf(hex + 2 * i, "%2x", &byte) != 1)
+            return -1;
+        signature[i] = (unsigned char)byte;
+    }
+    line[1] = '\0'; /* the signed part ends with its own line end */
+    if (mbedtls_sha256((const unsigned char *)text, strlen(text), hash, 0))
+        return -1;
+    int result = -1;
+    for (size_t i = 0; result && i < sizeof(update_keys) / sizeof(*update_keys); i++) {
+        mbedtls_pk_context key;
+        mbedtls_pk_init(&key);
+        if (!mbedtls_pk_parse_public_key(&key, (const unsigned char *)update_keys[i], strlen(update_keys[i]) + 1) &&
+            !mbedtls_pk_verify(&key, MBEDTLS_MD_SHA256, hash, sizeof(hash), signature, digits / 2))
+            result = 0;
+        mbedtls_pk_free(&key);
+    }
+    return result;
+}
+
 static int read_release(const char *text, release *out)
 {
     memset(out, 0, sizeof(*out));
@@ -150,8 +191,12 @@ static int look(release *out)
     static small_text text;
     text.used = 0;
     set_state("checking", "");
-    if (https_get(UPDATE_LIST, keep_text, &text, sizeof(text.data) - 1, 30) || read_release(text.data, out)) {
+    if (https_get(UPDATE_LIST, keep_text, &text, sizeof(text.data) - 1, 30)) {
         set_state("error", "network");
+        return -1;
+    }
+    if (check_signature(text.data, text.used) || read_release(text.data, out)) {
+        set_state("error", "file"); /* not a list of ours: nothing of it is used */
         return -1;
     }
     pthread_mutex_lock(&g_lock);

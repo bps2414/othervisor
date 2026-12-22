@@ -52,9 +52,19 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
           OTHERVISOR_KEY="$RUNNER_TEMP/release.keystore" python3 quest/build.py
           rm -f "$RUNNER_TEMP/release.keystore"
-      - name: Package and SHA256SUMS
+      - name: Package, signed update.txt and SHA256SUMS
+        env:
+          UPDATE_KEY_PEM: ${{ secrets.OTHERVISOR_UPDATE_KEY_PEM }}
         run: |
-          python3 tools/package.py --version "${GITHUB_REF_NAME#v}" --output release
+          if [ -z "$UPDATE_KEY_PEM" ]; then
+            echo "the secret that signs the updates is not set: no release" >&2
+            exit 1
+          fi
+          (umask 077; printf '%s\n' "$UPDATE_KEY_PEM" > "$RUNNER_TEMP/update.pem")
+          trap 'rm -f "$RUNNER_TEMP/update.pem"' EXIT
+          # fails if the key is not one of those the PS5 has
+          python3 tools/package.py --version "${GITHUB_REF_NAME#v}" --output release --key "$RUNNER_TEMP/update.pem"
+          grep -q '^signature=' release/update.txt
           python3 tools/privacy_scan.py release
           (cd release && sha256sum -c SHA256SUMS.txt)
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs release/Othervisor.apk

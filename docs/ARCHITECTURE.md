@@ -38,7 +38,10 @@ functions answer the game with it.
 
 ## Path of an update
 
-The service reads `update.txt` (version, hash and size of each file) from GitHub every six hours. When asked, it
+The service reads `update.txt` (version, hash and size of each file) from GitHub every six hours. Its last line,
+`signature=`, is an ECDSA P-256 signature of every byte before it, made with one of the two keys built into the
+service; nothing of a list is used before that is checked. Keeping it in the same file means a cache never
+serves a list with the signature of another one, and the parser of 0.2.0 ignores the extra line. When asked, it
 downloads all files, checks them, keeps the current ones in `/data/othervisor/previous`, swaps them by renaming and
 sends the new service to the ELF loader (port 9021). The new one asks the old one to leave; if that does not happen
 in 40 seconds, the old one puts its files back. The app then gets its APK from the service (`/api/app`) and hands it

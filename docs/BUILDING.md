@@ -53,22 +53,44 @@ the number in `VERSION`, only when something in the app changed. That is what ma
 
 Keep your key: an app signed with another one does not replace the installed app.
 
+## Signing the updates
+
+The PS5 service only takes a list of a version signed with one of the two keys in
+`ps5/service/update_keys.pub` (the main one first, then the reserve), so the build needs that file. A fork puts
+its own two keys there:
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out update-main.pem
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:prime256v1 -out update-reserve.pem
+openssl pkey -in update-main.pem -pubout > ps5/service/update_keys.pub
+openssl pkey -in update-reserve.pem -pubout >> ps5/service/update_keys.pub
+```
+
+Keep the `.pem` files outside the repository, and the reserve one offline. The main one goes to the repository
+secret `OTHERVISOR_UPDATE_KEY_PEM`. If it is lost or leaks, sign the next version with the reserve and change
+the keys in that version. With both lost, the consoles have to be installed again from a computer.
+
+`tools/update_test.py` tries the updater on a console with keys and a server made for the test, without
+publishing anything; `--help` has the steps.
+
 ## Package
 
 ```sh
-uv run --no-project python tools/package.py --version 0.2.1
+uv run --no-project python tools/package.py --version 0.2.2 --key PATH/update-main.pem
 python3 tools/privacy_scan.py dist
 ```
 
 `dist/release/` gets each file, a zip with the installer, `SHA256SUMS.txt`, and `update.txt`, which the PS5
-reads to update itself.
+reads to update itself and is signed with `--key` (or `OTHERVISOR_UPDATE_KEY`, the path of the key). Without a
+key there is no `update.txt`.
 
 ## GitHub Actions
 
 - `.github/workflows/ci.yml` runs the tests and all builds on every push and pull request, with a throwaway key
   and no secrets.
 - `.github/workflows/release.yml` runs only on a tag `v*`, signs with the repository secrets
-  `OTHERVISOR_KEYSTORE_BASE64` and `OTHERVISOR_KEY_PASSWORD`, and publishes the release (a pre-release for 0.x),
-  with the text of `.github/release-notes.md`. The workflow of
-  [othervisor-releases](https://github.com/bps2414/othervisor-releases) then copies it there: that is where the PS5
-  looks for updates.
+  `OTHERVISOR_KEYSTORE_BASE64`, `OTHERVISOR_KEY_PASSWORD` and `OTHERVISOR_UPDATE_KEY_PEM`, and publishes the
+  release (a pre-release for 0.x), with the text of `.github/release-notes.md`. It fails without the update key,
+  or if the key is not one of the two the service trusts. The `copy.yml` workflow of
+  [othervisor-releases](https://github.com/bps2414/othervisor-releases) is then run by hand with the tag: that
+  is where the PS5 looks for updates.

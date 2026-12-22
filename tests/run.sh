@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests on the PC (Linux/WSL, clang 18), with ASan and UBSan:  tests/run.sh [test...]
 # With no name, all of them: pose buttons handoff cycle config memory encoder bitrate packets network simulators
-# jitter tv image lens menu web.
+# jitter tv image lens menu web update.
 # TIMES=n repeats the network one; PHOTOS=folder says where the converter's photos are (default: logs).
 cd "$(dirname "$0")/.." || exit 2
 # A network of our own: the protocol ports are free and the broadcast does not leave this machine.
@@ -25,7 +25,7 @@ export PYTHONDONTWRITEBYTECODE=1
 CHECKS="-g -O1 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=alignment -fno-sanitize-recover=all"
 FLAGS="$CHECKS -mavx2 -Wall -Wextra -Ips5/libraries -Iprotocol -DOTHERVISOR_HOST -DOTHERVISOR_BUILD=\"test\" -DSTREAM_FOLDER=\"$OUT/data\""
 LIBKERNEL="-Wno-incompatible-library-redeclaration"
-ALL="pose buttons handoff cycle config memory encoder bitrate packets network simulators jitter tv image lens menu web"
+ALL="pose buttons handoff cycle config memory encoder bitrate packets network simulators jitter tv image lens menu web update"
 FAILED=""
 
 c() { # object source [options]
@@ -127,6 +127,26 @@ test_lens() {
 }
 test_web() { # the service built for this computer; Mbed TLS is downloaded into build/ the first time
     python3 ps5/service/build.py --host "$OUT/service" "$OUT/web" && python3 tests/service_web.py "$OUT/service" "$OUT/web"
+}
+test_update() { # update.c with keys made here; Mbed TLS as the service uses it, built for this computer
+    local keys="$OUT/keys" built name
+    mkdir -p "$keys"
+    for name in main reserve other; do
+        openssl ecparam -name prime256v1 -genkey -noout -out "$keys/$name.pem" &&
+            openssl ec -in "$keys/$name.pem" -pubout -out "$keys/$name.pub" 2>/dev/null || return 1
+    done
+    cat "$keys/main.pub" "$keys/reserve.pub" >"$keys/both.pub"
+    built=$(python3 -c 'import sys, pathlib
+sys.path.insert(0, "ps5/service")
+import build
+keys = pathlib.Path(sys.argv[1])
+(keys / "update_keys.h").write_text(build.keys_header(build.update_keys(keys / "both.pub")))
+include, objects = build.tls_objects("clang-18", ["-g"], "host")
+print(f"-I{include}", *objects)' "$keys") || return 1
+    read -r include objects <<<"$built"
+    c t_update tests/update.c $LIBKERNEL "$include" -I"$keys" -D_GNU_SOURCE \
+        -DOTHERVISOR_VERSION='"0.2.2"' -DOTHERVISOR_APP='"0.2.1"' &&
+        LINK="$objects" link update t_update common host && "$OUT/update" "$keys"
 }
 test_menu() {
     cpp t_menu tests/menu.cpp && link menu t_menu && "$OUT/menu"
