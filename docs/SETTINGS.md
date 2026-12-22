@@ -15,7 +15,7 @@ Uninstall to get games exactly as before.
 |---|---|---|---|
 | Economy | 1920×1080, 15 Mbit/s | lower | weak Wi-Fi |
 | Recommended | 2560×1440, 30 Mbit/s | 1440p | what `install` writes |
-| Maximum | 3840×2160, 30 Mbit/s | higher | takes 32 MB more memory from the game; some games may not open |
+| Maximum | 3840×2160, up to 80 Mbit/s | 2160p | lowers the bitrate when the network worsens; takes 32 MB more memory from the game; some games may not open |
 
 All three use H.265, 60 frames per second, the graphics processor for conversion and center focus 40.
 
@@ -40,6 +40,8 @@ All three use H.265, 60 frames per second, the graphics processor for conversion
 | `headset_ip` | address | when broadcast does not reach the headset |
 | `height_cm` | −100–200 (0) | raise or lower the floor |
 | `hand_angle` | −90–90 | tilt of the hands |
+| `stick_dead` | 0–60 (15) | % of a stick's way the game does not see: raise it against drift |
+| `hand_steady` | 0–100 (50) | smooths hands held still; 0 passes them on as they came, with the full prediction |
 | `prediction` | −1–100 (−1) | motion prediction in ms; −1 measures by itself |
 | `tv` | 0/1 (1) | full-screen, undistorted picture on the TV during VR |
 | `tv_info` | 0–2 (0) | information drawn on the TV |

@@ -40,7 +40,8 @@ The Khronos OpenXR loader is downloaded from Maven Central on the first build an
 SHA-256. `OTHERVISOR_OPENXR` can point to an already unpacked copy. The PS5 service gets Mbed TLS and the certificate
 authorities of Mozilla the same way, into `build/`.
 
-The number of the version is in the file `VERSION`.
+The number of the version is in the file `VERSION`. The headset app has its own in `quest/VERSION`: raise it, to
+the number in `VERSION`, only when something in the app changed. That is what makes headsets ask for an update.
 
 ## Signing
 
@@ -55,7 +56,7 @@ Keep your key: an app signed with another one does not replace the installed app
 ## Package
 
 ```sh
-uv run --no-project python tools/package.py --version 0.2.0
+uv run --no-project python tools/package.py --version 0.2.1
 python3 tools/privacy_scan.py dist
 ```
 

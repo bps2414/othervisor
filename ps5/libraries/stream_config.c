@@ -55,6 +55,8 @@ static const struct {
     KEY("headset", auto_detect, 0, 1),
     KEY("height_cm", height_cm, -100, 200),
     KEY("hand_angle", hand_angle, -90, 90),
+    KEY("hand_steady", hand_steady, 0, 100),
+    KEY("stick_dead", stick_dead, 0, 60),
     KEY("prediction", prediction, -1, 100),
     KEY("prediction_order", prediction_order, 0, 2),
     KEY("exact_pose", exact_pose, 0, 1),
@@ -161,7 +163,7 @@ void stream_config_defaults(stream_config *config)
 {
     *config = (stream_config){
         .width = 2560, .height = 1440, .fps = 60, .bitrate = 30000, .gpu = 1, .codec = CODEC_H264,
-        .prediction = -1, .prediction_order = 1, .exact_pose = 1, .gpu_lens = 1, .tv = 1,
+        .stick_dead = 15, .hand_steady = 50, .prediction = -1, .prediction_order = 1, .exact_pose = 1, .gpu_lens = 1, .tv = 1,
         .screen = 1, .screen_height = 1440, .screen_bitrate = 50000,
     };
 }

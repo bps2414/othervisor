@@ -111,8 +111,11 @@ void pad_receive(const avr_state *state, uint64_t now)
         if (state->grip[hand] > 0.05f)
             out->touched |= hand ? PAD_R1 : PAD_L1;
         out->touched |= out->buttons;
-        out->stick[0] = axis(state->stick[hand][0]);
-        out->stick[1] = axis(-state->stick[hand][1]); /* on the PS5, down is positive */
+        float x = state->stick[hand][0], y = state->stick[hand][1];
+        if (usable(state->stick[hand], 2))
+            stream_dead_zone(&x, &y, CONFIG->stick_dead);
+        out->stick[0] = axis(x);
+        out->stick[1] = axis(-y); /* on the PS5, down is positive */
         out->trigger = level(state->trigger[hand]);
         out->grip = level(state->grip[hand]);
         const avr_pose *pose = &state->hand[hand];

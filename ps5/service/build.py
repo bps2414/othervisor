@@ -30,6 +30,7 @@ from brand import css, icon, languages, logo  # noqa: E402
 
 SDK = Path(os.environ.get("OTHERVISOR_SDK", Path.home() / "ps5-payload-sdk-0.43"))
 VERSION = (ROOT / "VERSION").read_text().strip()
+APP_VERSION = (ROOT / "quest/VERSION").read_text().strip()
 # What the updates are downloaded with. Both are fetched the first time into build/.
 TLS = "mbedtls-3.6.8"
 TLS_URL = f"https://github.com/Mbed-TLS/mbedtls/releases/download/{TLS}/{TLS}.tar.bz2"
@@ -117,7 +118,7 @@ def main():
     include, objects = tls_objects("clang-18", ["-g"], "host") if args.host else \
         tls_objects(SDK / "bin/prospero-clang", [], "ps5")
     flags = ["-O2", "-Wall", "-Wextra", f"-I{out}", f"-I{include}", f'-DOTHERVISOR_BUILD="{build}"',
-             f'-DOTHERVISOR_VERSION="{VERSION}"',
+             f'-DOTHERVISOR_VERSION="{VERSION}"', f'-DOTHERVISOR_APP="{APP_VERSION}"',
              "-ffunction-sections", "-Wl,--gc-sections",
              f'-DSTREAM_STATUS="{folder}/screen.txt"', *sources, *objects]
     if args.host:

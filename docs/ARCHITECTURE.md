@@ -42,7 +42,8 @@ The service reads `update.txt` (version, hash and size of each file) from GitHub
 downloads all files, checks them, keeps the current ones in `/data/othervisor/previous`, swaps them by renaming and
 sends the new service to the ELF loader (port 9021). The new one asks the old one to leave; if that does not happen
 in 40 seconds, the old one puts its files back. The app then gets its APK from the service (`/api/app`) and hands it
-to Android's package installer, through the only Java class of the project.
+to Android's package installer, through the only Java class of the project. The app has a version of its own
+(`quest/VERSION`), so a version that only changes the PS5 does not ask for a new app.
 
 ## Problems met and how they were solved
 

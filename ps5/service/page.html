@@ -336,6 +336,8 @@ var SETTINGS = [
   { c: "headset", fine: 1, kind: "choices", initial: "always", values: ["always", "auto"] },
   { c: "height_cm", fine: 1, kind: "range", initial: 0, min: -50, max: 50, step: 1, show: function (v) { return (v > 0 ? "+" : "") + number(v) + " cm"; } },
   { c: "hand_angle", fine: 1, kind: "range", initial: 0, min: -60, max: 60, step: 5, show: function (v) { return (v > 0 ? "+" : "") + number(v) + "°"; } },
+  { c: "stick_dead", fine: 1, kind: "range", initial: 15, min: 0, max: 60, step: 5, show: function (v) { return +v ? number(v) + "%" : t("off"); } },
+  { c: "hand_steady", fine: 1, kind: "range", initial: 50, min: 0, max: 100, step: 10, show: function (v) { return +v ? number(v) + "%" : t("off"); } },
   { c: "prediction", fine: 1, kind: "list", initial: -1, values: [-1, 0, 10, 20, 30, 40, 60, 80], unit: " ms" },
   { c: "conversion", fine: 1, kind: "choices", initial: "gpu", values: ["cpu", "gpu"] },
   { c: "extra_memory", fine: 1, kind: "list", initial: 0, values: [0, 32, 64, 128], unit: " MB" },

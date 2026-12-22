@@ -4,10 +4,11 @@
  * goes into memory when some part of the streaming is on in config.ini. */
 #pragma once
 
+#include <immintrin.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define STREAM_API_VERSION 7
+#define STREAM_API_VERSION 8
 #define TV_WIDTH 3840u
 #define TV_HEIGHT 2160u
 #define TV_COLUMNS (TV_WIDTH / 128u) /* blocks of 128x128 */
@@ -42,6 +43,8 @@ typedef struct {
     int auto_detect; /* headset: 1 = with no headset around, the game sees "no headset" */
     int height_cm;   /* added to the height of the floor */
     int hand_angle;  /* degrees added to the tilt of the hand */
+    int stick_dead;  /* % of the way a stick may drift without the game knowing */
+    int hand_steady; /* 0 = the hands as they came, to 100 = the calmest */
     int extra_memory; /* MiB asked from the game on top, in the reprojection area, for the encoder */
     int prediction;  /* ms beyond what the game asked for; -1 = measured */
     int prediction_order; /* 0 none, 1 with the speed of the head, 2 with its change too */
@@ -125,6 +128,7 @@ void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer);
 /* The two below return 1 when the headset answered. hand: 0 left, 1 right, -1 other. */
 int vr_link_tracker(int hand, const int32_t *param, uint8_t *result);
 int vr_link_hand(int hand, stream_hand *out);
+void vr_link_sticks(uint8_t stick[4]);
 int vr_link_rumble(int hand, const uint8_t motors[2]);
 
 /* hooks.c */
@@ -152,6 +156,18 @@ STREAM_HOOK(int, sceAudioOut2ContextAdvance, uint64_t);
 STREAM_HOOK(int, sceAudioOutOpen, int, int, int, uint32_t, uint32_t, uint32_t);
 STREAM_HOOK(int, sceAudioOutOutput, int, const void *);
 STREAM_HOOK(int, sceAudioOutOutputs, const audio_output *, uint32_t);
+
+/* A stick from -1 to 1: nothing inside the dead zone, and the whole way still there outside it. */
+static inline void stream_dead_zone(float *x, float *y, int percent)
+{
+    float dead = (float)percent * 0.01f;
+    float far = _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(*x * *x + *y * *y)));
+    if (percent <= 0)
+        return;
+    float keep = !(far > dead) ? 0.0f : far < 1.0f ? (far - dead) / ((1.0f - dead) * far) : 1.0f;
+    *x *= keep;
+    *y *= keep;
+}
 
 /* stream_config.c */
 void stream_config_defaults(stream_config *config);

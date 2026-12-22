@@ -14,7 +14,7 @@ Desinstale para ter os jogos exatamente como antes.
 |---|---|---|---|
 | Economia | 1920×1080, 15 Mbit/s | menor | Wi-Fi fraco |
 | Recomendado | 2560×1440, 30 Mbit/s | 1440p | o que o `install` grava |
-| Máximo | 3840×2160, 30 Mbit/s | maior | tira 32 MB a mais de memória do jogo; alguns jogos podem não abrir |
+| Máximo | 3840×2160, até 80 Mbit/s | 2160p | baixa o bitrate quando a rede piora; tira 32 MB a mais de memória do jogo; alguns jogos podem não abrir |
 
 Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica e foco no centro 40.
 
@@ -39,6 +39,8 @@ Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica e foco
 | `headset_ip` | endereço | quando o broadcast não chega ao headset |
 | `height_cm` | −100–200 (0) | sobe ou desce o chão |
 | `hand_angle` | −90–90 | inclinação das mãos |
+| `stick_dead` | 0–60 (15) | % do curso do analógico que o jogo não vê: aumente contra o drift |
+| `hand_steady` | 0–100 (50) | suaviza a mão parada; 0 passa a mão como veio, com a previsão inteira |
 | `prediction` | −1–100 (−1) | previsão de movimento em ms; −1 mede sozinho |
 | `tv` | 0/1 (1) | imagem em tela cheia e sem distorção na TV durante o VR |
 | `tv_info` | 0–2 (0) | informações desenhadas na TV |

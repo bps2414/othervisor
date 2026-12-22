@@ -16,16 +16,17 @@
 #define CENTER 40
 
 /* Resolution, bitrate and memory change together: 4K without the extra memory only fits one encoder
- * input and drops to 35 frames. Above 30 Mbit/s the Quest 2 decoder starts to pile up delay. */
+ * input and drops to 35 frames. Above 30 Mbit/s a weak network piles up delay: only with "adaptive". */
 static const struct {
     const char *name, *before; /* before = what older versions call it */
-    int width, height, kbits, memory;
+    int width, height, kbits, memory, adaptive;
 } g_levels[] = {
-    {"economy", "economia", 1920, 1080, 15000, 0},
-    {"recommended", "recomendado", 2560, 1440, 30000, 0},
-    {"maximum", "maxima", 3840, 2160, 30000, STREAM_4K_MEMORY},
+    {"economy", "economia", 1920, 1080, 15000, 0, 0},
+    {"recommended", "recomendado", 2560, 1440, 30000, 0, 0},
+    {"maximum", "maxima", 3840, 2160, 80000, STREAM_4K_MEMORY, 1}, /* backs off on a weak network */
 };
 #define LEVELS (sizeof(g_levels) / sizeof(*g_levels))
+#define SCREEN_KBITS(i) (g_levels[i].kbits < 30000 ? g_levels[i].kbits : 30000)
 
 static size_t key_length(const char *line, size_t length, size_t *start)
 {
@@ -146,9 +147,9 @@ int settings_set_level(const char *name)
             continue;
         snprintf(text, sizeof(text),
                  "quality=1\nwidth=%d\nheight=%d\nbitrate=%d\nextra_memory=%d\ncenter=%d\n"
-                 "codec=h265\nconversion=gpu\nfps=60\nadaptive=0\nscreen_height=%d\nscreen_bitrate=%d\n",
+                 "codec=h265\nconversion=gpu\nfps=60\nadaptive=%d\nscreen_height=%d\nscreen_bitrate=%d\n",
                  g_levels[i].width, g_levels[i].height, g_levels[i].kbits, g_levels[i].memory, CENTER,
-                 g_levels[i].height, g_levels[i].kbits);
+                 g_levels[i].adaptive, g_levels[i].height, SCREEN_KBITS(i));
         return settings_merge(text);
     }
     return -1;
@@ -172,7 +173,7 @@ static const char *level_of(const stream_config *c)
         /* The network test may have lowered the bitrate: it is still the same level. */
         if (c->quality && c->width == g_levels[i].width && c->height == g_levels[i].height &&
             c->screen_height == g_levels[i].height && c->bitrate <= g_levels[i].kbits &&
-            c->center == CENTER && c->gpu && c->fps == 60 && !c->adaptive) /* older files have H.264 */
+            c->center == CENTER && c->gpu && c->fps == 60 && c->adaptive <= g_levels[i].adaptive) /* older files have H.264 */
             return g_levels[i].name;
     return "custom";
 }

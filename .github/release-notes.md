@@ -2,15 +2,23 @@
 before the rename to Othervisor; since then one game entered VR with it. A game crashed that console once while
 Othervisor was running; the cause is not known.
 
-### New in 0.2.0
+### New in 0.2.1
 
-- **Updates without a computer or a cable.** The PS5 looks for new versions and installs them when you press
-  **Update** on its page or in the headset panel (**Connection**). The headset then gets its app from the PS5.
-- If a new version does not start on the PS5, the previous one comes back.
-- The panel shows the version of the app and of the PS5.
+Only the PS5 side changed: **the headset app is still 0.2.0**, there is nothing to update on the headset.
 
-This version still has to be installed once from a computer, as below. The PS5 side was tried on the console;
-the update of the headset app **has not been tried on a headset yet**. If it fails, install the app over USB.
+- **Steadier hands.** The tremble of a hand held still no longer grows on the way to the game. **Steady hands** on
+  the page of the PS5 sets how much.
+- **Stick dead zone**, 15% to begin with, against sticks that drift. Raise it on the page if yours drifts more.
+- **Sharper Maximum level**: 3840×2160 at up to 80 Mbit/s (it was 30), lowering by itself when the network worsens.
+  Choose it on the page. **Test and set up** on the headset still brings it down to 30.
+- The Sense triggers now report the finger on them and the state of their effect.
+- The headset app has its own version number and is only offered when it changed.
+
+Tried in Resident Evil Village on one PS5 and a Quest 2: the hands and the picture were fine. **Known problems:** in
+that game, pulling the trigger moves the finger but the gun did not fire, and the cause is not known yet; a badly worn
+stick still drifts with the 15% dead zone.
+
+Right after the update from 0.2.0, close and open the game.
 
 ### Install on Windows
 

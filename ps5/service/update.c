@@ -298,7 +298,7 @@ static void install(const char *what)
     static release wanted;
     if (look(&wanted))
         return;
-    if (!strcmp(what, "app") && !strcmp(g_app, OTHERVISOR_VERSION)) {
+    if (!strcmp(what, "app") && !strcmp(g_app, OTHERVISOR_APP)) {
         set_state("idle", "");
         return;
     }
@@ -330,12 +330,14 @@ static void install(const char *what)
             return;
         }
     }
-    if (write_file(APP_VERSION, wanted.version, strlen(wanted.version))) {
+    /* A new service compares this with the app it goes with, and fetches it again if it is another. */
+    const char *app = only_app ? OTHERVISOR_APP : wanted.version;
+    if (write_file(APP_VERSION, app, strlen(app))) {
         set_state("error", "disk");
         return;
     }
     pthread_mutex_lock(&g_lock);
-    strcpy(g_app, wanted.version);
+    strcpy(g_app, app);
     pthread_mutex_unlock(&g_lock);
     if (only_app) {
         set_state("idle", "");
@@ -427,7 +429,15 @@ size_t update_json(char *out, size_t size)
 
 size_t update_lines(char *out, size_t size)
 {
-    return show(out, size, "version=%s\nlatest=%s\nupdate=%s\nupdate_error=%s\napp_version=%s\n");
+    /* The app compares "version" with its own. With nothing newer for the PS5, it gets the version of the app
+     * that goes with this service, so that a version without a new app does not ask for one. */
+    pthread_mutex_lock(&g_lock);
+    int ps5 = newer(g_latest, OTHERVISOR_VERSION);
+    int length = snprintf(out, size, "version=%s\nlatest=%s\nupdate=%s\nupdate_error=%s\napp_version=%s\n",
+                          ps5 ? OTHERVISOR_VERSION : OTHERVISOR_APP, ps5 ? g_latest : OTHERVISOR_APP, g_state,
+                          g_error, g_app);
+    pthread_mutex_unlock(&g_lock);
+    return length < 0 ? 0 : (size_t)length < size ? (size_t)length : size - 1;
 }
 
 const char *update_app(void)

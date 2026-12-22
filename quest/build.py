@@ -40,7 +40,7 @@ OPENXR_SHA256 = "a298c326085b09181c85235fb04d37510939bd30938ed4322c093c09780e864
 EXE, BAT = (".exe", ".bat") if os.name == "nt" else ("", "")
 HOST = {"nt": "windows-x86_64"}.get(os.name, "darwin-x86_64" if sys.platform == "darwin" else "linux-x86_64")
 PASSWORD = "OTHERVISOR_KEY_PASSWORD"
-VERSION = (ROOT / "VERSION").read_text().strip()
+VERSION = (ROOT / "quest/VERSION").read_text().strip()
 LICENSES = ("NOTICE.md", "LICENSE", "brand/Onest-OFL.txt", "licenses/Apache-2.0.txt",
             "licenses/LLVM-exception.txt")
 

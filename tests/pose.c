@@ -87,7 +87,7 @@ static void base_config(void)
 {
     stream_config_defaults(&g_config);
     g_config.video = g_config.head = g_config.hands = 1;
-    g_config.prediction = 0;
+    g_config.prediction = g_config.hand_steady = 0;
     g_api = &g_table;
 }
 
@@ -288,6 +288,43 @@ static void hand_angle(void)
     SAME_TURN(orientation(&a), turn(1, 0, 0, -M_PI / 2), 1e-4);
 }
 
+/* A hand that trembles 9 times a second must come out smaller than it went in, and one that moves fast must
+ * not fall behind: the worst of each, with the 72 ms of a real headset. */
+static void hand_steady(void)
+{
+    double worst[2][2] = {{0}}; /* [steady][0 tremble, degrees; 1 fast, meters] */
+    for (int steady = 0; steady < 2; steady++)
+        for (int fast = 0; fast < 2; fast++) {
+            g_config.hand_steady = steady * 50;
+            g_config.prediction = -1;
+            for (int n = 0; n < 600; n++) {
+                double t = n / 120.0, w = 2 * M_PI * 9;
+                avr_state s = standing();
+                answer a;
+                s.time = 50000000 + (uint64_t)(fast * 100000000) + (uint64_t)(t * 1000000);
+                s.latency_us = 72000;
+                if (fast) { /* 2 m/s back and forth */
+                    s.hand[1].position[0] = (float)(0.5 * sin(4 * t));
+                    s.hand[1].velocity[0] = (float)(2 * cos(4 * t));
+                } else {
+                    quat_of(1, 0, 0, 0.005 * sin(w * t), s.hand[1].orientation);
+                    s.hand[1].angular_velocity[0] = (float)(0.005 * w * cos(w * t));
+                }
+                pose_receive(&s, vr_time_us());
+                ask(HEAD, FLOOR, s.time, 0, &a);
+                CHECK(ask(RIGHT, FLOOR, s.time, 0, &a) == 1);
+                double off = fast ? fabs(position(&a)[0] - 0.5 * sin(4 * t))
+                                  : fabs(2 * asin(orientation(&a)[0])) * 180 / M_PI;
+                if (n > 240)
+                    worst[steady][fast] = fmax(worst[steady][fast], off);
+            }
+        }
+    printf("    tremble of 0.29 degrees: %.2f as it was, %.2f steady; fast hand off by %.0f mm, %.0f mm\n",
+           worst[0][0], worst[1][0], worst[0][1] * 1000, worst[1][1] * 1000);
+    CHECK(worst[0][0] > 1.0 && worst[1][0] < 0.2, "%g %g", worst[0][0], worst[1][0]);
+    CHECK(worst[1][1] < 0.1, "%g", worst[1][1]);
+}
+
 /* The game may ask about the hand before the head. */
 static void hand_angle_first(void)
 {
@@ -406,6 +443,7 @@ static void anything(void)
             memcpy(v + device * 14 + 13, &(uint32_t){3}, 4);
         }
         g_config.height_cm = rand() % 301 - 100, g_config.hand_angle = rand() % 181 - 90;
+        g_config.hand_steady = rand() % 101;
         g_config.prediction = rand() % 102 - 1;
         pose_receive(&s, vr_time_us());
         for (int device = 0; device < 3; device++) {
@@ -486,6 +524,7 @@ int main(void)
         {"distance between the eyes", eyes},
         {"height_cm", height},
         {"hand_angle", hand_angle},
+        {"hands held steady", hand_steady},
         {"hand_angle with the hand read before the head", hand_angle_first},
         {"between local and floor", locate},
         {"old or lost pose", old_or_lost},

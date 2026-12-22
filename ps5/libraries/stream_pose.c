@@ -79,6 +79,7 @@ static avr_state g_states[2];
 static uint32_t g_current; /* which of the two is valid */
 static uint64_t g_received;
 static int32_t g_extra_us;
+static struct { float move, turn; } g_leads[2][2]; /* [the one in use][hand]: 0 to 1, how much to predict */
 static struct { vec3 push, turn; } g_changes[2]; /* how the head's speeds are changing, per second */
 
 static pose g_origin; /* origin of the local system, in the headset's room */
@@ -105,6 +106,96 @@ static vec3 change_of(vec3 last, const float *before, const float *after, float 
     return last;
 }
 
+/* ---- calmer hands ----
+ * Nobody holds a hand still: it trembles some 10 times a second. Predicting 70 ms with the speed of that
+ * makes it several times larger, and the game shows an arm that never stops. So a slow hand is smoothed and
+ * not predicted, and a fast one goes through as it came, with the prediction up to HAND_AHEAD_US. The
+ * speed that decides is smoothed too: a tremble comes and goes, and adds up to almost nothing. */
+
+#define HAND_AHEAD_US 40000
+#define TWO_PI 6.2831853f
+
+static struct {
+    vec3 position, velocity, turning;
+    quat orientation;
+    uint64_t time;
+    int known;
+} g_calm[2];
+
+static float length(vec3 v)
+{
+    return root(v.x * v.x + v.y * v.y + v.z * v.z);
+}
+
+static vec3 toward(vec3 from, vec3 to, float part)
+{
+    return add(from, add(to, from, -1), part);
+}
+
+/* How much of the new sample a filter that lets through up to hz takes. */
+static float part_of(float hz, float seconds)
+{
+    float turns = TWO_PI * hz * seconds;
+    return turns / (turns + 1);
+}
+
+static float between(float value, float low, float high)
+{
+    return value <= low ? 0 : value >= high ? 1 : (value - low) / (high - low);
+}
+
+static void calm_hand(int hand, avr_pose *sample, uint64_t time, uint32_t slot)
+{
+    vec3 position = {sample->position[0], sample->position[1], sample->position[2]};
+    vec3 velocity = {sample->velocity[0], sample->velocity[1], sample->velocity[2]};
+    vec3 turning = {sample->angular_velocity[0], sample->angular_velocity[1], sample->angular_velocity[2]};
+    quat q = normalize((quat){sample->orientation[0], sample->orientation[1], sample->orientation[2],
+                              sample->orientation[3]});
+    g_leads[slot][hand].move = g_leads[slot][hand].turn = 1;
+    if (!CONFIG->hand_steady || !(sample->flags & AVR_POSE_VALID)) {
+        g_calm[hand].known = 0;
+        return;
+    }
+    int64_t passed = (int64_t)(time - g_calm[hand].time);
+    g_calm[hand].time = time;
+    if (!g_calm[hand].known || passed <= 0 || passed > 100000) { /* first one, or back after a pause */
+        g_calm[hand].known = 1;
+        g_calm[hand].position = position;
+        g_calm[hand].orientation = q;
+        g_calm[hand].velocity = velocity;
+        g_calm[hand].turning = turning;
+    }
+    float seconds = passed <= 0 || passed > 100000 ? 0.0f : (float)passed * 0.000001f;
+    g_calm[hand].velocity = toward(g_calm[hand].velocity, velocity, part_of(4, seconds));
+    g_calm[hand].turning = toward(g_calm[hand].turning, turning, part_of(4, seconds));
+    float speed = length(g_calm[hand].velocity), spin = length(g_calm[hand].turning); /* m/s, rad/s */
+
+    float base = 150.0f / (float)CONFIG->hand_steady; /* Hz with the hand at rest: 3 at 50 */
+    g_calm[hand].position = toward(g_calm[hand].position, position, part_of(base + 40 * speed, seconds));
+    quat old = g_calm[hand].orientation;
+    float same = old.x * q.x + old.y * q.y + old.z * q.z + old.w * q.w < 0 ? -1.0f : 1.0f;
+    float part = part_of(base + 10 * spin, seconds);
+    g_calm[hand].orientation = normalize((quat){
+        old.x + (same * q.x - old.x) * part, old.y + (same * q.y - old.y) * part,
+        old.z + (same * q.z - old.z) * part, old.w + (same * q.w - old.w) * part});
+    memcpy(sample->position, &g_calm[hand].position, sizeof(sample->position));
+    memcpy(sample->orientation, &g_calm[hand].orientation, sizeof(sample->orientation));
+    g_leads[slot][hand].move = between(speed, 0.1f, 0.8f);
+    g_leads[slot][hand].turn = between(spin, 0.4f, 3.0f);
+}
+
+/* The speeds of a hand as the prediction may use them. */
+static int64_t hold_back(avr_pose *sample, int hand, uint32_t slot, int64_t ahead_us)
+{
+    if (!CONFIG->hand_steady)
+        return ahead_us;
+    for (int i = 0; i < 3; i++) {
+        sample->velocity[i] *= g_leads[slot][hand].move;
+        sample->angular_velocity[i] *= g_leads[slot][hand].turn;
+    }
+    return ahead_us > HAND_AHEAD_US ? HAND_AHEAD_US : ahead_us;
+}
+
 void pose_receive(const avr_state *state, uint64_t now)
 {
     if (!usable(state->head.position, 13) || !usable(state->hand[0].position, 13) ||
@@ -122,6 +213,8 @@ void pose_receive(const avr_state *state, uint64_t now)
                                          state->head.angular_velocity, seconds, 100.0f);
     }
     g_states[next] = *state;
+    for (int hand = 0; hand < 2; hand++)
+        calm_hand(hand, &g_states[next].hand[hand], state->time, next);
     int32_t extra = CONFIG->prediction >= 0 ? CONFIG->prediction * 1000 : state->latency_us;
     extra = extra < 0 ? 0 : extra > 80000 ? 80000 : extra;
     /* No jumps: the game would feel every change as a jerk of the head. */
@@ -298,11 +391,14 @@ int pose_tracker(int device, uint32_t system, uint8_t *result)
         return 0;
     uint32_t current = __atomic_load_n(&g_current, __ATOMIC_ACQUIRE);
     avr_state state = g_states[current];
-    const avr_pose *sample = device == 0 ? &state.head : &state.hand[device == 1 ? 1 : 0];
+    int hand = device == 1;
+    avr_pose *sample = device == 0 ? &state.head : &state.hand[hand];
     if (!(sample->flags & AVR_POSE_VALID))
         return 0;
     uint64_t time = *(const uint64_t *)(result + 0x10);
     int64_t ahead = (int64_t)(time + (uint64_t)g_extra_us - state.time);
+    if (device)
+        ahead = hold_back(sample, hand, current, ahead);
     pose room = predict(sample, ahead);
     if (device == 0 && CONFIG->prediction_order != 1) /* 0 = the sample as it came, 2 = with the changes */
         room = CONFIG->prediction_order ? bend(room, current, ahead) : predict(sample, 0);

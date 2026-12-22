@@ -606,7 +606,7 @@ typedef struct {
     uint8_t trigger[2];
     uint8_t reserved1[2];
     uint32_t touched;
-    uint8_t touch_level[4];
+    uint8_t touch_level[4]; /* see put_touch() */
     float acceleration[3];
     float angular_velocity[3];
     float orientation[4];
@@ -632,16 +632,16 @@ typedef struct {
     float acceleration[2][3];
     float angular_velocity[2][3];
     float orientation[2][4];
-    uint8_t reserved1[8];
+    uint64_t timestamp;
     uint8_t connected[2];
     uint8_t connected_count[2];
-    uint8_t reserved2[4];
-    uint64_t timestamp;
+    uint8_t reserved1[12];
 } hands_data;
 _Static_assert(offsetof(hands_data, trigger) == 0x0C, "trigger");
 _Static_assert(offsetof(hands_data, touched) == 0x10, "touched");
 _Static_assert(offsetof(hands_data, acceleration) == 0x18, "acceleration");
 _Static_assert(offsetof(hands_data, orientation) == 0x48, "orientation");
+_Static_assert(offsetof(hands_data, timestamp) == 0x68, "timestamp");
 _Static_assert(offsetof(hands_data, connected) == 0x70, "connected");
 _Static_assert(sizeof(hands_data) == 0x80, "hands_data");
 
@@ -694,6 +694,10 @@ static void find_pad(void)
 /* Aim: rotation of the DualSense since its resting position. Pressing the touchpad recenters it. */
 #define BUTTON_TOUCHPAD 0x100000u
 #define BUTTON_CREATE 0x1u
+#define BUTTON_L2 0x100u
+#define BUTTON_R2 0x200u
+#define BUTTON_L1 0x400u
+#define BUTTON_R1 0x800u
 static float g_rest[4], g_aim[4] = {0.0f, 0.0f, 0.0f, 1.0f};
 static int g_rest_known;
 
@@ -786,6 +790,7 @@ static void read_pad(pad_data *pad)
         pad->stick[0] = pad->stick[1] = pad->stick[2] = pad->stick[3] = 128;
         pad->timestamp = vr_time_us();
     }
+    vr_link_sticks(pad->stick);
     update_aim(pad);
     log_buttons(pad);
     pad->connected = 1;
@@ -794,13 +799,78 @@ static void read_pad(pad_data *pad)
         pad->orientation[i] = g_aim[i];
 }
 
+/* ---- the Sense triggers: how near the finger is and what the motor in them is doing ----
+ * Games may read both. The meaning of the effect states was not checked against a real Sense. */
+
+/* Trigger left and right, then grip left and right: 0 = no finger near, 255 = on it. */
+static void put_touch(uint8_t level[4], int hand, uint32_t touched, uint8_t trigger, uint8_t grip)
+{
+    level[hand] = trigger || touched & (hand ? BUTTON_R2 : BUTTON_L2) ? 255 : 0;
+    level[2 + hand] = grip > 127 ? 255 : (uint8_t)(grip * 2); /* no sensor in most grips: the first half */
+}
+
+enum { EFFECT_OFF, EFFECT_FEEDBACK, EFFECT_WEAPON, EFFECT_VIBRATION, EFFECT_FEEDBACKS, EFFECT_SLOPE,
+       EFFECT_VIBRATIONS };
+enum { EFFECT_COMMANDS = 8, EFFECT_COMMAND_SIZE = 56, EFFECT_VALUES = 8 };
+
+static struct {
+    uint32_t mode;
+    uint8_t start, end; /* tenths of the way, 0 to 9 */
+} g_effects[2];
+static uint8_t g_pulled[2]; /* the triggers in the last reading */
+
+/* param: which triggers change (1 left, 2 right), then one command for each: mode and up to 48 bytes. */
+static void keep_effects(const uint8_t *param)
+{
+    for (int hand = 0; hand < 2; hand++) {
+        if (!(param[0] >> hand & 1))
+            continue;
+        const uint8_t *command = param + EFFECT_COMMANDS + hand * EFFECT_COMMAND_SIZE;
+        const uint8_t *values = command + EFFECT_VALUES;
+        uint32_t mode = *(const uint32_t *)command;
+        uint8_t start = values[0], end = values[1];
+        if (mode == EFFECT_FEEDBACKS || mode == EFFECT_VIBRATIONS) { /* one strength for each tenth */
+            values += mode == EFFECT_VIBRATIONS;
+            for (start = 0; start < 9 && !values[start];)
+                start++;
+        }
+        g_effects[hand].mode = mode;
+        g_effects[hand].start = start;
+        g_effects[hand].end = end;
+        NOTE("Sense: trigger effect of hand %d: mode %u, %u to %u\n", hand, mode, start, end);
+    }
+}
+
+/* What the controller would answer: 0 no effect, 1-2 resistance, 3-5 weapon, 6-7 vibration. */
+static uint32_t effect_state(int hand)
+{
+    uint32_t at = g_pulled[hand] * 10u / 256;
+    int reached = g_pulled[hand] && at >= g_effects[hand].start;
+    switch (g_effects[hand].mode) {
+    case EFFECT_FEEDBACK:
+    case EFFECT_FEEDBACKS:
+    case EFFECT_SLOPE:
+        return reached ? 2 : 1;
+    case EFFECT_WEAPON:
+        return !reached ? 3 : at < g_effects[hand].end ? 4 : 5;
+    case EFFECT_VIBRATION:
+    case EFFECT_VIBRATIONS:
+        return reached ? 7 : 6;
+    default:
+        return 0;
+    }
+}
+
 /* The headset controller on top of the DualSense: buttons are added up, and each stick or trigger goes to
  * the one farther from rest. With no headset, 0 and nothing changes. */
-static int merge_hand(int hand, pad_data *pad, uint32_t *touched, float orientation[4])
+static int merge_hand(int hand, pad_data *pad, uint32_t *touched, uint8_t *grip, float orientation[4])
 {
     stream_hand from;
+    *grip = pad->buttons & (hand ? BUTTON_R1 : BUTTON_L1) ? 255 : 0;
     if (!vr_link_hand(hand, &from))
         return 0;
+    if (from.grip > *grip)
+        *grip = from.grip;
     pad->buttons |= from.buttons;
     *touched |= from.touched;
     for (int i = 0; i < 2; i++) {
@@ -829,7 +899,8 @@ static void merge_pad(pad_data *pad)
     for (int hand = 0; hand < 2; hand++) {
         pad_data ours = *pad;
         uint32_t touched = 0;
-        if (!merge_hand(hand, &ours, &touched, ours.orientation))
+        uint8_t grip;
+        if (!merge_hand(hand, &ours, &touched, &grip, ours.orientation))
             continue;
         pad->buttons |= ours.buttons;
         pad->trigger[hand] = ours.trigger[hand];
@@ -880,7 +951,9 @@ static int hook_scePadReadState(int handle, pad_data *out)
     __atomic_store_n(&g_hands_read, vr_time_us(), __ATOMIC_RELAXED);
     read_pad(out);
     uint32_t touched = 0;
-    int merged = merge_hand(hand, out, &touched, out->orientation);
+    uint8_t grip;
+    int merged = merge_hand(hand, out, &touched, &grip, out->orientation);
+    g_pulled[hand] = out->trigger[hand];
     out->buttons &= g_hand_buttons[hand] | (merged ? BUTTON_CREATE : 0);
     if (hand)
         watch_options(out->buttons);
@@ -940,7 +1013,8 @@ static int hook_scePadVrControllerReadState(int handle, hand_data *out)
     pad_data pad;
     read_pad(&pad);
     vr_zero(out, sizeof(*out));
-    int merged = merge_hand(hand, &pad, &out->touched, pad.orientation);
+    uint8_t grip;
+    int merged = merge_hand(hand, &pad, &out->touched, &grip, pad.orientation);
     NOTE("Sense: hand %d read, from the headset=%d DualSense=0x%x buttons=0x%x\n", hand, merged,
          (uint32_t)g_pad, pad.buttons);
     out->buttons = pad.buttons & (g_hand_buttons[hand] | (merged ? BUTTON_CREATE : 0));
@@ -949,7 +1023,8 @@ static int hook_scePadVrControllerReadState(int handle, hand_data *out)
     out->stick[0] = pad.stick[hand * 2];
     out->stick[1] = pad.stick[hand * 2 + 1];
     out->touched |= out->buttons;
-    out->trigger[hand] = pad.trigger[hand];
+    out->trigger[hand] = g_pulled[hand] = pad.trigger[hand];
+    put_touch(out->touch_level, hand, out->touched, pad.trigger[hand], grip);
     for (int i = 0; i < 3; i++) {
         out->acceleration[i] = pad.acceleration[i];
         out->angular_velocity[i] = pad.angular_velocity[i];
@@ -972,11 +1047,13 @@ static int hook_scePadVrControllerReadCombinedState(int left, int right, hands_d
     vr_zero(out, sizeof(*out));
     for (int hand = 0; hand < 2; hand++) {
         pad = both;
-        int merged = merge_hand(hand, &pad, &out->touched, pad.orientation);
+        uint8_t grip;
+        int merged = merge_hand(hand, &pad, &out->touched, &grip, pad.orientation);
         out->buttons |= pad.buttons & (g_hand_buttons[hand] | (merged ? BUTTON_CREATE : 0));
         out->stick[hand].x = pad.stick[hand * 2];
         out->stick[hand].y = pad.stick[hand * 2 + 1];
-        out->trigger[hand] = pad.trigger[hand];
+        out->trigger[hand] = g_pulled[hand] = pad.trigger[hand];
+        put_touch(out->touch_level, hand, out->touched, pad.trigger[hand], grip);
         for (int i = 0; i < 3; i++) {
             out->acceleration[hand][i] = pad.acceleration[i];
             out->angular_velocity[hand][i] = pad.angular_velocity[i];
@@ -994,8 +1071,11 @@ static int hook_scePadVrControllerReadCombinedState(int left, int right, hands_d
 
 static int hook_scePadVrControllerSetTriggerEffects(int left, int right, const void *param)
 {
-    if (hand_of(left) >= 0 || hand_of(right) >= 0)
+    if (hand_of(left) >= 0 || hand_of(right) >= 0) {
+        if (param)
+            keep_effects(param);
         return 0;
+    }
     return orig_scePadVrControllerSetTriggerEffects(left, right, param);
 }
 
@@ -1017,13 +1097,13 @@ static int hook_scePadVrControllerSetTriggerEffect(int handle, const void *param
     return hand_of(handle) >= 0 ? 0 : orig_scePadVrControllerSetTriggerEffect(handle, param);
 }
 
-static int (*orig_scePadVrControllerGetTriggerEffectStates)(int, int, uint64_t *);
-static int hook_scePadVrControllerGetTriggerEffectStates(int left, int right, uint64_t *state)
+static int (*orig_scePadVrControllerGetTriggerEffectStates)(int, int, uint32_t *);
+static int hook_scePadVrControllerGetTriggerEffectStates(int left, int right, uint32_t *state)
 {
     if (hand_of(left) < 0 && hand_of(right) < 0)
         return orig_scePadVrControllerGetTriggerEffectStates(left, right, state);
-    if (state)
-        *state = 0; /* one 32-bit value per hand: no effect */
+    for (int hand = 0; state && hand < 2; hand++)
+        state[hand] = effect_state(hand);
     return 0;
 }
 

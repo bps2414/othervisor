@@ -161,7 +161,8 @@ static int run_ps5(double seconds, const char *path, const char *host)
 {
     stream_config config;
     stream_config_defaults(&config);
-    std::string text = "video=1\nhead=1\ncontrollers=1\naudio=both\nprediction=0\nheadset_ip=" + std::string(host);
+    // hand_steady holds the prediction of the hands back on purpose: tests/pose.c covers it
+    std::string text = "video=1\nhead=1\ncontrollers=1\naudio=both\nprediction=0\nhand_steady=0\nheadset_ip=" + std::string(host);
     stream_config_text(&config, text.data(), text.size());
     stream_config_finish(&config);
     stream_api api{};

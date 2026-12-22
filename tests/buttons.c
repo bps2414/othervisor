@@ -191,6 +191,23 @@ static void analog_limits(void)
         }
 }
 
+/* A worn stick that rests off the middle says nothing; pushed, it still goes all the way. */
+static void drift(void)
+{
+    static const struct { float value; int stick; } cases[] = {
+        {0, 128}, {0.14f, 128}, {-0.14f, 128}, {0.16f, 129}, {0.575f, 191}, {1, 255}, {-1, 0}};
+    g_config.stick_dead = 15;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        avr_state s = resting();
+        s.stick[0][0] = cases[i].value;
+        pad_receive(&s, vr_time_us());
+        stream_hand out = hand_of(0);
+        CHECK(abs(out.stick[0] - cases[i].stick) <= 1 && out.stick[1] == 128, "%g -> %u %u",
+              (double)cases[i].value, out.stick[0], out.stick[1]);
+    }
+    g_config.stick_dead = 0;
+}
+
 /* Input that makes no sense leaves the controller still: no stick in a corner, no undefined sum. */
 static void nan_sticks(void)
 {
@@ -280,6 +297,7 @@ int main(void)
         {"menu held across the reconnection", menu_across_sessions},
         {"triggers and grips, press and release", press_and_release},
         {"sticks at the limits and beyond", analog_limits},
+        {"a stick that drifts", drift},
         {"NaN in the sticks", nan_sticks},
         {"NaN in the triggers", nan_triggers},
         {"NaN in the hand pose", nan_pose},
@@ -287,6 +305,7 @@ int main(void)
         {"old or lost controller", old_or_lost},
     };
     stream_config_defaults(&g_config);
+    g_config.stick_dead = 0;
     g_config.hands = 1;
     g_api = &g_table;
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++)

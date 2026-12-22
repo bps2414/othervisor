@@ -243,6 +243,19 @@ int vr_link_hand(int hand, stream_hand *out)
     return g_api.hand && g_api.hand(hand, out);
 }
 
+/* The sticks of the DualSense, 0 to 255 with 128 in the middle. */
+void vr_link_sticks(uint8_t stick[4])
+{
+    for (int i = 0; i < 4; i += 2) {
+        float x = (float)(stick[i] - 128) / 127.0f, y = (float)(stick[i + 1] - 128) / 127.0f;
+        stream_dead_zone(&x, &y, g_config.stick_dead);
+        for (int j = 0; j < 2; j++) {
+            float at = 128.5f + (j ? y : x) * 127.0f;
+            stick[i + j] = at <= 0.0f ? 0 : at >= 255.0f ? 255 : (uint8_t)at;
+        }
+    }
+}
+
 int vr_link_rumble(int hand, const uint8_t motors[2])
 {
     if (!g_api.rumble || !g_config.hands || !g_api.connected() || !motors)

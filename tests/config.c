@@ -48,6 +48,7 @@ static const struct {
     RANGE("codec", codec, 1, 2), RANGE("hz", hz, 0, 120), RANGE("center", center, 0, 60),
     RANGE("adaptive", adaptive, 0, 1), RANGE("headset", auto_detect, 0, 1),
     RANGE("height_cm", height_cm, -100, 200), RANGE("hand_angle", hand_angle, -90, 90),
+    RANGE("hand_steady", hand_steady, 0, 100), RANGE("stick_dead", stick_dead, 0, 60),
     RANGE("prediction", prediction, -1, 100), RANGE("extra_memory", extra_memory, 0, 256),
     RANGE("prediction_order", prediction_order, 0, 2), RANGE("exact_pose", exact_pose, 0, 1),
     RANGE("own_gpu", own_gpu, 0, 1), RANGE("gpu_lens", gpu_lens, 0, 1), RANGE("tv", tv, 0, 1),
