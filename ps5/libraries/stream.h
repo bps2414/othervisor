@@ -173,6 +173,70 @@ void tv_update(uint64_t now, uint32_t fps, uint32_t kbits); /* video thread, as 
 int tv_busy(void); /* the GPU still has a picture to draw */
 void tv_release(void);
 
+/* ---- a sample passed from the network thread to the game's threads ---- */
+
+/* Two copies and a count for each. The writer, only one at a time, fills the copy not in use and then
+ * points at it; a reader so late that the writer came back to the copy it is reading sees the count change
+ * and takes the newer one. If that keeps happening, it takes the last one some reader got whole, kept in a
+ * second pair. Nobody waits.
+ * copies is STREAM_COPIES words of memory; size is a multiple of 4, the same in every call. */
+#define STREAM_COPIES(type) (4 * sizeof(type) / 4) /* two of the writer's, two kept */
+#define STREAM_TRIES 32
+typedef struct {
+    uint32_t current, count[2]; /* 0 = never written, odd = being written */
+} stream_pair;
+typedef struct {
+    stream_pair fresh, kept;
+    uint32_t keeping; /* a reader is writing the kept pair */
+} stream_pass;
+
+static inline void stream_publish(stream_pair *pair, uint32_t *copies, const void *data, size_t size)
+{
+    uint32_t next = !pair->current, count = pair->count[next]; /* only the writer changes them */
+    uint32_t *to = copies + next * (size / 4);
+    __atomic_store_n(&pair->count[next], count + 1, __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_RELEASE);
+    for (size_t i = 0; i < size / 4; i++) {
+        uint32_t word;
+        __builtin_memcpy(&word, (const uint8_t *)data + i * 4, 4);
+        __atomic_store_n(&to[i], word, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&pair->count[next], count + 2, __ATOMIC_RELEASE);
+    __atomic_store_n(&pair->current, next, __ATOMIC_RELEASE);
+}
+
+/* One attempt: 1 = out is a whole copy. */
+static inline int stream_copy(const stream_pair *pair, const uint32_t *copies, uint32_t *out, size_t words)
+{
+    uint32_t current = __atomic_load_n(&pair->current, __ATOMIC_ACQUIRE);
+    uint32_t count = __atomic_load_n(&pair->count[current], __ATOMIC_ACQUIRE);
+    if (!count || (count & 1))
+        return 0;
+    for (size_t i = 0; i < words; i++)
+        out[i] = __atomic_load_n(&copies[current * words + i], __ATOMIC_RELAXED);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return __atomic_load_n(&pair->count[current], __ATOMIC_RELAXED) == count;
+}
+
+/* 0 = nothing to give: nothing was published yet. out: aligned to 4. */
+static inline int stream_take(stream_pass *pass, uint32_t *copies, void *out, size_t size)
+{
+    size_t words = size / 4;
+    uint32_t *kept = copies + 2 * words;
+    for (int attempt = 0; attempt < STREAM_TRIES; attempt++) {
+        if (stream_copy(&pass->fresh, copies, (uint32_t *)out, words)) {
+            if (!__atomic_exchange_n(&pass->keeping, 1, __ATOMIC_ACQUIRE)) {
+                stream_publish(&pass->kept, kept, out, size);
+                __atomic_store_n(&pass->keeping, 0, __ATOMIC_RELEASE);
+            }
+            return 1;
+        }
+        if (attempt >= 3 && stream_copy(&pass->kept, kept, (uint32_t *)out, words))
+            return 1;
+    }
+    return 0;
+}
+
 /* ---- stream_pose.c ---- */
 
 void pose_receive(const avr_state *state, uint64_t now);

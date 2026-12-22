@@ -75,12 +75,22 @@ static quat heading(quat q)
 #define MAX_PREDICTION_US 100000
 #define DEFAULT_EYE_DISTANCE 0.063f
 
-static avr_state g_states[2];
-static uint32_t g_current; /* which of the two is valid */
+typedef struct { float move, turn; } leads; /* 0 to 1, how much of a hand to predict */
+
+/* All that goes together, written by the network thread and read by the game's: see stream_publish.
+ * aligned: avr_state is packed. */
+typedef struct {
+    avr_state state __attribute__((aligned(4)));
+    struct { vec3 push, turn; } changes; /* how the head's speeds are changing, per second */
+    leads hand[2];
+    int32_t extra_us;
+} pose_sample;
+_Static_assert(sizeof(pose_sample) % 4 == 0, "pose_sample");
+static pose_sample g_latest; /* of the network thread only */
+static stream_pass g_pass;
+static uint32_t g_copies[STREAM_COPIES(pose_sample)];
 static uint64_t g_received;
 static int32_t g_extra_us;
-static struct { float move, turn; } g_leads[2][2]; /* [the one in use][hand]: 0 to 1, how much to predict */
-static struct { vec3 push, turn; } g_changes[2]; /* how the head's speeds are changing, per second */
 
 static pose g_origin; /* origin of the local system, in the headset's room */
 static int g_origin_known;
@@ -144,14 +154,14 @@ static float between(float value, float low, float high)
     return value <= low ? 0 : value >= high ? 1 : (value - low) / (high - low);
 }
 
-static void calm_hand(int hand, avr_pose *sample, uint64_t time, uint32_t slot)
+static void calm_hand(int hand, avr_pose *sample, uint64_t time, leads *lead)
 {
     vec3 position = {sample->position[0], sample->position[1], sample->position[2]};
     vec3 velocity = {sample->velocity[0], sample->velocity[1], sample->velocity[2]};
     vec3 turning = {sample->angular_velocity[0], sample->angular_velocity[1], sample->angular_velocity[2]};
     quat q = normalize((quat){sample->orientation[0], sample->orientation[1], sample->orientation[2],
                               sample->orientation[3]});
-    g_leads[slot][hand].move = g_leads[slot][hand].turn = 1;
+    lead->move = lead->turn = 1;
     if (!CONFIG->hand_steady || !(sample->flags & AVR_POSE_VALID)) {
         g_calm[hand].known = 0;
         return;
@@ -180,18 +190,18 @@ static void calm_hand(int hand, avr_pose *sample, uint64_t time, uint32_t slot)
         old.z + (same * q.z - old.z) * part, old.w + (same * q.w - old.w) * part});
     memcpy(sample->position, &g_calm[hand].position, sizeof(sample->position));
     memcpy(sample->orientation, &g_calm[hand].orientation, sizeof(sample->orientation));
-    g_leads[slot][hand].move = between(speed, 0.1f, 0.8f);
-    g_leads[slot][hand].turn = between(spin, 0.4f, 3.0f);
+    lead->move = between(speed, 0.1f, 0.8f);
+    lead->turn = between(spin, 0.4f, 3.0f);
 }
 
 /* The speeds of a hand as the prediction may use them. */
-static int64_t hold_back(avr_pose *sample, int hand, uint32_t slot, int64_t ahead_us)
+static int64_t hold_back(avr_pose *sample, leads lead, int64_t ahead_us)
 {
     if (!CONFIG->hand_steady)
         return ahead_us;
     for (int i = 0; i < 3; i++) {
-        sample->velocity[i] *= g_leads[slot][hand].move;
-        sample->angular_velocity[i] *= g_leads[slot][hand].turn;
+        sample->velocity[i] *= lead.move;
+        sample->angular_velocity[i] *= lead.turn;
     }
     return ahead_us > HAND_AHEAD_US ? HAND_AHEAD_US : ahead_us;
 }
@@ -201,25 +211,26 @@ void pose_receive(const avr_state *state, uint64_t now)
     if (!usable(state->head.position, 13) || !usable(state->hand[0].position, 13) ||
         !usable(state->hand[1].position, 13))
         return;
-    uint32_t next = !g_current;
-    const avr_state *last = &g_states[g_current];
+    const avr_state *last = &g_latest.state;
     int64_t passed = (int64_t)(state->time - last->time);
-    memset(&g_changes[next], 0, sizeof(g_changes[next]));
     if (passed > 2000 && passed < 50000) {
         float seconds = (float)passed * 0.000001f;
-        g_changes[next].push = change_of(g_changes[g_current].push, last->head.velocity,
-                                         state->head.velocity, seconds, 20.0f);
-        g_changes[next].turn = change_of(g_changes[g_current].turn, last->head.angular_velocity,
-                                         state->head.angular_velocity, seconds, 100.0f);
+        g_latest.changes.push = change_of(g_latest.changes.push, last->head.velocity,
+                                          state->head.velocity, seconds, 20.0f);
+        g_latest.changes.turn = change_of(g_latest.changes.turn, last->head.angular_velocity,
+                                          state->head.angular_velocity, seconds, 100.0f);
+    } else {
+        memset(&g_latest.changes, 0, sizeof(g_latest.changes));
     }
-    g_states[next] = *state;
+    g_latest.state = *state;
     for (int hand = 0; hand < 2; hand++)
-        calm_hand(hand, &g_states[next].hand[hand], state->time, next);
+        calm_hand(hand, &g_latest.state.hand[hand], state->time, &g_latest.hand[hand]);
     int32_t extra = CONFIG->prediction >= 0 ? CONFIG->prediction * 1000 : state->latency_us;
     extra = extra < 0 ? 0 : extra > 80000 ? 80000 : extra;
     /* No jumps: the game would feel every change as a jerk of the head. */
-    g_extra_us += (extra - g_extra_us) / 32;
-    __atomic_store_n(&g_current, next, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_extra_us, g_extra_us + (extra - g_extra_us) / 32, __ATOMIC_RELAXED);
+    g_latest.extra_us = g_extra_us;
+    stream_publish(&g_pass.fresh, g_copies, &g_latest, sizeof(g_latest));
     __atomic_store_n(&g_received, now, __ATOMIC_RELEASE);
 }
 
@@ -251,13 +262,13 @@ static pose predict(const avr_pose *sample, int64_t ahead_us)
 }
 
 /* Second order: what the change of the speeds adds. Past 60 ms it would only amplify noise. */
-static pose bend(pose p, uint32_t current, int64_t ahead_us)
+static pose bend(pose p, const pose_sample *seen, int64_t ahead_us)
 {
     float seconds = (float)(ahead_us < 0 ? 0 : ahead_us > 60000 ? 60000 : ahead_us) * 0.000001f;
     float half = seconds * seconds * 0.5f;
-    vec3 turn = g_changes[current].turn;
+    vec3 turn = seen->changes.turn;
     turn = (vec3){turn.x * half, turn.y * half, turn.z * half};
-    p.position = add(p.position, g_changes[current].push, half);
+    p.position = add(p.position, seen->changes.push, half);
     p.orientation = normalize(multiply(from_rotation(turn), p.orientation));
     return p;
 }
@@ -340,7 +351,7 @@ static trace_entry *trace(uint32_t kind, uint64_t time)
     trace_entry *entry = &g_trace[__atomic_fetch_add(&g_trace_next, 1, __ATOMIC_RELAXED) % TRACE_ROOM];
     memset(entry, 0, sizeof(*entry));
     entry->kind = kind;
-    entry->extra_us = g_extra_us;
+    entry->extra_us = __atomic_load_n(&g_extra_us, __ATOMIC_RELAXED);
     entry->now = vr_time_us();
     entry->time = time;
     return entry;
@@ -389,19 +400,21 @@ int pose_tracker(int device, uint32_t system, uint8_t *result)
 {
     if (!pose_active() || !(device == 0 ? CONFIG->head : CONFIG->hands))
         return 0;
-    uint32_t current = __atomic_load_n(&g_current, __ATOMIC_ACQUIRE);
-    avr_state state = g_states[current];
+    pose_sample seen;
+    if (!stream_take(&g_pass, g_copies, &seen, sizeof(seen)))
+        return 0;
+    avr_state state = seen.state;
     int hand = device == 1;
     avr_pose *sample = device == 0 ? &state.head : &state.hand[hand];
     if (!(sample->flags & AVR_POSE_VALID))
         return 0;
     uint64_t time = *(const uint64_t *)(result + 0x10);
-    int64_t ahead = (int64_t)(time + (uint64_t)g_extra_us - state.time);
+    int64_t ahead = (int64_t)(time + (uint64_t)seen.extra_us - state.time);
     if (device)
-        ahead = hold_back(sample, hand, current, ahead);
+        ahead = hold_back(sample, seen.hand[hand], ahead);
     pose room = predict(sample, ahead);
     if (device == 0 && CONFIG->prediction_order != 1) /* 0 = the sample as it came, 2 = with the changes */
-        room = CONFIG->prediction_order ? bend(room, current, ahead) : predict(sample, 0);
+        room = CONFIG->prediction_order ? bend(room, &seen, ahead) : predict(sample, 0);
 
     if (device == 0) {
         uint32_t resets = *(const uint32_t *)(result + 0x08); /* goes up at each recentering */
@@ -505,7 +518,11 @@ int pose_of_frame(uint64_t time, avr_frame *frame)
         room = g_origin; /* no head: the picture stays still in the room */
         room.position.y -= height_offset();
     } else if (pose_active()) {
-        set_origin(predict(&g_states[g_current].head, 0));
+        pose_sample seen;
+        if (!stream_take(&g_pass, g_copies, &seen, sizeof(seen)))
+            return 0;
+        avr_pose head = seen.state.head;
+        set_origin(predict(&head, 0));
         return pose_of_frame(time, frame);
     } else {
         return 0;

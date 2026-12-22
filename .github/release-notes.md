@@ -4,8 +4,15 @@ Othervisor was running; the cause is not known.
 
 ### New in 0.2.1
 
-Only the PS5 side changed: **the headset app is still 0.2.0**, there is nothing to update on the headset.
+Only the PS5 side changed: **the headset
+app is still 0.2.0**, there is nothing to update on the headset.
 
+- **Signed updates.** The PS5 only installs a version whose list is signed with a key of the project. This protects
+  the updates made **from 0.2.1 on**; the one that brings you to 0.2.1 is still checked as before.
+- A button could seem released for an instant when a sample from the headset arrived while the game was reading
+  the one before. The reading is now whole.
+- Turning the video off now waits for the picture being taken before giving its memory back.
+- A slow browser or a slow download from the page no longer keeps the PS5 from hearing the headset.
 - **Steadier hands.** The tremble of a hand held still no longer grows on the way to the game. **Steady hands** on
   the page of the PS5 sets how much.
 - **Stick dead zone**, 15% to begin with, against sticks that drift. Raise it on the page if yours drifts more.
@@ -14,11 +21,12 @@ Only the PS5 side changed: **the headset app is still 0.2.0**, there is nothing 
 - The Sense triggers now report the finger on them and the state of their effect.
 - The headset app has its own version number and is only offered when it changed.
 
-Tried in Resident Evil Village on one PS5 and a Quest 2: the hands and the picture were fine. **Known problems:** in
-that game, pulling the trigger moves the finger but the gun did not fire, and the cause is not known yet; a badly worn
-stick still drifts with the 15% dead zone.
+**What was tried.** The first four items were tested on a computer and **not yet on a console**. The others, in an
+earlier build, were tried in Resident Evil Village on one PS5 and a Quest 2: the hands and the picture
+were fine. **Known problems:** in that game, pulling the trigger moves the finger but the gun did not fire, and the
+cause is not known yet; a badly worn stick still drifts with the 15% dead zone.
 
-Right after the update from 0.2.0, close and open the game.
+Right after the update, close and open the game.
 
 ### Install on Windows
 

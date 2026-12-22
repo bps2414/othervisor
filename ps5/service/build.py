@@ -2,9 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Builds the PS5 service (dist/othervisor.elf), with the page inside.
 
-Runs on Linux/WSL:  python3 ps5/service/build.py [--host OUTPUT FOLDER]
+Runs on Linux/WSL:  python3 ps5/service/build.py [--host OUTPUT FOLDER] [--update-test ADDRESS AUTHORITY]
 
 --host builds for Linux itself, with its files in FOLDER, for the tests.
+--update-test builds a service that takes its updates from a computer, for tools/update_test.py. It goes to
+build/update-test/, never to dist/.
 """
 
 import argparse
@@ -13,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -24,6 +27,8 @@ from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+# The public keys that may sign update.txt: the main one and the one kept offline, in PEM.
+UPDATE_KEYS = Path(os.environ.get("OTHERVISOR_UPDATE_KEYS", HERE / "update_keys.pub"))
 LIBRARIES = ROOT / "ps5/libraries"
 sys.path.insert(0, str(ROOT / "brand"))
 from brand import css, icon, languages, logo  # noqa: E402
@@ -99,14 +104,32 @@ def c_array(name, data):
             + ",".join(str(byte) for byte in data) + "};\n")
 
 
+def update_keys(path=UPDATE_KEYS):
+    """The PEM public keys of a file, the main one first."""
+    found = re.findall(r"-----BEGIN PUBLIC KEY-----[A-Za-z0-9+/=\s]+?-----END PUBLIC KEY-----",
+                       path.read_text(encoding="ascii")) if path.exists() else []
+    if len(found) != 2 or found[0].split() == found[1].split():
+        raise SystemExit(f"{path}: two different public keys are needed, the main one and the reserve "
+                         "(docs/BUILDING.md, \"Signing the updates\")")
+    return [key.replace("\r", "") + "\n" for key in found]
+
+
+def keys_header(keys):
+    """update_keys.h, which update.c includes."""
+    return "static const char *const update_keys[] = {\n" + "".join(f"    {json.dumps(key)},\n" for key in keys) + "};\n"
+
+
 def main():
     parser = argparse.ArgumentParser(description="Build the PS5 service into dist/othervisor.elf.")
     parser.add_argument("--host", nargs=2, metavar=("OUTPUT", "FOLDER"),
                         help="build for this computer instead, keeping its files in FOLDER")
+    parser.add_argument("--update-test", nargs=2, metavar=("ADDRESS", "AUTHORITY"),
+                        help="take updates from https://ADDRESS, whose certificate AUTHORITY signed; never release it")
     args = parser.parse_args()
     out = ROOT / "build/service"
     out.mkdir(parents=True, exist_ok=True)
     icon(out / "icon0.png")
+    (out / "update_keys.h").write_text(keys_header(update_keys()))
     (out / "page.h").write_text(c_array("page_html", page())
                                 + c_array("icon_png", (out / "icon0.png").read_bytes()))
     build = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -114,13 +137,18 @@ def main():
                HERE / "https.c", HERE / "update.c",
                *(LIBRARIES / f"{name}.c" for name in ("common", "stream_net", "stream_config", "stream_sound"))]
     folder = args.host[1] if args.host else "/data/othervisor"
-    (out / "authorities.h").write_text(c_array("authorities_pem", fetch(AUTHORITIES_URL, AUTHORITIES_SHA256) + b"\0"))
+    authorities, test = fetch(AUTHORITIES_URL, AUTHORITIES_SHA256), []
+    if args.update_test:
+        address, authority = args.update_test
+        authorities += b"\n" + Path(authority).read_bytes()
+        test = [f'-DUPDATE_LIST="https://{address}/update.txt"', f'-DUPDATE_FILES="https://{address}/v"']
+    (out / "authorities.h").write_text(c_array("authorities_pem", authorities + b"\0"))
     include, objects = tls_objects("clang-18", ["-g"], "host") if args.host else \
         tls_objects(SDK / "bin/prospero-clang", [], "ps5")
     flags = ["-O2", "-Wall", "-Wextra", f"-I{out}", f"-I{include}", f'-DOTHERVISOR_BUILD="{build}"',
              f'-DOTHERVISOR_VERSION="{VERSION}"', f'-DOTHERVISOR_APP="{APP_VERSION}"',
              "-ffunction-sections", "-Wl,--gc-sections",
-             f'-DSTREAM_STATUS="{folder}/screen.txt"', *sources, *objects]
+             f'-DSTREAM_STATUS="{folder}/screen.txt"', *test, *sources, *objects]
     if args.host:
         target = Path(args.host[0])
         command = ["clang-18", "-g", "-D_GNU_SOURCE", "-fsanitize=address,undefined", "-DOTHERVISOR_HOST",
@@ -130,8 +158,8 @@ def main():
                    "-Wl,--allow-multiple-definition",  # of what screen.c has, tests/host.c is a stand-in
                    "-lpthread", "-o", target]
     else:
-        target = ROOT / "dist/othervisor.elf"
-        target.parent.mkdir(exist_ok=True)
+        target = ROOT / ("build/update-test" if args.update_test else "dist") / "othervisor.elf"
+        target.parent.mkdir(parents=True, exist_ok=True)
         # libSceAppInstUtil hangs while loading, before main, unless libSceIpmi comes first.
         libraries = ["-Wl,--no-as-needed", "-lSceIpmi", "-lSceAppInstUtil", "-lSceUserService",
                      "-lSceSystemService"]
