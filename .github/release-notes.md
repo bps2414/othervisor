@@ -2,13 +2,13 @@
 before the rename to Othervisor; since then one game entered VR with it. A game crashed that console once while
 Othervisor was running; the cause is not known.
 
-### New in 0.2.2
+### New in 0.2.1
 
-0.2.1 was never published, so this also brings what was prepared for it. Only the PS5 side changed: **the headset
+Only the PS5 side changed: **the headset
 app is still 0.2.0**, there is nothing to update on the headset.
 
 - **Signed updates.** The PS5 only installs a version whose list is signed with a key of the project. This protects
-  the updates made **from 0.2.2 on**; the one that brings you to 0.2.2 is still checked as before.
+  the updates made **from 0.2.1 on**; the one that brings you to 0.2.1 is still checked as before.
 - A button could seem released for an instant when a sample from the headset arrived while the game was reading
   the one before. The reading is now whole.
 - Turning the video off now waits for the picture being taken before giving its memory back.
@@ -21,8 +21,8 @@ app is still 0.2.0**, there is nothing to update on the headset.
 - The Sense triggers now report the finger on them and the state of their effect.
 - The headset app has its own version number and is only offered when it changed.
 
-**What was tried.** The first four items were tested on a computer and **not yet on a console**. The others, in the
-build prepared as 0.2.1, were tried in Resident Evil Village on one PS5 and a Quest 2: the hands and the picture
+**What was tried.** The first four items were tested on a computer and **not yet on a console**. The others, in an
+earlier build, were tried in Resident Evil Village on one PS5 and a Quest 2: the hands and the picture
 were fine. **Known problems:** in that game, pulling the trigger moves the finger but the gun did not fire, and the
 cause is not known yet; a badly worn stick still drifts with the 15% dead zone.
 

@@ -12,8 +12,8 @@ O Othervisor foi feito para a **sua rede de casa**.
 - As **atualizações** vêm do GitHub por HTTPS com o certificado conferido. A lista de uma versão é assinada
   com uma chave do projeto (ECDSA P-256), e cada arquivo precisa bater com o SHA-256 que está nela: quem
   conseguir mudar o que o GitHub entrega não consegue fazer o PS5 instalar a própria versão. **Essa proteção
-  só vale para atualizações feitas a partir da 0.2.2**: a 0.2.0 e a 0.2.1 não olham a assinatura, então a
-  atualização que as leva para a 0.2.2 confia só no HTTPS. Qualquer um na sua rede pode iniciar uma
+  só vale para atualizações feitas a partir da 0.2.1**: a 0.2.0 não olha a assinatura, então a
+  atualização que a leva para a 0.2.1 confia só no HTTPS. Qualquer um na sua rede pode iniciar uma
   atualização, mas só para uma versão oficial. O app vai do PS5 para o headset sem criptografia; o Android
   recusa um que não tenha sido assinado com a mesma chave.
 - A lista de headsets permitidos evita acidentes, não um invasor na sua rede.

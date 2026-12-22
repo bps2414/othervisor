@@ -273,7 +273,7 @@ static void extra_content(void)
     CHECK(!believed());
 }
 
-/* 0.2.0 and 0.2.1 read the list without knowing the signature: what they need is still there. */
+/* 0.2.0 reads the list without knowing the signature: what it needs is still there. */
 static void old_versions_read_it(void)
 {
     published("0.2.2", "main");
@@ -403,7 +403,7 @@ int main(int argc, char **argv)
         {"signed by another key", wrong_key},
         {"any byte changed, or cut short", altered},
         {"something after the signature", extra_content},
-        {"0.2.0 and 0.2.1 can read it", old_versions_read_it},
+        {"0.2.0 can read it", old_versions_read_it},
         {"the two keys of the repository", keys_of_the_repository},
         {"a whole update", whole_update},
         {"a signed older version", old_version},
