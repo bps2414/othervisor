@@ -114,6 +114,7 @@ static int g_suspended;        /* 1 = asked, 2 = all released */
 static int g_stuck;            /* the GPU did not let go of the memory: no video until the game closes */
 
 static int g_ready;     /* the render thread may take pictures */
+static int g_flipping;  /* calls of stream_flip under way: teardown waits for them */
 /* Who converts: the GPU, the CPU on a copy made by the GPU, or the CPU straight from the image of the game,
  * which only draws on it again two pictures later. */
 enum { BY_GPU, BY_COPY, BY_CPU };
@@ -325,6 +326,12 @@ static int on_time(uint64_t now)
     return 1;
 }
 
+static void flip_left(const int *entered)
+{
+    (void)entered;
+    __atomic_fetch_sub(&g_flipping, 1, __ATOMIC_SEQ_CST);
+}
+
 static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
 {
     uint32_t bytes = image->columns * image->rows * image->slices << 16;
@@ -333,7 +340,10 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
     __atomic_store_n(&g_through_gpu, dcb != 0, __ATOMIC_RELEASE);
     if (bytes > g_image_bytes)
         __atomic_store_n(&g_image_bytes, bytes, __ATOMIC_RELEASE);
-    if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE))
+    /* Counted in before looking at g_ready, both in one order for every thread: either teardown sees this
+     * call, or this call sees that there is nothing to use. Counted out at every return. */
+    int entered __attribute__((cleanup(flip_left))) = __atomic_fetch_add(&g_flipping, 1, __ATOMIC_SEQ_CST);
+    if (!__atomic_load_n(&g_ready, __ATOMIC_SEQ_CST))
         return;
     uint64_t now = vr_time_us();
     if (!on_time(now))
@@ -698,17 +708,19 @@ static int finish_encoding(void)
 /* Closes all that depends on the encoder. Only after the GPU let go of every slot. */
 static void teardown(void)
 {
-    __atomic_store_n(&g_ready, 0, __ATOMIC_RELEASE);
-    sceKernelUsleep(50000); /* a stream_flip already past the check ends */
-    int stuck = 0;
-    for (uint32_t i = 0; i < g_slot_count; i++) {
+    __atomic_store_n(&g_ready, 0, __ATOMIC_SEQ_CST);
+    for (int wait = 0; wait < 300 && __atomic_load_n(&g_flipping, __ATOMIC_SEQ_CST); wait++)
+        sceKernelUsleep(10000);
+    int stuck = __atomic_load_n(&g_flipping, __ATOMIC_SEQ_CST) != 0;
+    for (uint32_t i = 0; !stuck && i < g_slot_count; i++) {
         const gpu_marks *marks = &((gpu_slot *)g_shared.address + i)->marks;
         for (int wait = 0; wait < 300 && marks->done != g_slots[i].sequence; wait++)
             sceKernelUsleep(10000);
         stuck |= marks->done != g_slots[i].sequence;
     }
     if (stuck) {
-        vr_log("  video: the GPU still uses the memory; off until the game closes, the game goes on\n");
+        vr_log("  video: the %s still uses the memory; off until the game closes, the game goes on\n",
+               __atomic_load_n(&g_flipping, __ATOMIC_SEQ_CST) ? "drawing thread" : "GPU");
         g_stuck = 1;
         g_slot_count = 0;
         return;

@@ -12,7 +12,7 @@ python3 tools/privacy_scan.py
 
 `tests/run.sh` builds the real source files of the PS5 and headset for Linux, with the address and
 undefined-behaviour sanitizers, and checks: poses and prediction, buttons, the samples passing between the
-network thread and the game's threads, configuration, memory, encoder
+network thread and the game's threads, the video being turned on and off, configuration, memory, encoder
 setup, bitrate control, packets on both sides, the network and the fake devices talking to each other, picture
 pacing, TV picture, lens correction and the headset panel.
 

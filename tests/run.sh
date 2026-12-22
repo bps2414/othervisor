@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests on the PC (Linux/WSL, clang 18), with ASan and UBSan:  tests/run.sh [test...]
-# With no name, all of them: pose buttons handoff config memory encoder bitrate packets network simulators
+# With no name, all of them: pose buttons handoff cycle config memory encoder bitrate packets network simulators
 # jitter tv image lens menu.
 # TIMES=n repeats the network one; PHOTOS=folder says where the converter's photos are (default: logs).
 cd "$(dirname "$0")/.." || exit 2
@@ -25,7 +25,7 @@ export PYTHONDONTWRITEBYTECODE=1
 CHECKS="-g -O1 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=alignment -fno-sanitize-recover=all"
 FLAGS="$CHECKS -mavx2 -Wall -Wextra -Ips5/libraries -Iprotocol -DOTHERVISOR_HOST -DOTHERVISOR_BUILD=\"test\" -DSTREAM_FOLDER=\"$OUT/data\""
 LIBKERNEL="-Wno-incompatible-library-redeclaration"
-ALL="pose buttons handoff config memory encoder bitrate packets network simulators jitter tv image lens menu"
+ALL="pose buttons handoff cycle config memory encoder bitrate packets network simulators jitter tv image lens menu"
 FAILED=""
 
 c() { # object source [options]
@@ -55,6 +55,12 @@ test_buttons() {
 }
 test_handoff() {
     c t_handoff tests/handoff.c && link handoff t_handoff pose pad config common host && "$OUT/handoff"
+}
+test_cycle() { # stream_cycle.c includes stream_main.c, which has its own of what host.c stands in for
+    c host_cycle tests/host.c $LIBKERNEL -Dvenc_size=host_venc_size -Dstream_status=host_status \
+        -Dnet_may_call=host_may_call &&
+        c t_cycle tests/stream_cycle.c $LIBKERNEL && c stream_config ps5/libraries/stream_config.c &&
+        link cycle t_cycle stream_config common host_cycle && "$OUT/cycle"
 }
 test_config() { # stream_link.c names half of libSceHmd2, which this test does not call
     c t_config tests/config.c $LIBKERNEL -fno-pie &&
