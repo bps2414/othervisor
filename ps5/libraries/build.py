@@ -364,7 +364,7 @@ def build(module, build_id):
     build_flag = f'-DOTHERVISOR_BUILD="{build_id}"'
     extra = [SOURCES / name for name in config.get("extra", [])]
     hooked = [n for path in extra
-              for n in re.findall(r"^ +(?:HOOK|OPTIONAL)\((\w+)\)", path.read_text(), re.M)]
+              for n in re.findall(r"^ +(?:HOOK|OPTIONAL|KNOWN)\((\w+)\)", path.read_text(), re.M)]
     (out / "nids.h").write_text("".join(f'#define NID_{n} "{nid(n)}"\n' for n in hooked))
     for shader, name in config.get("shaders", {}).items():
         shader_header(SOURCES / shader, name, out)

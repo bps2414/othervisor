@@ -137,7 +137,7 @@ static void all_returned(int64_t memory)
 static void enough(void)
 {
     start(3840, 2160, 256 * MIB);
-    CHECK(!venc_open());
+    CHECK(!venc_open(8));
     CHECK(g.height == 2160 && g.inputs == 3, "%u, %u inputs", g.height, g.inputs);
     all_returned(256 * MIB);
 }
@@ -146,7 +146,7 @@ static void enough(void)
 static void one_input_only(void)
 {
     start(3840, 2160, 37 * MIB); /* work: 21 MiB in 4K; each input: 12 */
-    CHECK(!venc_open());
+    CHECK(!venc_open(8));
     CHECK(g.height == 1440 && g.inputs == 3, "%u, %u inputs", g.height, g.inputs);
     all_returned(37 * MIB);
 }
@@ -155,7 +155,7 @@ static void any_amount(void)
 {
     for (int64_t memory = 0; memory < 80; memory++) {
         start(3840, 2160, memory * MIB);
-        int result = venc_open();
+        int result = venc_open(8);
         CHECK(!result || !g_running, "%d MiB", (int)memory);
         CHECK(result || g.inputs, "%d MiB", (int)memory);
         CHECK(memory < 28 || (!result && g.height >= 1080 && g.inputs >= 2), "%d MiB: %u, %u inputs",
@@ -169,20 +169,20 @@ static void hangs_in_4k(void)
 {
     start(3840, 2160, 256 * MIB);
     g_silent = 2160;
-    CHECK(!venc_open());
+    CHECK(!venc_open(8));
     CHECK(g.height == 1440 && g.inputs == 3 && g_leaks == 1, "%u, %u inputs, %d leaks", g.height,
           g.inputs, g_leaks);
     int64_t left = g_left;
     venc_close();
-    CHECK(!venc_open() && g.height == 1440 && g_leaks == 1 && g_left == left);
+    CHECK(!venc_open(8) && g.height == 1440 && g_leaks == 1 && g_left == left);
 }
 
 static void always_hangs(void)
 {
     start(3840, 2160, 512 * MIB);
     g_silent = 1;
-    CHECK(venc_open() && !g_running && g_leaks == 2);
-    CHECK(venc_open(), "opened after two hangs");
+    CHECK(venc_open(8) && !g_running && g_leaks == 2);
+    CHECK(venc_open(8), "opened after two hangs");
 }
 
 /* It only took half of the rate: nobody may ask for all of it later. */
@@ -190,7 +190,7 @@ static void refused_rate(void)
 {
     start(2560, 1440, 256 * MIB);
     g_max_target = 40000000;
-    CHECK(!venc_open());
+    CHECK(!venc_open(8));
     CHECK(g.height == 1440 && g_target == 30000000, "%u, %u bit/s", g.height, g_target);
     venc_bitrate(60000, 60);
     CHECK(g_target == 30000000, "%u bit/s", g_target);

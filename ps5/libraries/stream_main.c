@@ -125,6 +125,8 @@ static uint64_t g_next_take;
 static uint32_t g_drawn; /* pictures the game drew, sent or not */
 static uint64_t g_last_flip; /* 0 = the game has not drawn in VR yet */
 static int g_gave_up;        /* no video until the game closes */
+static int g_asleep;         /* the headset is on, but on nobody's head: no pictures */
+static uint32_t g_fps;       /* asked for in config.ini, or 60 when the game could not */
 static int g_running;
 static void *g_thread, *g_helper;
 
@@ -235,6 +237,16 @@ static void fill_lens(image_layout *out, const uint32_t *layer)
         }
 }
 
+/* The sides of what one eye draws, and of what the headset shows of it: the rest stays out of the video. */
+static void cut_sides(image_view *view, int down, float low, float high, float low_shown, float high_shown)
+{
+    float all = low + high;
+    low_shown = low_shown < low ? low_shown : low;
+    high_shown = high_shown < high ? high_shown : high;
+    view->from[down] = (low - low_shown) / all;
+    view->part[down] = (low_shown + high_shown) / all;
+}
+
 void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *image)
 {
     game_layer layer;
@@ -243,7 +255,7 @@ void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *imag
     out->rows = image->rows;
     out->slices = image->slices;
     out->layout = AVR_FLAT;
-    out->view[0] = (image_view){0, 0, image->width, image->height, 0.5f, 0.5f, 0, {{0}}};
+    out->view[0] = (image_view){0, 0, image->width, image->height, 0.5f, 0.5f, 0, {{0}}, {0}, {0}};
     if (!find_layer(flip_arg, &layer) || layer.type != LAYER_STEREO)
         return;
     out->layout = AVR_STEREO;
@@ -252,13 +264,13 @@ void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *imag
         image_view *view = &out->view[i];
         const float *t = layer.tangents[i];
         *view = (image_view){layer.eye[i].x, layer.eye[i].y, layer.eye[i].width,
-                             layer.eye[i].height, 0.5f, 0.5f, 0, {{0}}};
+                             layer.eye[i].height, 0.5f, 0.5f, 0, {{0}}, {0}, {0}};
         if (view->width < 16 || view->height < 16 || view->x + view->width > image->width ||
             view->y + view->height > image->height)
             *view = image->slices == 2
-                        ? (image_view){0, 0, image->width, image->height, 0.5f, 0.5f, 0, {{0}}}
+                        ? (image_view){0, 0, image->width, image->height, 0.5f, 0.5f, 0, {{0}}, {0}, {0}}
                         : (image_view){(uint32_t)i * image->width / 2, 0, image->width / 2,
-                                       image->height, 0.5f, 0.5f, 0, {{0}}};
+                                       image->height, 0.5f, 0.5f, 0, {{0}}, {0}, {0}};
         if (image->slices == 2)
             view->x += (uint32_t)i * image->columns * 128;
         if (t[0] > 0.1f && t[1] > 0.1f && t[2] > 0.1f && t[3] > 0.1f) {
@@ -270,7 +282,29 @@ void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *imag
             out->aspect = (float)view->width / (float)view->height;
         }
     }
+    float shown[4];
+    for (int i = 0; i < 2 && CONFIG->view && net_view(shown); i++) {
+        const float *t = layer.tangents[i];
+        if (!(t[0] > 0.1f && t[1] > 0.1f && t[2] > 0.1f && t[3] > 0.1f))
+            break;
+        cut_sides(&out->view[i], 0, t[0], t[1], shown[i ? 1 : 0], shown[i ? 0 : 1]);
+        cut_sides(&out->view[i], 1, t[2], t[3], shown[2], shown[3]);
+    }
     fill_lens(out, image->layer);
+}
+
+/* From the tangents of what the game drew to the ones of what goes in the video. */
+static void cut_tangents(const image_layout *layout, float tangents[2][4])
+{
+    for (int eye = 0; eye < 2; eye++)
+        for (int down = 0; down < 2; down++) {
+            const image_view *view = &layout->view[eye];
+            float *t = &tangents[eye][down * 2], all = t[0] + t[1];
+            if (!(view->part[down] > 0.0f))
+                continue;
+            t[0] -= view->from[down] * all;
+            t[1] = view->part[down] * all - t[0];
+        }
 }
 
 static void measure_lens(const image_layout *layout)
@@ -319,7 +353,7 @@ static void check_lens(const slot *s, const gpu_slot *shared)
 /* More pictures than asked for: takes one per period, without piling up delay. */
 static int on_time(uint64_t now)
 {
-    uint64_t period = 1000000 / (uint32_t)CONFIG->fps;
+    uint64_t period = 1000000 / stream_fps();
     if (now + period / 8 < g_next_take)
         return 0;
     g_next_take = g_next_take + period > now ? g_next_take + period : now + period;
@@ -343,7 +377,7 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
     /* Counted in before looking at g_ready, both in one order for every thread: either teardown sees this
      * call, or this call sees that there is nothing to use. Counted out at every return. */
     int entered __attribute__((cleanup(flip_left))) = __atomic_fetch_add(&g_flipping, 1, __ATOMIC_SEQ_CST);
-    if (!__atomic_load_n(&g_ready, __ATOMIC_SEQ_CST))
+    if (!__atomic_load_n(&g_ready, __ATOMIC_SEQ_CST) || __atomic_load_n(&g_asleep, __ATOMIC_ACQUIRE))
         return;
     uint64_t now = vr_time_us();
     if (!on_time(now))
@@ -403,6 +437,7 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
     s->job.chroma = (uint64_t)chroma;
     s->job.width = g_width;
     s->job.height = g_height;
+    s->job.deep = venc_depth() == 10;
     s->job.source = image->base;
     s->source_width = image_line(&layout, image->width);
     s->source_bytes = bytes;
@@ -631,10 +666,10 @@ static void start_encoding(uint32_t index)
         venc_key();
     if (net_bitrate() != g_rate && net_connected()) {
         g_rate = net_bitrate();
-        venc_bitrate(g_rate, (uint32_t)CONFIG->fps);
+        venc_bitrate(g_rate, stream_fps());
     }
     s->frame = (avr_frame){
-        .layout = (uint8_t)s->layout, .codec = (uint8_t)g_codec,
+        .layout = (uint8_t)s->layout, .codec = venc_depth() == 10 ? AVR_H265_10 : (uint8_t)g_codec,
         .center = (uint8_t)s->tables_of.center, .width = (uint16_t)g_width,
         .height = (uint16_t)g_height, .render_time = s->taken, .orientation = {0, 0, 0, 1},
         .convert_us = (uint16_t)convert_us, .drawn = s->drawn,
@@ -643,7 +678,10 @@ static void start_encoding(uint32_t index)
     int found = find_layer(s->flip_arg, &layer);
     g_now.other_layer += found == LAYER_OTHER;
     if (found && s->layout == AVR_STEREO) {
-        memcpy(s->frame.tangents, layer.tangents, sizeof(s->frame.tangents));
+        float tangents[2][4];
+        memcpy(tangents, layer.tangents, sizeof(tangents));
+        cut_tangents(&s->tables_of, tangents);
+        memcpy(s->frame.tangents, tangents, sizeof(tangents));
         memcpy(s->frame.position, layer.position, sizeof(s->frame.position));
         memcpy(s->frame.orientation, layer.orientation, sizeof(s->frame.orientation));
         s->frame.pose_time = layer.time;
@@ -775,7 +813,7 @@ static int setup(void)
     g_mode = !through_gpu ? g_submit ? BY_GPU : BY_CPU : CONFIG->gpu ? BY_GPU : g_dma ? BY_COPY : BY_CPU;
     if (CONFIG->gpu && g_mode != BY_GPU)
         vr_log("  video: the game flips from the CPU, so the conversion stays there\n");
-    if (venc_open()) {
+    if (venc_open(g_mode == BY_GPU && CONFIG->depth == 10 && (!CONFIG->video || net_depth() >= 10) ? 10 : 8)) {
         os_memory_free(&g_shared);
         return -1;
     }
@@ -800,6 +838,33 @@ static int setup(void)
     venc_key();
     __atomic_store_n(&g_ready, 1, __ATOMIC_RELEASE);
     return 0;
+}
+
+uint32_t stream_fps(void)
+{
+    uint32_t fps = __atomic_load_n(&g_fps, __ATOMIC_RELAXED);
+    return fps ? fps : (uint32_t)CONFIG->fps;
+}
+
+/* A game that cannot draw the 90 or 120 asked for shows uneven movement: worse than an even 60. Ten seconds
+ * short of it and it goes to 90, then to 60, until the game opens again. */
+#define SHORT_REPORTS 5
+static void watch_rate(void)
+{
+    static int missed;
+    uint32_t fps = stream_fps();
+    if (fps <= 60 || CONFIG->hz || !g_api->pace || g_asleep || !pose_active() || !g_last_drawn) {
+        missed = 0;
+        return;
+    }
+    missed = g_last_drawn * 100 < fps * 88 ? missed + 1 : 0;
+    if (missed < SHORT_REPORTS)
+        return;
+    missed = 0;
+    uint32_t less = fps > 90 ? 90 : 60;
+    vr_log("  video: the game draws %u of the %u pictures a second asked for: %u from now on\n", g_last_drawn, fps, less);
+    __atomic_store_n(&g_fps, less, __ATOMIC_RELAXED);
+    g_api->pace(1000000 / less, 0);
 }
 
 static void report(uint64_t elapsed_us)
@@ -845,17 +910,27 @@ int net_may_call(void)
 }
 
 #define IDLE_US 1500000u
+#define ASLEEP_US 3000000u /* without a pose of the head */
 static void *video_thread(void *arg)
 {
     (void)arg;
-    uint64_t last_report = vr_time_us(), retry = 0, used = 0, opened = 0;
+    uint64_t last_report = vr_time_us(), retry = 0, used = 0, opened = 0, awake = last_report;
     int failures = 0;
     while (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE)) {
         uint64_t now = vr_time_us();
         int wanted = (CONFIG->record && !g_record_done) || (CONFIG->video && net_connected());
         pose_trace_write();
+        if (pose_active() || !net_connected() || !CONFIG->head || (CONFIG->record && !g_record_done))
+            awake = now;
+        int asleep = now - awake > ASLEEP_US;
+        if (asleep != g_asleep) {
+            vr_log("  video: %s\n", asleep ? "nobody is wearing the headset, on hold" : "back");
+            venc_key();
+            __atomic_store_n(&g_asleep, asleep, __ATOMIC_RELEASE);
+        }
         if (now - last_report > 2000000) {
             report(now - last_report);
+            watch_rate();
             last_report = now;
         }
         if (g_slot_count && (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE) || venc_lost())) {
@@ -880,6 +955,8 @@ static void *video_thread(void *arg)
             sceKernelUsleep(5000);
             continue;
         }
+        if (g_slot_count && venc_depth() == 10 && CONFIG->video && net_connected() && net_depth() < 10)
+            teardown(); /* another headset, or this one could not after all */
         /* The encoder first: it needs much more memory, and in one piece. */
         if (g_slot_count || (!wanted && __atomic_load_n(&g_image_bytes, __ATOMIC_ACQUIRE))) {
             take_offer();

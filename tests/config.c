@@ -214,6 +214,7 @@ static void files(void)
     write_text(PROFILE_FILE, "");
     write_text(CONFIG_FILE, "");
     vr_link_start();
+    stream_config_finish(&wanted); /* without "quality", what depends on it goes off */
     SAME_CONFIG(g_config, wanted);
     unlink(PROFILE_FILE);
 }

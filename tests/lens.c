@@ -89,7 +89,7 @@ static void video(void)
     for (int c = 0; c < 5; c++)
         for (int center = 0; center <= 1; center++) {
             lens_axis a = {.out = (ulong)(uintptr_t)out, .count = counts[c], .start = 128, .size = 640,
-                           .middle = 0.6f, .center = center * 0.4f, .columns = 8, .rows = 4, .slices = 1,
+                           .middle = 0.6f, .part = 1, .center = center * 0.4f, .columns = 8, .rows = 4, .slices = 1,
                            .kind = LENS_COLUMNS, .use = LENS_VIDEO};
             out[a.count * 5] = 0xABCD;
             for (uint i = 0; i < a.count; i++)

@@ -117,8 +117,13 @@ static int g_encoders, g_opened, g_refuse_open, g_lost;
 static uint8_t g_plane[16];
 static uint8_t g_coded[64];
 
-int venc_open(void)
+int venc_depth(void) { return 8; }
+int pose_active(void) { return 1; }
+int net_depth(void) { return 8; }
+int net_view(float tangents[4]) { (void)tangents; return 0; }
+int venc_open(int depth)
 {
+    (void)depth;
     if (__atomic_load_n(&g_refuse_open, __ATOMIC_ACQUIRE))
         return -1;
     __atomic_fetch_add(&g_encoders, 1, __ATOMIC_RELEASE);

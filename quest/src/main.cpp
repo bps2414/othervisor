@@ -122,6 +122,12 @@ XrQuaternionf from_axes(const XrVector3f &x, const XrVector3f &y, const XrVector
 
 constexpr uint64_t GUIDE_US = 700000;  // the drawing of the controllers does not close by accident before this
 constexpr uint64_t DEVICE_US = 2000000; // the TV hears about the headset this often
+constexpr uint64_t PACE_US = 500000;
+constexpr uint64_t PATIENT_US = 180000000; // still hot after this long with less work: the slower display too
+// Points per unit of tangent, at most. LIGHT = with the headset hot, or painting twice as often for extra frames.
+constexpr float OUTER = 700, OUTER_LIGHT = 560, INNER = 1400, INNER_LIGHT = 1000;
+constexpr float REACH = 0.42f; // how far from the middle the inner screen goes, 1 = the edge
+constexpr float ROOM = 0.0873f; // rad (5 degrees) sent around what is seen, for the turn of the head
 constexpr uint64_t COOL_US = 120000000; // back to full speed after this long without heat
 constexpr int SKY_ROWS = 128;          // of the surroundings, sent to the GPU per frame
 constexpr uint64_t HUB_US = 200000;    // the service forgets the app after 1 s without news
@@ -290,6 +296,12 @@ private:
     void watch();
     void play_rumble();
     void take_picture(XrTime display);
+    bool plan(const avr_frame &info);
+    bool paint_picture(float ahead);
+    void fill_gap();
+    void tell_view(const XrView eyes[2]);
+    void tell_pace();
+    bool smoothing();
     void measure_jitter();
     void test_hands(avr_state &state);
     void trace(XrTime display);
@@ -337,12 +349,22 @@ private:
     Heat heat_;
     PFN_xrPerfSettingsSetPerformanceLevelEXT set_level_ = nullptr;
     int heat_now_ = 0, level_ = 0;  // Android's thermal status; the XrPerfSettingsLevelEXT asked for
+    uint64_t hot_since_ = 0;
     bool hot_ = false, saving_ = false; // saving = fewer frames and lower levels
     uint64_t cool_since_ = 0;
     avr_device device_sent_{};
     uint64_t device_at_ = 0;
     uint32_t device_session_ = 0;
 
+    Screen inner_; // the finer one over the middle of screen_
+    Area inner_area_[2];
+    bool inner_on_ = false;
+    int smooth_ = 0;
+    bool gaps_ = false; // the search found what moves in shown_
+    float gap_ = 0;     // how far past shown_ the screen is, 1 = one picture
+    float view_sent_[4] = {};
+    uint32_t view_session_ = 0;
+    uint64_t view_at_ = 0, pace_at_ = 0;
     Screen screen_, card_, wire_, sky_, frame_;
     int sky_shown_ = -1, sky_making_ = -1; // Around; -1 = none yet
     std::future<std::vector<uint32_t>> sky_work_;
@@ -661,6 +683,7 @@ bool App::create_actions()
 void App::destroy()
 {
     screen_.destroy();
+    inner_.destroy();
     card_.destroy();
     wire_.destroy();
     panel_screen_.destroy();
@@ -776,7 +799,7 @@ void App::pick_rate()
     uint16_t chosen = static_cast<uint16_t>(atoi(forced));
     if (!chosen || !offers(chosen))
         chosen = saving_ ? offers(72) ? 72 : offers(90) ? 90 : 0 : 0;
-    if (!chosen)
+    if (!chosen && (!session.fps || settings_.hz % session.fps == 0))
         chosen = static_cast<uint16_t>(settings_.hz);
     uint32_t key = 1u << 31 | static_cast<uint32_t>(session.fps) << 16 | (chosen ? chosen : session.hz);
     if (key == rate_for_)
@@ -1278,7 +1301,12 @@ void App::watch_heat()
         hot_ = true;
     else if (hot_ && cool_since_ && now - cool_since_ > COOL_US)
         hot_ = false;
-    bool saving = settings_.power == 2 || (settings_.power == 0 && hot_);
+    // Hot = less work for the same video first; only if that is not enough, the slower display.
+    if (!hot_)
+        hot_since_ = 0;
+    else if (!hot_since_)
+        hot_since_ = now;
+    bool saving = settings_.power == 2 || (settings_.power == 0 && hot_ && (heat >= 3 || saving_ || now - hot_since_ > PATIENT_US));
     if (saving != saving_)
         LOG("speed: %s", saving ? "saving" : "full");
     saving_ = saving;
@@ -1388,14 +1416,127 @@ void App::play_rumble()
 
 // ---- picture ----
 
+// How far the head went from one place to the other, in the axes of the picture drawn from the first.
+Step3 head_step(const float from[3], const float axes[4], const XrVector3f &to)
+{
+    XrVector3f way = rotate({-axes[0], -axes[1], -axes[2], axes[3]}, to - XrVector3f{from[0], from[1], from[2]});
+    return {way.x, way.y, way.z};
+}
+
+// The screens this picture needs. The video has more points in the middle (avr_warp): one screen with all of them
+// everywhere would be mostly waste, so one covers the whole picture and a finer one lies over its middle.
+bool App::plan(const avr_frame &info)
+{
+    int width = info.width, height = info.height;
+    const float *t = info.tangents[0], *o = info.tangents[1];
+    inner_on_ = false;
+    if (info.layout == AVR_STEREO && t[0] > 0.1f && t[1] > 0.1f && t[2] > 0.1f && t[3] > 0.1f && o[0] > 0.1f && o[1] > 0.1f) {
+        float wide = t[0] + t[1], tall = t[2] + t[3], room = 1 - static_cast<float>(std::min<int>(info.center, 60)) / 100;
+        float across = static_cast<float>(width) / 2 / wide, down = static_cast<float>(height) / tall;
+        auto size = [](float points, float tangents) { return std::max(static_cast<int>(points * tangents), 64) & ~7; };
+        bool light = hot_ || smooth_;
+        float outer = light ? OUTER_LIGHT : OUTER, most = light ? INNER_LIGHT : INNER;
+        width = size(std::min(across, outer), wide) * 2;
+        height = size(std::min(down, outer), tall);
+        float finer = std::min(across / room, most), finer_down = std::min(down / room, most);
+        if (finer > std::min(across, outer) * 1.15f) {
+            int inner_width = size(finer, wide * REACH) * 2, inner_height = size(finer_down, tall * REACH);
+            if ((inner_.width != inner_width || inner_.height != inner_height) &&
+                !inner_.create(session_, inner_width, inner_height))
+                return false;
+            for (int eye = 0; eye < 2; eye++) {
+                const float *s = info.tangents[eye];
+                inner_area_[eye] = {s[0] / (s[0] + s[1]) * (1 - REACH), s[2] / (s[2] + s[3]) * (1 - REACH), REACH, REACH};
+            }
+            inner_on_ = true;
+        }
+    }
+    if (screen_.width == width && screen_.height == height)
+        return true;
+    if (!screen_.create(session_, width, height))
+        return false;
+    LOG("screens: %dx%d and %dx%d for a video of %ux%u", width, height, inner_on_ ? inner_.width : 0,
+        inner_on_ ? inner_.height : 0, info.width, info.height);
+    return true;
+}
+
+// The picture open in draw_, on all its screens.
+bool App::paint_picture(float ahead)
+{
+    static constexpr Area WHOLE[2];
+    return screen_.paint([&](GLuint target) {
+               return draw_.video(target, screen_.width, screen_.height, WHOLE, false, ahead);
+           }) &&
+           (!inner_on_ || inner_.paint([&](GLuint target) {
+               return draw_.video(target, inner_.width, inner_.height, inner_area_, true, ahead);
+           }));
+}
+
+// Makes the pictures between the ones of the game. For tests, over the setting: setprop debug.othervisor.smooth
+// 0 = off, 1 = on, -1 = backwards, to see which way the search of this device counts
+bool App::smoothing()
+{
+    char value[PROP_VALUE_MAX] = "";
+    smooth_ = __system_property_get("debug.othervisor.smooth", value) > 0 ? atoi(value) : hot_ ? 0 : settings_.smooth;
+    return smooth_ && draw_.searches();
+}
+
+// A refresh with no picture for it: the last one, with what was moving a little farther along.
+void App::fill_gap()
+{
+    uint16_t fps = client_.session().fps;
+    if (!gaps_ || !has_picture_ || shown_.layout != AVR_STEREO || !fps || rate_ < fps * 1.4f)
+        return;
+    gap_ += static_cast<float>(fps) / rate_;
+    if (gap_ <= 1.01f) // longer than one picture: something was lost, and guessing on would tear it apart
+        paint_picture(gap_ * static_cast<float>(smooth_));
+}
+
+// What this headset shows, for the PS5 to leave the rest out.
+void App::tell_view(const XrView eyes[2])
+{
+    const XrFovf &left = eyes[0].fov, &right = eyes[1].fov;
+    auto side = [](float one, float other) { return std::tan(std::clamp(std::max(one, other) + ROOM, 0.5f, 1.3f)); };
+    float view[4] = {side(-left.angleLeft, right.angleRight), side(left.angleRight, -right.angleLeft),
+                     side(left.angleUp, right.angleUp), side(-left.angleDown, -right.angleDown)};
+    uint64_t now = local_us();
+    uint32_t session = client_.session_id();
+    bool same = session == view_session_;
+    for (int i = 0; i < 4; i++)
+        same = same && std::fabs(view[i] - view_sent_[i]) < 0.004f;
+    if (same && now - view_at_ < DEVICE_US)
+        return;
+    if (std::fabs(view[0] - view_sent_[0]) > 0.004f)
+        LOG("view: %.3f %.3f %.3f %.3f with room for turns", view[0], view[1], view[2], view[3]);
+    memcpy(view_sent_, view, sizeof(view));
+    view_session_ = session;
+    view_at_ = now;
+    client_.send_view(view);
+}
+
+// Only when each picture stays the same number of refreshes: otherwise there is no step to keep.
+void App::tell_pace()
+{
+    avr_session session = client_.session();
+    uint64_t now = local_us();
+    if (client_.link() != Link::Connected || session.source != AVR_FROM_GAME || !session.fps || !rate_ ||
+        rate_ % session.fps || !has_picture_ || now - picture_at_ > 100000 || now - pace_at_ < PACE_US)
+        return;
+    pace_at_ = now;
+    client_.send_pace(decoder_.later_us(1000000u / rate_));
+}
+
+
 void App::take_picture(XrTime display)
 {
     uint64_t at = 0;
     if (!client_.to_ps5(to_local_us(display), at))
         at = 0;
     Picture picture = decoder_.next(at, 1000000u / (rate_ ? rate_ : 72));
-    if (!picture.image)
+    if (!picture.image) {
+        fill_gap();
         return;
+    }
     const avr_frame &info = picture.info;
     char on[PROP_VALUE_MAX] = "";
     uint64_t zero = 0;
@@ -1405,14 +1546,8 @@ void App::take_picture(XrTime display)
             static_cast<double>(picture.decoded - picture.arrived) / 1000,
             static_cast<double>(now - picture.decoded) / 1000, static_cast<double>(shown - now) / 1000);
     }
-    int width = info.width, height = info.height;
-    if (info.center) { // the middle came with more points: the screen has to hold them all
-        int room = 100 - std::min<int>(info.center, 60);
-        width = std::min(width * 100 / room, 4352) & ~1;
-        height = std::min(height * 100 / room, 2448);
-    }
-    if ((screen_.width != width || screen_.height != height) &&
-        !screen_.create(session_, width, height)) {
+    bool search = smoothing() && info.layout == AVR_STEREO;
+    if (!plan(info)) {
         has_picture_ = false;
         return;
     }
@@ -1423,10 +1558,26 @@ void App::take_picture(XrTime display)
     AImage_getCropRect(picture.image, &crop);
     int crop_width = crop.right > crop.left ? crop.right - crop.left : info.width;
     int crop_height = crop.bottom > crop.top ? crop.bottom - crop.top : info.height;
-    if (!screen_.paint([&](GLuint target) {
-            return draw_.video(target, width, height, buffer, crop_width, crop_height, info);
-        }))
+    if (!draw_.open(buffer, crop_width, crop_height, info) || !paint_picture(0))
         return;
+    if (search) {
+        const avr_frame &last = shown_;
+        bool follows = has_picture_ && last.layout == AVR_STEREO && info.frame == last.frame + 1 &&
+                       info.width == last.width && info.center == last.center &&
+                       !memcmp(info.tangents, last.tangents, sizeof(last.tangents));
+        // From the axes of this picture to the ones of the last, with everything at the distance of the middle.
+        XrQuaternionf now_to = {info.orientation[0], info.orientation[1], info.orientation[2], info.orientation[3]};
+        XrQuaternionf back = {-last.orientation[0], -last.orientation[1], -last.orientation[2], last.orientation[3]};
+        XrVector3f x = rotate(back, rotate(now_to, {1, 0, 0})), y = rotate(back, rotate(now_to, {0, 1, 0}));
+        XrVector3f z = rotate(back, rotate(now_to, {0, 0, 1}));
+        Step3 went = head_step(last.position, last.orientation, {info.position[0], info.position[1], info.position[2]});
+        float turn[9] = {x.x, x.y, x.z, y.x, y.y, y.z, z.x - went.right * closeness_, z.y - went.up * closeness_,
+                         z.z - went.back * closeness_};
+        gaps_ = draw_.search(turn, follows);
+    } else {
+        gaps_ = false;
+    }
+    gap_ = 0;
     if (info.layout == AVR_FLAT && (!has_picture_ || shown_.layout != AVR_FLAT))
         cinema_placed_ = false;
     shown_ = info;
@@ -1447,13 +1598,6 @@ void App::take_picture(XrTime display)
     smooth(video_latency_, static_cast<int64_t>(at - info.render_time));
     speaker_.follow(static_cast<uint32_t>(video_latency_));
     client_.report(static_cast<uint32_t>(video_latency_), decoder_.decode_us());
-}
-
-// How far the head went from one place to the other, in the axes of the picture drawn from the first.
-Step3 head_step(const float from[3], const float axes[4], const XrVector3f &to)
-{
-    XrVector3f way = rotate({-axes[0], -axes[1], -axes[2], axes[3]}, to - XrVector3f{from[0], from[1], from[2]});
-    return {way.x, way.y, way.z};
 }
 
 // See jitter.hpp and parallax.hpp. To compare, with setprop:
@@ -1693,7 +1837,10 @@ void App::frame()
     uint32_t count = 0;
     if (XR_SUCCEEDED(xrLocateViews(session_, &where, &eyes_state, 2, &count, eyes)) && count == 2 &&
         eyes_state.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)
+    {
         eye_distance_ = std::fabs(eyes[1].pose.position.x - eyes[0].pose.position.x);
+        tell_view(eyes);
+    }
 
     pick_rate();
     watch();
@@ -1704,8 +1851,14 @@ void App::frame()
     // While the game and the PS5 screen trade places, the last picture stays.
     if (client_.link() != Link::Connected && local_us() - lost_at_ > SWAP_US)
         has_picture_ = false;
-    if (state.shouldRender)
+    if (state.shouldRender) {
+        // To measure if choosing the picture later gains anything: setprop debug.othervisor.late MS
+        char late[PROP_VALUE_MAX] = "";
+        if (__system_property_get("debug.othervisor.late", late) > 0)
+            usleep(static_cast<useconds_t>(std::clamp(atoi(late), 0, 8)) * 1000);
         take_picture(display);
+        tell_pace();
+    }
     bool alive = has_picture_ && local_us() - picture_at_ < SWAP_US;
     if (alive)
         card_placed_ = false;
@@ -1722,8 +1875,8 @@ void App::frame()
 
     trace(display);
     // The last picture stays on the screen, with its own pose: the system corrects the rest.
-    XrCompositionLayerProjection world{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-    XrCompositionLayerProjectionView views[2];
+    XrCompositionLayerProjection world{XR_TYPE_COMPOSITION_LAYER_PROJECTION}, middle{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    XrCompositionLayerProjectionView views[2], middles[2];
     XrCompositionLayerSettingsFB settings{XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB};
     int sharp = sharpness();
     settings.layerFlags = sharp > 1 ? XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SHARPENING_BIT_FB
@@ -1783,12 +1936,28 @@ void App::frame()
             views[eye].fov = {std::atan(low.x), std::atan(high.x), std::atan(high.y), std::atan(low.y)};
             views[eye].subImage.swapchain = screen_.chain;
             views[eye].subImage.imageRect = {{eye * half, 0}, {half, screen_.height}};
+            if (!inner_on_)
+                continue;
+            const Area &area = inner_area_[eye];
+            float wide = t[0] + t[1], tall = t[2] + t[3], left = area.left * wide - t[0], top = t[2] - area.top * tall;
+            low = seen_from({left - off.x, top - area.height * tall - off.y}, went, closeness_);
+            high = seen_from({left + area.width * wide - off.x, top - off.y}, went, closeness_);
+            middles[eye] = views[eye];
+            middles[eye].fov = {std::atan(low.x), std::atan(high.x), std::atan(high.y), std::atan(low.y)};
+            middles[eye].subImage.swapchain = inner_.chain;
+            middles[eye].subImage.imageRect = {{eye * inner_.width / 2, 0}, {inner_.width / 2, inner_.height}};
         }
         world.space = room_;
         world.next = sharp > 0 ? &settings : nullptr;
         world.viewCount = 2;
         world.views = views;
         layers.push_back(as_layer(world));
+        if (inner_on_) {
+            middle = world;
+            middle.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            middle.views = middles;
+            layers.push_back(as_layer(middle));
+        }
     } else if (state.shouldRender && has_picture_) {
         if (!cinema_placed_) {
             cinema_ = front(display, 0); // where the person is; the panel says how far the screen goes

@@ -23,6 +23,9 @@ public:
     // until the second next call that returns another.
     Picture next(uint64_t display, uint32_t refresh_us);
     uint32_t decode_us() const { return decode_us_.load(); }
+    // How much later the pictures could leave the PS5 and still be in time for the same refresh; below 0 = they
+    // have to leave earlier. What avr_pace carries.
+    int32_t later_us(uint32_t refresh_us) const;
 
 private:
     struct Codec {

@@ -43,7 +43,7 @@ bool Decoder::open(const avr_frame &info)
     next.kind = info.codec;
     next.width = info.width;
     next.height = info.height;
-    const char *type = info.codec == 2 ? "video/hevc" : "video/avc";
+    const char *type = info.codec == AVR_H264 ? "video/avc" : "video/hevc";
     if (AImageReader_newWithUsage(info.width, info.height, AIMAGE_FORMAT_PRIVATE,
                                   AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE, WAITING + 4, &next.reader)) {
         LOG("video: no image reader");
@@ -62,6 +62,8 @@ bool Decoder::open(const avr_frame &info)
         AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, info.width);
         AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, info.height);
         AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_MAX_INPUT_SIZE, AVR_MAX_CHUNKS * AVR_CHUNK);
+        if (info.codec == AVR_H265_10)
+            AMediaFormat_setInt32(format, "profile", 2);    // Main 10
         AMediaFormat_setInt32(format, "color-standard", 1); // BT.709
         AMediaFormat_setInt32(format, "color-range", 2);    // limited
         AMediaFormat_setInt32(format, "color-transfer", 3); // SDR
@@ -80,7 +82,7 @@ bool Decoder::open(const avr_frame &info)
             next.codec = nullptr;
         }
     }
-    LOG("video: decoder %s %ux%u -> %d", type, info.width, info.height, status);
+    LOG("video: decoder %s %ux%u, %d bits -> %d", type, info.width, info.height, info.codec == AVR_H265_10 ? 10 : 8, status);
     if (status != AMEDIA_OK) {
         AImageReader_delete(next.reader);
         return false;
@@ -170,6 +172,8 @@ void Decoder::feed()
             switching_ = false;
             if (!opened) {
                 lost = true;
+                if (info.codec == AVR_H265_10)
+                    client_->only_8_bits();
                 usleep(500000);
                 continue;
             }
@@ -231,6 +235,14 @@ void Decoder::drain()
             failed_ = true;
         }
     }
+}
+
+int32_t Decoder::later_us(uint32_t refresh_us) const
+{
+    // The wait sits between the two limits of age_ in next(): a quarter of a refresh is safe. From most of a
+    // refresh on, it is shorter to go up to where age_ drops by one.
+    float refresh = static_cast<float>(refresh_us), wait = age_ - delay_;
+    return static_cast<int32_t>(wait - refresh * (wait > refresh * 0.7f ? 1.25f : 0.25f));
 }
 
 Picture Decoder::next(uint64_t display, uint32_t refresh_us)

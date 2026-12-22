@@ -7,7 +7,7 @@ Testados num PS5 (firmware 13.60) com um Quest 2, usando a versão de antes da m
 | Jogo | Estilo | Visto | Não visto ou ainda ruim |
 |---|---|---|---|
 | Resident Evil Village (modo VR) | olhos lado a lado, híbrido | menus e jogo em VR a cerca de 59 imagens por segundo e uns 70 ms; cabeça e mãos; imagem cheia na TV | nitidez dos menus; sessões longas |
-| Beat Saber | Unity, um olho por fatia | VR, sabres rastreados, cerca de 59 imagens por segundo e uns 70 ms nas primeiras telas; música inteira e vibração não conferidas | sem imagem na TV durante o VR; com conversão no processador cada imagem custa uns 10 ms; picos de atraso |
+| Beat Saber | Unity, um olho por fatia | VR, sabres rastreados, cerca de 59 imagens por segundo e uns 70 ms nas primeiras telas; música inteira e vibração não conferidas | sem imagem na TV durante o VR; picos de atraso. A partir da 0.3.0 a placa gráfica faz a conversão (2,8 ms em vez de uns 10) e, pedindo 120, ele desenhou de 91 a 119 imagens por segundo na primeira tela, visto com um headset simulado |
 
 Outros jogos de PS VR2 são desconhecidos. Um jogo pode pedir algo que as bibliotecas falsas ainda não
 respondem, e aí pode se recusar a entrar em VR ou não mostrar nada.

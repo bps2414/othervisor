@@ -8,6 +8,7 @@
  *   headsets.txt   "ip id time name"   written here, read by the game
  *   paired.txt     "id name"           both write it
  *   request.txt    "id name"           written by the game: waiting to be allowed
+ *   view.txt       "outer nose up down"   what the last headset shows, in thousandths; read by the game
  *   state.txt      "key=value"         written by the game every 2 s
  *   config.ini and profiles/<title>.ini   written here */
 #include <arpa/inet.h>
@@ -220,6 +221,24 @@ static void announced(const avr_join *join, uint32_t address)
     write_file(FOLDER "/headsets.txt", data, out.used);
 }
 
+/* The game asks for the field of view when it starts, before any session. */
+static void viewed(const avr_view *view)
+{
+    static int before[4];
+    int now[4];
+    char line[64];
+    for (int i = 0; i < 4; i++) {
+        if (!(view->tangents[i] > 0.5f && view->tangents[i] < 4.0f))
+            return;
+        now[i] = (int)(view->tangents[i] * 1000.0f + 0.5f);
+    }
+    if (!memcmp(now, before, sizeof(now)))
+        return;
+    int size = snprintf(line, sizeof(line), "%d %d %d %d\n", now[0], now[1], now[2], now[3]);
+    if (!write_file(FOLDER "/view.txt", line, (size_t)size))
+        memcpy(before, now, sizeof(now));
+}
+
 static void receive_announce(int fd)
 {
     union {
@@ -228,6 +247,7 @@ static void receive_announce(int fd)
         avr_hub hub;
         avr_game game;
         avr_ask_probe probe;
+        avr_view view;
     } data;
     struct sockaddr_in from;
     socklen_t length = sizeof(from);
@@ -240,6 +260,8 @@ static void receive_announce(int fd)
         announced(&data.join, from.sin_addr.s_addr);
     else if (IS(AVR_GAME, avr_game) && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK))
         screen_game(&data.game);
+    else if (IS(AVR_VIEW, avr_view))
+        viewed(&data.view);
     else if (IS(AVR_HUB, avr_hub))
         screen_hub(&data.hub);
     else if (IS(AVR_ASK_PROBE, avr_ask_probe))

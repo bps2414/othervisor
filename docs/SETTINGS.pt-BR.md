@@ -25,11 +25,13 @@ Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica e foco
 | `video`, `head`, `controllers` | 0/1 | imagem no headset, rastreio da cabeça, controles do headset |
 | `audio` | `tv`, `headset`, `both` | onde o som do jogo toca |
 | `app` | 0/1 | só headsets permitidos; achados pelo app |
-| `quality` | 0/1 | libera `codec`, `hz`, `center`, `adaptive` e mais de 60 fps |
+| `quality` | 0/1 | libera `codec`, `depth`, `view`, `hz`, `center`, `adaptive` e mais de 60 fps |
 | `width`, `height` | 640–3840 × 360–2160 (2560×1440) | tamanho da imagem com os dois olhos |
-| `fps` | 10–120 (60) | imagens enviadas por segundo |
+| `fps` | 10–120 (60) | imagens enviadas por segundo; acima de 60 a imagem tem no máximo 2560×1440, e o jogo que não acompanha desce para 90 e depois para 60, até ser aberto de novo |
 | `bitrate` | 1000–200000 kbit/s (30000) | |
 | `codec` | `h264`, `h265` | |
+| `depth` | 8, 10 (8) | bits por cor, só em H.265; 10 suaviza as faixas em áreas escuras e tira 80 MB do jogo |
+| `view` | 0–2 (2) | 0 manda a imagem inteira do jogo; 1 deixa de fora o que o headset não mostra; 2 também avisa o jogo, que passa a desenhar menos |
 | `conversion` | `gpu`, `cpu` | quem converte a imagem para o codificador |
 | `hz` | 0–120 (0) | ritmo que o jogo mira; 0 segue o `fps` |
 | `center` | 0–60 | mais resolução no centro |
@@ -41,15 +43,17 @@ Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica e foco
 | `hand_angle` | −90–90 | inclinação das mãos |
 | `stick_dead` | 0–60 (15) | % do curso do analógico que o jogo não vê: aumente contra o drift |
 | `hand_steady` | 0–100 (50) | suaviza a mão parada; 0 passa a mão como veio, com a previsão inteira |
+| `hand_ahead` | 0–80 ms (40) | quanto à frente do agora as mãos aparecem |
 | `prediction` | −1–100 (−1) | previsão de movimento em ms; −1 mede sozinho |
 | `tv` | 0/1 (1) | imagem em tela cheia e sem distorção na TV durante o VR |
 | `tv_info` | 0–2 (0) | informações desenhadas na TV |
+| `tv_fps` | imagens por segundo (30) | com que frequência a TV é desenhada com um headset conectado |
 | `screen` | 0/1 (1) | mostra a tela do PS5 no headset fora do VR |
 | `screen_height` | 720–2160 (1440) | |
 | `screen_bitrate` | 2000–100000 kbit/s (50000) | |
 | `record` | 0/1 | grava 10 s de vídeo em `/data/othervisor` quando um jogo entra em VR |
 
-Para quem desenvolve: `exact_pose`, `prediction_order` (0–2), `own_gpu`, `gpu_lens`, `trace`, `photos`.
+Para quem desenvolve: `exact_pose`, `follow` (acompanhar a tela do headset), `prediction_order` (0–2), `own_gpu`, `gpu_lens`, `trace`, `photos`.
 
 ## Por jogo
 

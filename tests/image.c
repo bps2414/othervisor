@@ -40,7 +40,7 @@ static int run(const uint8_t *photo, uint32_t width, uint32_t height, uint32_t s
                            .view = {{0, 0, eye, height, 0.66f, 0.5f},
                                     {second, 0, eye, height, 0.34f, 0.5f}}};
     if (kind == AVR_FLAT)
-        layout.view[0] = (image_view){0, 0, width, height, 0.5f, 0.5f, 0, {{0}}};
+        layout.view[0] = (image_view){0, 0, width, height, 0.5f, 0.5f, 0, {{0}}, {0}, {0}};
     uint32_t pitch = (w + 255) & ~255u, line = image_line(&layout, width);
     uint32_t *c = malloc(w * 20), *r = malloc(h * 20);
     image_cpu *cpu = malloc(sizeof(*cpu));

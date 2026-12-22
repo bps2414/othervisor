@@ -58,6 +58,9 @@ public:
     // To the service, in any session: buttons held on the virtual DualSense and which picture to show.
     void send_hub(uint32_t buttons, bool screen);
     void send_device(avr_device &device); // battery and the like, for the TV
+    void send_view(const float tangents[4]); // see avr_view; also to the service, for the next game
+    void send_pace(int32_t later_us);
+    void only_8_bits(); // the decoder refused the other: starts the session again without it
     void report(uint32_t latency_us, uint32_t decode_us);
 
     // The PS5 of the last session, or the one remembered from another day. Network order, 0 = none.
@@ -94,6 +97,7 @@ private:
     void lose_sync(uint64_t now);
     void disconnect();
     void send_join(uint32_t address, uint16_t port, uint8_t type);
+    uint32_t next_sequence();
     void send(const void *data, size_t size);
     void send_to(const void *data, size_t size, uint32_t address, uint16_t port);
     avr_header header(uint8_t type, size_t size) const;
@@ -105,6 +109,7 @@ private:
     std::atomic<uint32_t> session_id_{0}, peer_{0};
     std::atomic<uint16_t> peer_port_{0};
     std::atomic<uint32_t> ps5_{0};
+    std::atomic<bool> refused_10_{false};
     std::atomic<bool> screen_only_{false}; // the last send_hub() asked for the PS5 screen
     uint16_t game_port_ = 0;               // where the game calls from
     uint64_t heard_ = 0;

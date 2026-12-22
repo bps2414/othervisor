@@ -92,4 +92,5 @@ size_t stream_status(char *out, size_t size)
     (void)out, (void)size;
     return 0;
 }
+uint32_t stream_fps(void) { return 60; }
 int net_may_call(void) { return 1; }

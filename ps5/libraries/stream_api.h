@@ -8,11 +8,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STREAM_API_VERSION 8
+#define STREAM_API_VERSION 9
 #define TV_WIDTH 3840u
 #define TV_HEIGHT 2160u
 #define TV_COLUMNS (TV_WIDTH / 128u) /* blocks of 128x128 */
 #define STREAM_4K_MEMORY 32 /* MiB: with less, 4K only fits one encoder input */
+#define STREAM_10_BITS_MEMORY 80 /* MB; seen to be enough up to 3840x2160; with 32 not even 2560x1440 fit */
 #define LAYER_WORDS 72 /* of the registered layer */
 #ifndef STREAM_FOLDER /* the tests on the PC use another folder */
 #define STREAM_FOLDER "/data/othervisor"
@@ -53,6 +54,11 @@ typedef struct {
     int gpu_lens;    /* 1 = the GPU reads the lens of the game, when the picture is ready */
     int tv;          /* 0 = the left eye as the game drew it, 1 = 16:9 and straight */
     int tv_info;     /* what goes over it: 0 nothing, 1 two corners, 2 a bar */
+    int tv_fps;      /* how often it is drawn with a headset in use; 0 = every picture */
+    int view;        /* what the headset does not show: 0 sent as before, 1 cut, 2 not even drawn by the game */
+    int depth;       /* bits a colour in H.265, 8 or 10 */
+    int follow;      /* 1 = the pace of the game follows the display of the headset */
+    int hand_ahead;  /* ms a hand is predicted at most, with hand_steady */
     int trace;       /* writes every head pose to pose.bin, for tools/measure/pose_trace.py */
     int photos;      /* writes three raw images of the game to photo1..3.bin, for the tests */
     int screen;        /* the service shows the whole PS5 outside VR */
@@ -85,6 +91,8 @@ typedef struct {
     const stream_config *config;
     const char *title;
     void *(*find)(const char *name); /* address of a system function */
+    /* The virtual vblank: its period, 0 = as it is, and how much slower (+) or faster, in millionths. */
+    void (*pace)(uint32_t period_us, int32_t slower);
 
     /* filled in by libOthervisorStream */
     int (*connected)(void);
@@ -116,6 +124,7 @@ int vr_link_active(void); /* some part is on: the optional hooks go in */
 int vr_link_headset(void); /* 0 = answer "no headset" */
 int vr_link_photos(void);
 uint32_t vr_link_period(uint32_t asked);
+void vr_link_view(float tangents[4]); /* in: what a PS VR2 shows; out: what the game should draw */
 void vr_link_image(int index, uint64_t base, uint32_t width, uint32_t height, uint32_t slices,
                    const uint32_t *words);
 size_t vr_link_extra_memory(void);

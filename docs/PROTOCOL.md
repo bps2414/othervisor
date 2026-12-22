@@ -31,7 +31,7 @@ Every packet starts with `magic, version, type, size, session`.
 | Type | Direction | Content |
 |---|---|---|
 | `HELLO` | PS5 → headset | title of the game |
-| `JOIN` / `ANNOUNCE` | headset → PS5 | identifier, name, display rates, H.265 |
+| `JOIN` / `ANNOUNCE` | headset → PS5 | identifier, name, display rates, H.265, bits per color it decodes |
 | `SESSION` | PS5 → headset | state, codec, sound, source (game or screen), size, rate |
 | `VIDEO` | PS5 → headset | one chunk (≤ 1360 bytes, ≤ 1536 per picture); the block starts with the picture header: eyes or flat, pose, view angles, timings, center focus |
 | `SOUND` | PS5 → headset | 240 stereo 16-bit samples at 48 kHz (5 ms) |
@@ -44,11 +44,16 @@ Every packet starts with `magic, version, type, size, session`.
 | `GAME` | game → service | title, drawing in VR, headset linked |
 | `ASK_PROBE` / `PROBE` | headset ↔ service | network test at a given rate |
 | `DEVICE` | headset → PS5 | battery, charging, heat, TV mode, rate |
+| `VIEW` | headset → PS5 and service | tangents of what the headset shows, with room for turns: outer, nose, up, down |
+| `PACE` | headset → PS5 | how much later (or earlier, below 0) the pictures could leave and still be in time for the same refresh |
 
 ## Conventions
 
 Times are microseconds of the PS5 clock. Poses are meters and quaternions `x, y, z, w`, Y up, −Z forward,
 from the floor. View angles are tangents per eye: left, right, up, down, all positive. `avr_warp` gives, for a
 point of the sent picture, the point of the eye image (center focus).
+
+The codec is 1 for H.264, 2 for H.265 and 3 for H.265 with 10 bits. `VIEW` and `PACE` came in 0.3.0: older versions
+ignore them, and one that never hears them works as before.
 
 The stream is neither authenticated beyond the allowed list nor encrypted: see [SECURITY.md](../SECURITY.md).

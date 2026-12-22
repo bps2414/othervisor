@@ -22,6 +22,7 @@ size_t vr_link_extra_memory(void) { return 0x2000000; }
 void vr_link_lend(void *address, size_t size) { (void)address; g_lent += size == 0x8000000; }
 void vr_link_give_back(void) { g_given_back++; }
 uint32_t vr_link_period(uint32_t asked) { return asked; }
+void vr_link_view(float tangents[4]) { (void)tangents; }
 void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer)
 {
     (void)index, (void)flip_arg, (void)layer;

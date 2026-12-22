@@ -119,10 +119,9 @@ static vec3 change_of(vec3 last, const float *before, const float *after, float 
 /* ---- calmer hands ----
  * Nobody holds a hand still: it trembles some 10 times a second. Predicting 70 ms with the speed of that
  * makes it several times larger, and the game shows an arm that never stops. So a slow hand is smoothed and
- * not predicted, and a fast one goes through as it came, with the prediction up to HAND_AHEAD_US. The
+ * not predicted, and a fast one goes through as it came, with the prediction up to hand_ahead. The
  * speed that decides is smoothed too: a tremble comes and goes, and adds up to almost nothing. */
 
-#define HAND_AHEAD_US 40000
 #define TWO_PI 6.2831853f
 
 static struct {
@@ -203,7 +202,8 @@ static int64_t hold_back(avr_pose *sample, leads lead, int64_t ahead_us)
         sample->velocity[i] *= lead.move;
         sample->angular_velocity[i] *= lead.turn;
     }
-    return ahead_us > HAND_AHEAD_US ? HAND_AHEAD_US : ahead_us;
+    int64_t most = (int64_t)CONFIG->hand_ahead * 1000;
+    return ahead_us > most ? most : ahead_us;
 }
 
 void pose_receive(const avr_state *state, uint64_t now)

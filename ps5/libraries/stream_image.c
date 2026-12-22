@@ -15,7 +15,7 @@ typedef uint8_t uchar;
 _Static_assert(sizeof(lens_args) <= LENS_ARGS, "lens_args");
 _Static_assert(sizeof(nv12_args) == sizeof(image_job), "image_job");
 _Static_assert(offsetof(nv12_args, pitch) == offsetof(image_job, pitch), "pitch");
-_Static_assert(offsetof(nv12_args, height) == offsetof(image_job, height), "height");
+_Static_assert(offsetof(nv12_args, deep) == offsetof(image_job, deep), "deep");
 
 enum { FORMAT_2_10_10_10 = 0x32, FORMAT_8_8_8_8 = 0x38, FORMAT_8_8_8_8_SRGB = 0x82 };
 enum { SWIZZLE_64KB_R_X = 0x1B };
@@ -83,16 +83,34 @@ static float image_lens(const float *lens, float at)
     return lens[i] + (lens[i + 1] - lens[i]) * (x - (float)i);
 }
 
+/* The part of the eye that goes in the video, along one axis, and where its optical axis is in it. */
+typedef struct {
+    float from, part, middle;
+} view_cut;
+
+static view_cut cut_of(const image_view *view, int down)
+{
+    float part = view->part[down] > 0.0f ? view->part[down] : 1.0f, from = view->part[down] > 0.0f ? view->from[down] : 0.0f;
+    float middle = ((down ? view->middle_y : view->middle_x) - from) / part;
+    return (view_cut){from, part, middle < 0.05f ? 0.05f : middle > 0.95f ? 0.95f : middle};
+}
+
+/* Point of the video, 0 to 1 -> point of the eye in the game's image. */
+static float source_of(const view_cut *cut, const float *lens, float at, float center)
+{
+    return image_lens(lens, cut->from + cut->part * avr_warp(at, cut->middle, center));
+}
+
 /* Each output pixel averages the stretch of the source it covers, never less than one pixel wide:
  * that is an area average when shrinking and linear interpolation when enlarging. */
 static void sample_axis(const image_layout *layout, uint32_t *out, uint32_t count, uint32_t start,
-                        uint32_t size, float middle, const float *lens,
+                        uint32_t size, view_cut cut, const float *lens,
                         uint32_t (*place)(const image_layout *, uint32_t))
 {
     float center = (float)layout->center / 100.0f;
     for (uint32_t i = 0; i < count; i++, out += NV12_STEP) {
-        float a = image_lens(lens, avr_warp((float)i / (float)count, middle, center));
-        float b = image_lens(lens, avr_warp((float)(i + 1) / (float)count, middle, center));
+        float a = source_of(&cut, lens, (float)i / (float)count, center);
+        float b = source_of(&cut, lens, (float)(i + 1) / (float)count, center);
         float at = (a + b) * 0.5f * (float)size, half = (b - a) * 0.5f * (float)size;
         half = half < 0.5f ? 0.5f : half > 1.5f ? 1.5f : half;
         float low = at - half, high = at + half;
@@ -124,12 +142,12 @@ void image_tables(const image_layout *layout, uint32_t width, uint32_t height, u
     uint32_t views = layout->layout == AVR_STEREO ? 2 : 1, each = width / views;
     for (uint32_t i = 0; i < views; i++) {
         const image_view *view = &layout->view[i];
-        sample_axis(layout, columns + i * each * NV12_STEP, each, view->x, view->width, view->middle_x,
+        sample_axis(layout, columns + i * each * NV12_STEP, each, view->x, view->width, cut_of(view, 0),
                     view->curved ? view->lens[0] : 0, place_column);
     }
     /* The lines serve both eyes: they have the same height and the same axis. */
     sample_axis(layout, rows, height, layout->view[0].y, layout->view[0].height,
-                layout->view[0].middle_y, layout->view[0].curved ? layout->view[0].lens[1] : 0,
+                cut_of(&layout->view[0], 1), layout->view[0].curved ? layout->view[0].lens[1] : 0,
                 place_line);
 }
 
@@ -189,12 +207,13 @@ static lens_axis axis_of(const image_layout *layout, uint32_t eye, uint32_t line
 {
     const image_view *view = &layout->view[eye];
     uint32_t points = layout->table[eye][line].count;
+    view_cut cut = cut_of(view, (int)line);
     return (lens_axis){
         .out = out, .count = count, .use = use, .kind = line ? LENS_LINES : LENS_COLUMNS,
         .lens = view->curved && points > 1 ? layout->table[eye][line].base : 0,
         .scale = (float)points, .shift = -0.5f, .last = points - 1,
         .start = line ? view->y : view->x, .size = line ? view->height : view->width,
-        .middle = line ? view->middle_y : view->middle_x, .center = (float)layout->center / 100.0f,
+        .middle = cut.middle, .from = cut.from, .part = cut.part, .center = (float)layout->center / 100.0f,
         .columns = layout->columns, .rows = layout->rows, .slices = layout->slices,
     };
 }
@@ -262,10 +281,11 @@ void image_cpu_rows(const image_layout *layout, uint32_t height, uint32_t *rows)
     const image_view *view = &layout->view[0];
     const float *lens = view->curved ? view->lens[1] : 0;
     float center = (float)layout->center / 100.0f;
+    view_cut cut = cut_of(view, 1);
     for (uint32_t i = 0; i < height * 2; i++) {
         uint32_t y = i >> 1;
-        float a = image_lens(lens, avr_warp((float)y / (float)height, view->middle_y, center));
-        float b = image_lens(lens, avr_warp((float)(y + 1) / (float)height, view->middle_y, center));
+        float a = source_of(&cut, lens, (float)y / (float)height, center);
+        float b = source_of(&cut, lens, (float)(y + 1) / (float)height, center);
         float at = (a + (b - a) * (i & 1 ? 0.75f : 0.25f)) * (float)view->height;
         uint32_t p = at <= 0.0f ? 0 : (uint32_t)at;
         rows[i] = place_line(layout, view->y + (p < view->height ? p : view->height - 1));
@@ -284,8 +304,9 @@ void image_cpu_tables(const image_layout *layout, uint32_t width, image_cpu *cpu
     uint32_t views = layout->layout == AVR_STEREO ? 2 : 1, each = width / views;
     for (uint32_t i = 0; i < width; i++) {
         const image_view *view = &layout->view[i / each < views ? i / each : views - 1];
-        float at = avr_warp(((float)(i % each) + 0.5f) / (float)each, view->middle_x, center);
-        at = image_lens(view->curved ? view->lens[0] : 0, at) * (float)view->width - 1.0f;
+        view_cut cut = cut_of(view, 0);
+        float at = source_of(&cut, view->curved ? view->lens[0] : 0, ((float)(i % each) + 0.5f) / (float)each, center);
+        at = at * (float)view->width - 1.0f;
         uint32_t p = at <= 0.0f ? 0 : (uint32_t)(at + 0.5f);
         if (p + 2 > view->width)
             p = view->width - 2;

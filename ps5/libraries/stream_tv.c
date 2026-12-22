@@ -304,6 +304,11 @@ int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t tar
 {
     if (!dcb || !__atomic_load_n(&g_on, __ATOMIC_ACQUIRE))
         return 0;
+    /* Who plays sees the headset: the TV may miss pictures, and the GPU of the game gets that time back. */
+    static uint64_t drawn;
+    uint64_t now = vr_time_us();
+    if (CONFIG->tv_fps && net_connected() && now - drawn < 875000u / (uint32_t)CONFIG->tv_fps)
+        return -1;
     image_job format;
     image_layout layout;
     if (!image_format(image, &format))
@@ -343,6 +348,7 @@ int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t tar
     work[count++] = (gpu_work){&g_program, args, TV_WIDTH / 8, TV_HEIGHT / 8};
     if (!gpu_run(dcb, &shared->marks, sequence, work, count))
         return -1;
+    drawn = now;
     g_table_used[g_table] = sequence;
     __atomic_store_n(&g_sheet_used[sheet], sequence, __ATOMIC_RELEASE);
     __atomic_store_n(&g_sequence, sequence, __ATOMIC_RELEASE);

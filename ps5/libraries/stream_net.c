@@ -35,6 +35,9 @@ static uint32_t g_last_state;
 static uint32_t g_kbits;
 static avr_stats g_stats;
 static uint64_t g_sent_bytes;
+static avr_view g_view;       /* what it shows; the same */
+static uint8_t g_depth;      /* bits a colour it decodes */
+static uint64_t g_paced;     /* when it last said how late the pictures may come; 0 = nothing to undo */
 static avr_device g_headset; /* what the headset said about itself; header.session = whose it is */
 static void *g_notes; /* thread that writes state.txt: the disk may take long, and poses cannot wait */
 static uint32_t g_refused; /* sends in a row the system did not take */
@@ -100,7 +103,7 @@ static void send_session(const os_address *to, int state)
     avr_session session = {
         .header = header(AVR_SESSION, sizeof(session)), .state = (uint8_t)state,
         .codec = (uint8_t)codec, .sound = CONFIG->sound != SOUND_TV, .width = (uint16_t)width,
-        .height = (uint16_t)height, .fps = (uint16_t)CONFIG->fps, .hz = (uint16_t)CONFIG->hz,
+        .height = (uint16_t)height, .fps = (uint16_t)stream_fps(), .hz = (uint16_t)CONFIG->hz,
         .source = (uint8_t)net_source,
     };
     send_to(to, &session, sizeof(session));
@@ -295,6 +298,24 @@ int net_headset(avr_device *device, uint32_t *latency_us)
         device->battery = 255;
     }
     return session != 0;
+}
+
+int net_depth(void)
+{
+    return __atomic_load_n(&g_depth, __ATOMIC_ACQUIRE);
+}
+
+int net_view(float tangents[4])
+{
+    uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    if (!session || g_view.header.session != session)
+        return 0;
+    for (int i = 0; i < 4; i++) {
+        tangents[i] = g_view.tangents[i];
+        if (!(tangents[i] > 0.5f && tangents[i] < 4.0f))
+            return 0;
+    }
+    return 1;
 }
 
 int net_losing(void)
@@ -497,6 +518,7 @@ static void join(const avr_join *join_, const os_address *from, uint64_t now)
     if (!same) {
         memcpy(g_name, name, sizeof(name));
         g_device = join_->device;
+        __atomic_store_n(&g_depth, join_->depth, __ATOMIC_RELEASE);
         adapt_reset();
         uint32_t session = (uint32_t)(now ^ join_->device) | 1;
         __atomic_store_n(&g_session, session, __ATOMIC_RELEASE);
@@ -505,6 +527,16 @@ static void join(const avr_join *join_, const os_address *from, uint64_t now)
     }
     __atomic_store_n(&g_want_key, 1, __ATOMIC_RELEASE);
     send_session(from, AVR_ACCEPTED);
+}
+
+/* The game draws at the beat of our vblank. Shifting it until the pictures arrive just before the display
+ * needs them takes out the time they would wait there. Half of the way a second, at most 0.5%: nobody sees. */
+static void pace(int32_t later_us, uint64_t now)
+{
+    if (!CONFIG->follow || !g_api->pace || net_source != AVR_FROM_GAME)
+        return;
+    g_paced = now;
+    g_api->pace(0, later_us < -10000 ? -5000 : later_us > 10000 ? 5000 : later_us / 2);
 }
 
 static void leave(const char *why)
@@ -552,6 +584,10 @@ static void receive(const uint8_t *data, int64_t size, const os_address *from, u
         adapt(&g_stats);
     } else if (IS(AVR_DEVICE, avr_device)) {
         g_headset = *(const avr_device *)data;
+    } else if (IS(AVR_VIEW, avr_view)) {
+        g_view = *(const avr_view *)data;
+    } else if (IS(AVR_PACE, avr_pace)) {
+        pace(((const avr_pace *)data)->later_us, now);
     } else if (IS(AVR_BYE, avr_header)) {
         leave("the app closed");
     }
@@ -600,7 +636,9 @@ static int open_socket(void)
     int b = setsockopt(fd, OS_SOCKET, OS_SEND_BUFFER, &send_buffer, sizeof(send_buffer));
     int c = setsockopt(fd, OS_SOCKET, OS_RECEIVE_BUFFER, &receive_buffer, sizeof(receive_buffer));
     int d = setsockopt(fd, OS_SOCKET, OS_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
-    vr_log("  net: socket %d, options %d %d %d %d\n", fd, a, b, c, d);
+    /* Class 5: the access point puts it in the queue of video, ahead of downloads. Refused = only that. */
+    int service = 5 << 5, e = setsockopt(fd, OS_IP, OS_SERVICE, &service, sizeof(service));
+    vr_log("  net: socket %d, options %d %d %d %d %d\n", fd, a, b, c, d, e);
     if (!d)
         return fd;
     close(fd); /* with no limit on the wait, the thread would never end */
@@ -651,6 +689,10 @@ static void *net_thread(void *arg)
             receive(data, size, &from, now);
         if (g_session && now - g_heard > ALIVE_US)
             leave("no answer");
+        if (g_paced && now - g_paced > ALIVE_US) {
+            g_paced = 0;
+            g_api->pace(0, 0);
+        }
         int may = net_may_call();
         if (net_source == AVR_FROM_GAME && CONFIG->daemon &&
             (may != could || now - last_game > GAME_US)) {

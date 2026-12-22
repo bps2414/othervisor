@@ -58,6 +58,7 @@ void vr_link_start(void)
            "extra_memory=%d\n",
            c->width, c->height, c->fps, c->bitrate, c->gpu, c->codec, c->hz, c->center,
            c->adaptive, c->extra_memory);
+    vr_log("  view=%d depth=%d follow=%d\n", c->view, c->depth, c->follow);
 }
 
 int vr_link_active(void)
@@ -98,6 +99,7 @@ void vr_link_load(void)
         }
     g_api.title = vr_title();
     g_api.find = vr_find_original;
+    g_api.pace = vr_set_pace;
     stream_api *api = &g_api;
     if (load(system, "libOthervisorStream.sprx", sizeof(api), &api) < 0 &&
         load(STREAM_FOLDER, "libOthervisorStream.sprx", sizeof(api), &api) < 0)
@@ -162,6 +164,42 @@ uint32_t vr_link_period(uint32_t asked)
         return asked;
     uint32_t period = 1000000u / (rate < 60 ? 60 : rate);
     return g_config.hz || period > asked ? period : asked;
+}
+
+/* The service writes in view.txt what the last headset shows: "outer nose up down", in thousandths. Read once:
+ * a game asks when it starts and does not expect another answer. Never more than a PS VR2 shows, and the same
+ * up and down, as there: a game may count on both. */
+void vr_link_view(float tangents[4])
+{
+    static float wanted[4];
+    static int state; /* 1 = read, 2 = and there is something */
+    if (!g_active || !g_config.video || g_config.view != 2)
+        return;
+    if (!state) {
+        char text[64];
+        int values[4] = {0}, count = 0;
+        state = 1;
+        if (read_text(STREAM_FOLDER "/view.txt", text, sizeof(text)) > 0)
+            for (const char *at = text; count < 4 && *at >= '0' && *at <= '9'; count++) {
+                while (*at >= '0' && *at <= '9' && values[count] < 100000)
+                    values[count] = values[count] * 10 + *at++ - '0';
+                at += *at == ' ';
+            }
+        if (count == 4 && values[2] < values[3])
+            values[2] = values[3];
+        values[3] = values[2];
+        state = count == 4 ? 2 : 1;
+        for (int i = 0; i < 4 && state == 2; i++) {
+            wanted[i] = (float)values[i] / 1000.0f;
+            if (values[i] < 500)
+                state = 1; /* not a headset anybody made */
+        }
+        vr_log("  view of the headset: %d %d %d %d (thousandths)%s\n", values[0], values[1], values[2],
+               values[3], state == 2 ? "" : ", not used");
+    }
+    for (int i = 0; i < 4 && state == 2; i++)
+        if (wanted[i] < tangents[i])
+            tangents[i] = wanted[i];
 }
 
 void vr_link_image(int index, uint64_t base, uint32_t width, uint32_t height, uint32_t slices,

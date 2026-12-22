@@ -64,6 +64,11 @@ static const struct {
     KEY("gpu_lens", gpu_lens, 0, 1),
     KEY("tv", tv, 0, 1),
     KEY("tv_info", tv_info, 0, 2),
+    KEY("tv_fps", tv_fps, 0, 120),
+    KEY("view", view, 0, 2),
+    KEY("depth", depth, 8, 10),
+    KEY("follow", follow, 0, 1),
+    KEY("hand_ahead", hand_ahead, 0, 80),
     KEY("extra_memory", extra_memory, 0, 256),
     KEY("trace", trace, 0, 1),
     KEY("photos", photos, 0, 1),
@@ -164,6 +169,7 @@ void stream_config_defaults(stream_config *config)
     *config = (stream_config){
         .width = 2560, .height = 1440, .fps = 60, .bitrate = 30000, .gpu = 1, .codec = CODEC_H264,
         .stick_dead = 15, .hand_steady = 50, .prediction = -1, .prediction_order = 1, .exact_pose = 1, .gpu_lens = 1, .tv = 1,
+        .tv_fps = 30, .view = 2, .depth = 8, .follow = 1, .hand_ahead = 40, .own_gpu = 1,
         .screen = 1, .screen_height = 1440, .screen_bitrate = 50000,
     };
 }
@@ -205,12 +211,22 @@ void stream_config_finish(stream_config *config)
 {
     if (!config->quality) {
         config->codec = CODEC_H264;
-        config->hz = config->center = config->adaptive = 0;
+        config->hz = config->center = config->adaptive = config->view = 0;
+        config->depth = 8;
         if (config->fps > 60)
             config->fps = 60;
     }
     if (config->hz && config->hz < 60)
         config->hz = 60;
+    if (config->depth != 10)
+        config->depth = 8;
+    /* The encoder takes 10 ms for a 4K picture: more than there is between two of these. */
+    if (config->fps > 60 && config->width > 2560) {
+        config->width = 2560;
+        config->height = 1440;
+    }
     if (config->width > 2560 && config->extra_memory < STREAM_4K_MEMORY)
         config->extra_memory = STREAM_4K_MEMORY;
+    if (config->depth == 10 && config->extra_memory < STREAM_10_BITS_MEMORY)
+        config->extra_memory = STREAM_10_BITS_MEMORY;
 }

@@ -21,12 +21,27 @@ Without `/data/othervisor/config.ini`, `libOthervisorStream` is not loaded and n
 
 1. The game submits its two eyes to the headset library for display.
 2. The stream library converts them to NV12 on the graphics processor (a compute shader compiled at build time,
-   `stream_nv12.cl`), applying the center-focus stretch.
+   `stream_nv12.cl`), leaving out what the headset does not show and applying the
+   center-focus stretch.
 3. The hardware encoder produces H.264 or H.265. A separate thread does this; if it is still busy, the new
    picture is dropped. The game's render thread never waits.
 4. The picture goes out in UDP chunks with the pose it was drawn for. Missing chunks are asked again; if too
    late, a whole picture is requested.
-5. The app decodes it in hardware and draws it reprojected to the newest head pose.
+5. The app decodes it in hardware and draws it reprojected to the newest head pose, on two layers: one for the
+   whole picture and a finer one over its middle, where the center focus put more points.
+
+**Field of view.** The app tells the service what its lenses show plus 5 degrees; the service keeps it in
+`view.txt` and the fake headset library answers the next game with the smaller of that and the one of a PS VR2.
+A game that obeys draws less; for one that does not, the rest is cut before encoding.
+
+**Keeping step.** Twice a second the app says how long pictures wait for its display, and the PS5 stretches or
+shortens the period it gives the game by at most 0.5%, so that the wait stays short instead of drifting.
+
+**Extra frames.** With **Extra frames** on in the panel, a refresh with no new picture shows the last one with what
+was moving a little farther along, found by the motion search of the headset's graphics chip. Off by default.
+
+**Heat.** A hot headset first gets less work for the same video (no extra frames, a smaller finer layer); the
+slower display comes only if that is not enough.
 
 The protocol is in [PROTOCOL.md](PROTOCOL.md).
 
@@ -66,6 +81,7 @@ to Android's package installer, through the only Java class of the project. The 
 | Arrivals counted as lost when only late | wait before asking again |
 | Recentering | holding Options raises the system recenter event and a tracker counter the game watches |
 | "Who is using this controller?" stuck the PS5 screen | the virtual controller signs in as the current user |
+| 10-bit video was announced as HDR, which would change its colors | rewrite the color description in the stream's header to BT.709 |
 | Building an APK without Gradle | `quest/build.py` drives the SDK tools |
 
 ## Measurements
@@ -84,6 +100,27 @@ One PS5, one Quest 2, 5 GHz Wi-Fi, before the rename. They describe that setup, 
 | Resident Evil Village on the Quest | 59 fps, 71 ms |
 | Beat Saber, language screen | 59 fps, 71 ms |
 | Straight lines with the head still / turning 60–150°/s | off by up to 0.5 / 0.5–0.9 point (1 point = 0.133°) |
+
+Measured in 0.3.0 on the same PS5 with the fake headset on a PC, wired, in Resident Evil Village:
+
+| What | Result |
+|---|---|
+| 2560×1440, 60 Mbit/s asked, 60 pictures per second | encoding 4.8–5.1 ms, 22–23 ms to the PC |
+| The same with 10 bits (30 Mbit/s) | encoding 4.8–5.1 ms; needs more memory from the game: 32 MB was not enough, 80 was |
+| 3840×2160 with 10 bits, 80 Mbit/s, 80 MB extra | 56–59 pictures per second, encoding 10.1 ms, 30 ms to the PC |
+| 90 pictures per second asked | the game draws 67–70; the PS5 goes back to 60 after 10 s |
+| Beat Saber, first screen, 120 asked, 10 bits | 91–119 pictures per second, conversion 2.8 ms on the graphics processor, encoding 5 ms, 10–12 ms to the PC |
+| 3200×1800 | refused by the encoder |
+| Smaller field of view | the game obeys: it draws with the outer angle of the headset |
+
+On a Quest 2 over 5 GHz Wi-Fi, lying still, display at 120 Hz:
+
+| What | Result |
+|---|---|
+| Village, 3840×2160 with 10 bits, 60 Mbit/s | 59 pictures per second, 85–88 ms from game to display, graphics chip at 63%, app 2.4 ms a refresh |
+| The same with extra frames | 120 of 120 refreshes, graphics chip at 78%, app 3.8 ms a refresh |
+| Beat Saber, first screen, 2560×1440 with 10 bits, 120 asked | 103–119 pictures per second, 61 ms |
+| Motion search | 1.7 ms at 640×360, 7 ms at 1280×720; it counts from the older picture to the newer |
 
 Only one encoder session exists on the console.
 

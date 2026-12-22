@@ -49,6 +49,11 @@ int net_may_call(void)
     return g_config.screen && (!recent(&g_game_seen, GAME_US) || recent(&g_screen_asked, HUB_US));
 }
 
+uint32_t stream_fps(void)
+{
+    return (uint32_t)g_config.fps;
+}
+
 void venc_size(uint32_t *width, uint32_t *height, uint32_t *codec)
 {
     uint32_t w, h;

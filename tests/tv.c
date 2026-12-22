@@ -36,6 +36,7 @@ void os_memory_free(os_memory *memory) { free(memory->address), memory->address 
 static avr_device g_device = {.battery = 78};
 int net_headset(avr_device *device, uint32_t *latency_us) { return *device = g_device, *latency_us = 82000, 1; }
 int net_losing(void) { return 0; }
+int net_connected(void) { return 1; }
 
 static uint32_t g_width = 4000, g_height = 2040, g_slices = 1;
 static float g_aspect;
@@ -48,7 +49,7 @@ void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *imag
     out->layout = g_layout_kind, out->columns = image->columns, out->rows = image->rows;
     out->slices = image->slices;
     out->aspect = g_aspect ? g_aspect : (float)eye / (float)image->height;
-    out->view[0] = (image_view){0, 0, eye, image->height, 0.55f, 0.5f, 0, {{0}}};
+    out->view[0] = (image_view){0, 0, eye, image->height, 0.55f, 0.5f, 0, {{0}}, {0}, {0}};
 }
 
 static stream_image picture(uint8_t *data)
@@ -65,7 +66,7 @@ static void show(uint32_t *out)
 {
     static uint32_t columns[TV_WIDTH * TV_STEP], rows[TV_HEIGHT * TV_STEP];
     image_layout straight = {.columns = TV_COLUMNS, .slices = 1, .aspect = 1,
-                             .view = {{0, 0, 128, 128, 0.5f, 0.5f, 0, {{0}}}}};
+                             .view = {{0, 0, 128, 128, 0.5f, 0.5f, 0, {{0}}, {0}, {0}}}};
     image_tv_tables(&straight, TV_WIDTH, TV_HEIGHT, TV_COLUMNS, columns, rows);
     const tv_args *a = g_given;
     uint8_t *target = (uint8_t *)a->target;
@@ -91,7 +92,7 @@ static void straight(void)
     uint32_t *columns = malloc(g_width * 16), *rows = malloc(g_height * 16), *out = malloc(TV_WIDTH * TV_HEIGHT * 4);
     /* the place of each source pixel, from the fourth word of the same tables */
     image_layout own = {.columns = image.columns, .slices = 1, .aspect = 1,
-                        .view = {{0, 0, 128, 128, 0.5f, 0.5f, 0, {{0}}}}};
+                        .view = {{0, 0, 128, 128, 0.5f, 0.5f, 0, {{0}}, {0}, {0}}}};
     image_tv_tables(&own, g_width, g_height, image.columns, columns, rows);
     for (uint32_t y = 0; y < g_height; y++)
         for (uint32_t x = 0; x < g_width; x++)
@@ -226,8 +227,8 @@ static void lens(void)
             uint32_t eye = 2000, columns = slices == 2 ? 16 : 32;
             image_layout layout = {.layout = AVR_STEREO, .center = 40, .columns = columns, .rows = 16,
                                    .slices = (uint32_t)slices, .aspect = 1,
-                                   .view = {{0, 0, eye, 2040, 0.55f, 0.5f, curved, {{0}}},
-                                            {slices == 2 ? 2048 : eye, 0, eye, 2040, 0.45f, 0.5f, curved, {{0}}}}};
+                                   .view = {{0, 0, eye, 2040, 0.55f, 0.5f, curved, {{0}}, {0}, {0}},
+                                            {slices == 2 ? 2048 : eye, 0, eye, 2040, 0.45f, 0.5f, curved, {{0}}, {0}, {0}}}};
             for (int i = 0; i < 4; i++) {
                 float *out = layout.view[i >> 1].lens[i & 1];
                 const float *from = points[i & 1];
@@ -290,6 +291,7 @@ static int photo(char **args)
 int main(int count, char **args)
 {
     stream_config_defaults(&g_config);
+    g_config.tv_fps = 0; /* every picture */
     g_api = &g_table_;
     if (count == 7)
         return photo(args);

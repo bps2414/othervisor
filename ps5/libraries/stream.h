@@ -58,6 +58,8 @@ typedef struct {
     float middle_x, middle_y; /* optical axis, 0 to 1 */
     int curved;
     float lens[2][LENS + 1]; /* horizontal and vertical */
+    /* The part of the straight image that goes in the video, 0 to 1, across and down; part 0 = all of it. */
+    float from[2], part[2];
 } image_view;
 
 typedef struct {
@@ -79,6 +81,7 @@ typedef struct {
 typedef struct {
     uint64_t columns, rows, luma, chroma, source;
     uint32_t pitch, red, green, blue, mask, scale, width, height;
+    uint32_t deep; /* 1 = P010, 10 bits a colour in 16; only the GPU writes it */
 } image_job; /* the same as nv12_args in stream_nv12.h */
 
 /* 0 = a format the conversion does not know. */
@@ -124,7 +127,8 @@ void image_convert(const image_job *job, const image_cpu *cpu, uint32_t source_w
 /* ---- stream_venc.c ---- */
 
 #define VENC_INPUTS 3
-int venc_open(void); /* granted and ready: 0. Blocks for up to about 5 s. */
+int venc_open(int depth); /* bits a colour, 8 or 10. Granted and ready: 0. Blocks for up to about 5 s. */
+int venc_depth(void); /* what it opened with */
 void venc_close(void);
 int venc_lost(void); /* the system asked for the encoder back */
 uint32_t venc_inputs(void);
@@ -150,6 +154,8 @@ uint32_t net_bitrate(void);      /* kbit/s the network holds now */
 /* 1 = connected. What the headset said about itself; battery = 255 when it did not. */
 int net_headset(avr_device *device, uint32_t *latency_us);
 int net_losing(void);            /* 1 = packets are not arriving */
+int net_depth(void);             /* bits a colour the headset decodes in H.265 */
+int net_view(float tangents[4]); /* 1 = the headset said what it shows of each eye (avr_view) */
 extern int net_source;           /* AVR_FROM_* */
 /* From whoever uses the network (stream_main.c or the service's screen.c): 1 = it is our turn to talk to
  * the headset. When it becomes 0, the session ends. */
@@ -158,6 +164,7 @@ int net_may_call(void);
 /* ---- stream_main.c ---- */
 
 size_t stream_status(char *out, size_t size); /* lines for state.txt */
+uint32_t stream_fps(void); /* pictures a second wanted now */
 /* Where each eye is in the game's image, from the layer it described. */
 void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *image);
 

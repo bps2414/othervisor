@@ -176,6 +176,7 @@ static struct {
     void *encoder;
     int started, stuck, want_key, drew;
     uint32_t width, height, pitch, codec, inputs;
+    uint32_t depth; /* bits a colour; 10 = P010 at the input */
     uint32_t factory_target; /* the rate Venc chose */
     uint32_t ceiling;        /* kbit/s it opened with: more was refused. 0 = none */
     venc_preset preset;
@@ -207,6 +208,71 @@ static void add_set(const uint8_t *data, uint64_t size)
     }
     memcpy(g.sets + g.sets_size, data, size);
     g.sets_size += (uint32_t)size;
+}
+
+/* With 10 bits the encoder announces HDR (BT.2020 with the PQ curve) in a fixed header, and the headset
+ * would paint an ordinary picture with it. Here the three bytes that say so become BT.709, in the SPS of
+ * data, which has room for capacity bytes. What they are and that nothing else changes was found by
+ * ps5-encoder (public domain). 1 = changed. */
+static int announce_sdr(uint8_t *data, uint32_t *size, uint32_t capacity)
+{
+    static const uint8_t hdr[3] = {9, 16, 9};
+    uint8_t plain[256], out[384];
+    uint32_t start = 0, end, count = 0, length = 0, found = 0, zeros = 0;
+    while (start + 4 < *size && (data[start] || data[start + 1] || data[start + 2] != 1 ||
+                                 (data[start + 3] >> 1 & 0x3F) != 33))
+        start++;
+    if (start + 4 >= *size)
+        return 0;
+    start += 3;
+    for (end = start; end < *size; end++)
+        if (end + 2 < *size && !data[end] && !data[end + 1] && data[end + 2] <= 1)
+            break;
+    /* Without the 3 the encoder puts after two zeros, so that nothing looks like a start code. */
+    for (uint32_t i = start; i < end; i++) {
+        if (zeros >= 2 && data[i] == 3) {
+            zeros = 0;
+            continue;
+        }
+        if (count == sizeof(plain))
+            return 0;
+        plain[count++] = data[i];
+        zeros = data[i] ? 0 : zeros + 1;
+    }
+    /* They sit at any bit; 24 bits that match in only one place are them. */
+    for (uint32_t bit = 0; bit + 24 <= count * 8; bit++) {
+        uint32_t same = 1;
+        for (uint32_t i = 0; i < 24 && same; i++)
+            same = (plain[(bit + i) >> 3] >> (7 - ((bit + i) & 7)) & 1) == (hdr[i >> 3] >> (7 - (i & 7)) & 1);
+        if (same && found)
+            return 0;
+        if (same)
+            found = bit;
+    }
+    if (!found)
+        return 0;
+    for (uint32_t i = 0; i < 24; i++) {
+        uint8_t mask = (uint8_t)(0x80 >> ((found + i) & 7));
+        if ((i & 7) == 7) /* 1, 1, 1 */
+            plain[(found + i) >> 3] |= mask;
+        else
+            plain[(found + i) >> 3] &= (uint8_t)~mask;
+    }
+    zeros = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        if (zeros >= 2 && plain[i] <= 3) {
+            out[length++] = 3;
+            zeros = 0;
+        }
+        out[length++] = plain[i];
+        zeros = plain[i] ? 0 : zeros + 1;
+    }
+    if (*size - (end - start) + length > capacity)
+        return 0;
+    memmove(data + start + length, data + end, *size - end);
+    memcpy(data + start, out, length);
+    *size = *size - (end - start) + length;
+    return 1;
 }
 
 /* NAL types present: bit 0 = key picture, bit 1 = parameters. */
@@ -302,15 +368,16 @@ void venc_bitrate(uint32_t kbits, uint32_t fps)
 
 static int encode_once(void);
 
-static int open_encoder(uint32_t codec, uint32_t width, uint32_t height, uint32_t kbits, uint32_t usage,
-                        uint32_t inputs)
+static int open_encoder(uint32_t codec, uint32_t depth, uint32_t width, uint32_t height, uint32_t kbits,
+                        uint32_t usage, uint32_t inputs)
 {
     g.codec = codec;
+    g.depth = depth;
     g.width = width;
     g.height = height;
     g.pitch = (width + 255) & ~255u;
     g.preset = (venc_preset){.size = sizeof(g.preset), .codec = codec, .width = width,
-                             .height = height, .depth = 8, .rate = 5994,
+                             .height = height, .depth = depth, .rate = 5994,
                              .usage = usage, .mode = 3,
                              .resource = g_resource, .one = 1};
     g.config1.size = sizeof(g.config1);
@@ -321,10 +388,10 @@ static int open_encoder(uint32_t codec, uint32_t width, uint32_t height, uint32_
     g.start2.size = g.start3.size = 0x10;
     g.start = (venc_start){.size = sizeof(g.start), .part = {&g.start1, &g.start2, &g.start3}};
     TRY(sceVencQueryPreset(&g.preset, &g.config, &g.start));
-    /* Linear NV12 input with the pitch aligned to 256, like the system's capture. */
+    /* Linear input with the pitch aligned to 256 points, like the system's capture: NV12, or P010. */
     g.config3.data[0] = 0x100;
-    g.config3.data[1] = 0x7A;
-    g.config3.data[2] = 0x6E;
+    g.config3.data[1] = depth == 10 ? 0x90 : 0x7A;
+    g.config3.data[2] = depth == 10 ? 0x78 : 0x6E;
     size_t coded = (g.config3.data[3] + 15u) & ~(size_t)15;
     if (!coded || coded > (32u << 20))
         coded = 4u << 20;
@@ -333,6 +400,8 @@ static int open_encoder(uint32_t codec, uint32_t width, uint32_t height, uint32_
     TRY(sceVencQueryHeader(&g.config, &header));
     for (int i = 0; i < (codec == CODEC_HEVC ? 3 : 2); i++)
         add_set(header.set[i].data, header.set[i].length);
+    if (depth == 10 && !announce_sdr(g.sets, &g.sets_size, sizeof(g.sets)))
+        vr_log("  encoder: the colours of the 10-bit header stay as they came\n");
 
     g.span.size = sizeof(g.span);
     g.region[0].size = g.region[1].size = sizeof(venc_region);
@@ -340,8 +409,12 @@ static int open_encoder(uint32_t codec, uint32_t width, uint32_t height, uint32_
     TRY(sceVencQueryMemorySize(&g.config, &g.memory));
     if (os_memory_get(&g.work[0], g.span.length) || os_memory_get(&g.work[1], g.region[0].length) ||
         os_memory_get(&g.work[2], g.region[1].length) ||
-        os_memory_get(&g.coded, coded + SETS_SIZE))
+        os_memory_get(&g.coded, coded + SETS_SIZE)) {
+        vr_log("  encoder: no memory for %ux%u with %u bits (%u + %u + %u KiB)\n", width, height, depth,
+               (uint32_t)(g.span.length >> 10), (uint32_t)(g.region[0].length >> 10),
+               (uint32_t)(g.region[1].length >> 10));
         return NO_MEMORY;
+    }
     g.span.address = g.work[0].address, g.span.length = g.work[0].size;
     for (int i = 0; i < 2; i++) {
         g.region[i].address = g.work[i + 1].address;
@@ -353,7 +426,7 @@ static int open_encoder(uint32_t codec, uint32_t width, uint32_t height, uint32_
     TRY(sceVencStartEncode(g.encoder, &g.start));
     g.started = 1;
 
-    size_t frame = (size_t)g.pitch * ((height + 63) & ~63u) * 3 / 2;
+    size_t line = (size_t)g.pitch * (depth == 10 ? 2 : 1), frame = line * ((height + 63) & ~63u) * 3 / 2;
     for (uint32_t i = 0; i < VENC_INPUTS; i++) {
         if (os_memory_get(&g.frame[i], frame))
             break;
@@ -366,11 +439,16 @@ static int open_encoder(uint32_t codec, uint32_t width, uint32_t height, uint32_
             break;
         }
         g.inputs++;
-        memset((uint8_t *)g.frame[i].address + (size_t)g.pitch * height, 128,
-               (size_t)g.pitch * height / 2);
+        uint8_t *chroma = (uint8_t *)g.frame[i].address + line * height;
+        memset(chroma, 128, line * height / 2);
+        for (size_t at = 0; depth == 10 && at < line * height / 2; at += 2)
+            chroma[at] = 0;
     }
-    if (g.inputs < inputs)
+    if (g.inputs < inputs) {
+        vr_log("  encoder: memory for %u inputs of %ux%u with %u bits, %u KiB each\n", g.inputs, width, height, depth,
+               (uint32_t)(frame >> 10));
         return NO_MEMORY;
+    }
     g.ceiling = kbits;
     venc_bitrate(kbits, (uint32_t)CONFIG->fps);
 
@@ -378,7 +456,7 @@ static int open_encoder(uint32_t codec, uint32_t width, uint32_t height, uint32_
     return encode_once();
 }
 
-static int open_size(int codec, uint32_t width, uint32_t height, uint32_t inputs)
+static int open_size(int codec, uint32_t depth, uint32_t width, uint32_t height, uint32_t inputs)
 {
     /* Quarters of the bitrate; the last one leaves everything as the encoder prefers. */
     static const uint8_t quarters[] = {4, 3, 2, 1, 0};
@@ -387,10 +465,10 @@ static int open_size(int codec, uint32_t width, uint32_t height, uint32_t inputs
             return -1;
         uint32_t kbits = (uint32_t)CONFIG->bitrate * quarters[attempt] / 4;
         uint32_t usage = kbits ? USAGE_LOW_DELAY : USAGE_NORMAL;
-        int result = open_encoder((uint32_t)codec, width, height, kbits, usage, inputs);
+        int result = open_encoder((uint32_t)codec, depth, width, height, kbits, usage, inputs);
         if (!result) {
-            vr_log("  encoder: H.26%d %ux%u, %u inputs, %u kbit/s asked, usage %u\n",
-                   codec == CODEC_HEVC ? 5 : 4, g.width, g.height, g.inputs, kbits, usage);
+            vr_log("  encoder: H.26%d %ux%u, %u bits, %u inputs, %u kbit/s asked, usage %u\n",
+                   codec == CODEC_HEVC ? 5 : 4, g.width, g.height, depth, g.inputs, kbits, usage);
             return 0;
         }
         close_encoder();
@@ -400,7 +478,7 @@ static int open_size(int codec, uint32_t width, uint32_t height, uint32_t inputs
     return -1;
 }
 
-static int open_with(uint32_t resource)
+static int open_with(uint32_t resource, uint32_t depth)
 {
     static const uint16_t sizes[][2] = {{3840, 2160}, {2560, 1440}, {1920, 1080},
                                         {1280, 720}, {960, 540}, {640, 360}};
@@ -413,25 +491,26 @@ static int open_with(uint32_t resource)
     for (uint32_t inputs = 2; inputs; inputs--)
         for (int codec = CONFIG->codec; codec >= CODEC_H264; codec--)
             for (size_t s = 0; s < sizeof(sizes) / sizeof(*sizes); s++) {
-                if (sizes[s][0] > CONFIG->width || (sizes[s][1] > CONFIG->height && s < 5))
+                if (sizes[s][0] > CONFIG->width || (sizes[s][1] > CONFIG->height && s < sizeof(sizes) / sizeof(*sizes) - 1))
                     continue;
                 if (inputs == 2 && sizes[s][1] < 1080)
                     continue;
-                if (!open_size(codec, sizes[s][0], sizes[s][1], inputs))
-                    return 0;
+                for (uint32_t bits = codec == CODEC_HEVC ? depth : 8; bits >= 8; bits -= 2)
+                    if (!open_size(codec, bits, sizes[s][0], sizes[s][1], inputs))
+                        return 0;
             }
     arbiter_give_back();
     return -1;
 }
 
-int venc_open(void)
+int venc_open(int depth)
 {
     if (g_leaks >= 2) {
         vr_log("  encoder: failed too often in this run, not opening again\n");
         return -1;
     }
     for (size_t i = 0; i < sizeof(g_resources) / sizeof(*g_resources); i++)
-        if (!open_with(g_resources[i]))
+        if (!open_with(g_resources[i], depth == 10 ? 10 : 8))
             return 0;
     return -1;
 }
@@ -451,8 +530,8 @@ uint32_t venc_inputs(void)
 void venc_input(uint32_t index, uint8_t **luma, uint8_t **chroma, uint32_t *pitch)
 {
     *luma = g.frame[index].address;
-    *chroma = *luma + (size_t)g.pitch * g.height;
-    *pitch = g.pitch;
+    *pitch = g.pitch * (g.depth == 10 ? 2 : 1);
+    *chroma = *luma + (size_t)*pitch * g.height;
 }
 
 void venc_size(uint32_t *width, uint32_t *height, uint32_t *codec)
@@ -460,6 +539,11 @@ void venc_size(uint32_t *width, uint32_t *height, uint32_t *codec)
     *width = g.width;
     *height = g.height;
     *codec = g.codec;
+}
+
+int venc_depth(void)
+{
+    return (int)g.depth;
 }
 
 void venc_key(void)
@@ -511,6 +595,8 @@ int venc_collect(const uint8_t **data, uint32_t *size, int *key)
         memmove(at + g.sets_size, at, length);
         memcpy(at, g.sets, g.sets_size);
         length += g.sets_size;
+    } else if (*key && g.depth == 10) {
+        announce_sdr(at, &length, (uint32_t)g.coded.size);
     }
     *data = at;
     *size = length;

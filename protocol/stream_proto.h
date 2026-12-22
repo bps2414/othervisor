@@ -5,8 +5,8 @@
  *
  *   PS5 -> headset (port AVR_PORT_HEADSET): HELLO until someone answers with JOIN; then SESSION
  *   (every second), VIDEO, SOUND, RUMBLE and CLOCK.
- *   headset -> PS5 (the port HELLO came from): JOIN, STATE, LOST, KEY, ASK_CLOCK, STATS, BYE.
- *   headset -> service (port AVR_PORT_DAEMON): ANNOUNCE by broadcast, HUB and ASK_PROBE.
+ *   headset -> PS5 (the port HELLO came from): JOIN, STATE, LOST, KEY, ASK_CLOCK, STATS, VIEW, PACE, BYE.
+ *   headset -> service (port AVR_PORT_DAEMON): ANNOUNCE by broadcast, HUB, ASK_PROBE and VIEW.
  *   game -> service (the same port, inside the PS5): GAME.
  *
  * The one who talks to the headset is the game, while it is in VR, or the service, which sends the PS5
@@ -47,6 +47,8 @@ enum {
     AVR_PAD,
     AVR_ASK_PROBE,
     AVR_DEVICE,
+    AVR_VIEW,
+    AVR_PACE,
 };
 
 #pragma pack(push, 1)
@@ -64,12 +66,13 @@ typedef struct {
     char title[16];
 } avr_hello;
 
+enum { AVR_H264 = 1, AVR_H265, AVR_H265_10 /* 10 bits a colour: only for who said so in JOIN */ };
 enum { AVR_REFUSED, AVR_ACCEPTED };
 enum { AVR_FROM_GAME, AVR_FROM_SCREEN };
 typedef struct {
     avr_header header;
     uint8_t state; /* AVR_REFUSED = not allowed on the PS5 page yet */
-    uint8_t codec; /* 1 H.264, 2 H.265 */
+    uint8_t codec; /* AVR_H264... */
     uint8_t sound; /* 1 = sound will come */
     uint8_t source; /* AVR_FROM_* */
     uint16_t width, height;
@@ -128,7 +131,8 @@ typedef struct {
     char name[32];
     uint16_t hz[8];
     uint8_t hevc;
-    uint8_t reserved[3];
+    uint8_t depth; /* bits a colour it decodes in H.265; 0 = 8 */
+    uint8_t reserved[2];
 } avr_join; /* ANNOUNCE too */
 
 enum {
@@ -196,6 +200,21 @@ typedef struct {
     uint16_t hz;
     uint16_t reserved;
 } avr_device;
+
+/* What the headset shows of each eye, with some room around for the turn of the head: the PS5 leaves the rest
+ * out. To the service with ANNOUNCE, because the game asks for its field of view before there is a session, and
+ * to the game with DEVICE. */
+typedef struct {
+    avr_header header;
+    float tangents[4]; /* the side away from the nose, the one of the nose, up and down (all positive) */
+} avr_view;
+
+/* Twice a second, when the display shows each picture a whole number of times: how much later the pictures
+ * could come and still be in time. Below 0 = they have to come earlier. */
+typedef struct {
+    avr_header header;
+    int32_t later_us;
+} avr_pace;
 
 /* DualSense buttons, in the bits of libScePad. Only in the session of the PS5 screen. */
 typedef struct {

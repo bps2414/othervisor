@@ -43,6 +43,8 @@ bool Client::start(uint64_t device, const std::string &name, const std::vector<u
     setsockopt(socket_, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
     setsockopt(socket_, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
     setsockopt(socket_, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer));
+    int service = 5 << 5; // the Wi-Fi queue of video, ahead of downloads
+    setsockopt(socket_, IPPROTO_IP, IP_TOS, &service, sizeof(service));
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
@@ -57,6 +59,7 @@ bool Client::start(uint64_t device, const std::string &name, const std::vector<u
     for (size_t i = 0; i < rates.size() && i < 8; i++)
         identity_.hz[i] = rates[i];
     identity_.hevc = hevc;
+    identity_.depth = hevc ? 10 : 8;
     running_ = true;
     thread_ = std::thread([this] { run(); });
     return true;
@@ -120,12 +123,18 @@ void Client::send_join(uint32_t address, uint16_t port, uint8_t type)
     send_to(&join, sizeof(join), address, port);
 }
 
+// Grows even when the app opens again: it may take up the session it had, where the PS5 ignores old numbers.
+uint32_t Client::next_sequence()
+{
+    return sequence_ = std::max(sequence_ + 1, static_cast<uint32_t>(local_us() / 1000));
+}
+
 void Client::send_state(avr_state &state)
 {
     if (link_ != Link::Connected)
         return;
     state.header = header(AVR_STATE, sizeof(state));
-    state.sequence = ++sequence_;
+    state.sequence = next_sequence();
     send(&state, sizeof(state));
 }
 
@@ -134,7 +143,7 @@ void Client::send_pad(avr_pad &pad)
     if (link_ != Link::Connected)
         return;
     pad.header = header(AVR_PAD, sizeof(pad));
-    pad.sequence = ++sequence_;
+    pad.sequence = next_sequence();
     send(&pad, sizeof(pad));
 }
 
@@ -144,6 +153,27 @@ void Client::send_device(avr_device &device)
         return;
     device.header = header(AVR_DEVICE, sizeof(device));
     send(&device, sizeof(device));
+}
+
+void Client::send_view(const float tangents[4])
+{
+    avr_view view{header(AVR_VIEW, sizeof(view)), {tangents[0], tangents[1], tangents[2], tangents[3]}};
+    if (link_ == Link::Connected)
+        send(&view, sizeof(view));
+    view.header.session = 0;
+    send_to(&view, sizeof(view), ps5_, htons(AVR_PORT_DAEMON));
+}
+
+void Client::send_pace(int32_t later_us)
+{
+    avr_pace pace{header(AVR_PACE, sizeof(pace)), later_us};
+    if (link_ == Link::Connected)
+        send(&pace, sizeof(pace));
+}
+
+void Client::only_8_bits()
+{
+    refused_10_ = true;
 }
 
 void Client::send_hub(uint32_t buttons, bool screen)
@@ -208,6 +238,15 @@ void Client::run()
             receive(data, static_cast<size_t>(size), from.sin_addr.s_addr, from.sin_port, now);
         }
         bool connected = link_ == Link::Connected;
+        if (refused_10_.exchange(false) && identity_.depth != 8) {
+            identity_.depth = 8;
+            if (connected) {
+                avr_header bye = header(AVR_BYE, sizeof(bye));
+                send(&bye, sizeof(bye));
+                disconnect();
+                connected = false;
+            }
+        }
         if (connected && now - heard_ > ALIVE_US) {
             disconnect();
             connected = false;

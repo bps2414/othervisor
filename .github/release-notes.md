@@ -2,29 +2,26 @@
 before the rename to Othervisor; since then one game entered VR with it. A game crashed that console once while
 Othervisor was running; the cause is not known.
 
-### New in 0.2.1
+### New in 0.3.0
 
-Only the PS5 side changed: **the headset
-app is still 0.2.0**, there is nothing to update on the headset.
+Both sides changed: update the PS5 first, then the headset app.
 
-- **Signed updates.** The PS5 only installs a version whose list is signed with a key of the project. This protects
-  the updates made **from 0.2.1 on**; the one that brings you to 0.2.1 is still checked as before.
-- A button could seem released for an instant when a sample from the headset arrived while the game was reading
-  the one before. The reading is now whole.
-- Turning the video off now waits for the picture being taken before giving its memory back.
-- A slow browser or a slow download from the page no longer keeps the PS5 from hearing the headset.
-- **Steadier hands.** The tremble of a hand held still no longer grows on the way to the game. **Steady hands** on
-  the page of the PS5 sets how much.
-- **Stick dead zone**, 15% to begin with, against sticks that drift. Raise it on the page if yours drifts more.
-- **Sharper Maximum level**: 3840×2160 at up to 80 Mbit/s (it was 30), lowering by itself when the network worsens.
-  Choose it on the page. **Test and set up** on the headset still brings it down to 30.
-- The Sense triggers now report the finger on them and the state of their effect.
-- The headset app has its own version number and is only offered when it changed.
+- **More detail for the same bitrate.** The game is told what your headset shows and stops drawing the rest; the
+  app draws the middle of the picture on a finer layer of its own.
+- **10-bit color**, optional: smoother dark skies and fog. It takes 80 MB more from the game.
+- **90 and 120 pictures per second**, optional, for the games that can draw them. One that does not keep up goes down
+  to 90 and then to 60 by itself.
+- **Beat Saber is converted by the graphics processor**, no longer by the processor.
+- **Steadier pace.** The PS5 keeps step with the display of the headset, so pictures wait less before being shown.
+- **Extra frames**, off by default, in the panel: the headset makes the pictures between the ones of the game.
+- Video goes ahead of downloads on Wi-Fi networks that respect it.
+- A hot headset first does less work and only later slows its display down.
+- Opening the app again right after closing it no longer leaves the head and hands frozen for as long as it had been open.
 
-**What was tried.** The first four items were tested on a computer and **not yet on a console**. The others, in an
-earlier build, were tried in Resident Evil Village on one PS5 and a Quest 2: the hands and the picture
-were fine. **Known problems:** in that game, pulling the trigger moves the finger but the gun did not fire, and the
-cause is not known yet; a badly worn stick still drifts with the 15% dead zone.
+**What was tried.** On one PS5, with a simulated headset on a computer: Resident Evil Village at 60 with 8 and 10 bits, up to 4K
+(at 90 it draws only about 70) and Beat Saber's first screen at 120 asked (it drew 91 to 119). Then the same two
+screens on a Quest 2 lying on a table: 10-bit video, both layers and the extra frames ran at a steady 120 Hz. **Nobody
+has played with it yet**: how the extra frames look in motion, a long session and the heat steps are open.
 
 Right after the update, close and open the game.
 

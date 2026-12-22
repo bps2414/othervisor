@@ -16,7 +16,7 @@ typedef struct {
     uint count;          /* entries to write */
     uint start, size;    /* of the eye in the game's image, in pixels */
     float middle, center; /* LENS_VIDEO: avr_warp */
-    float from, part;    /* LENS_TV: which part of the eye */
+    float from, part;    /* which part of the eye, 0 to 1 */
     uint columns, rows, slices; /* blocks of the game's image */
     uint target_columns; /* LENS_TV: blocks in a line of the TV picture */
     uint kind, use;
@@ -78,8 +78,8 @@ static inline void lens_video(const lens_axis *a, uint i)
 {
     GLOBAL uint *out = (GLOBAL uint *)a->out + i * 5;
     float size = (float)a->size, count = (float)a->count;
-    float one = lens_bend(a, lens_warp((float)i / count, a->middle, a->center));
-    float two = lens_bend(a, lens_warp((float)(i + 1) / count, a->middle, a->center));
+    float one = lens_bend(a, a->from + a->part * lens_warp((float)i / count, a->middle, a->center));
+    float two = lens_bend(a, a->from + a->part * lens_warp((float)(i + 1) / count, a->middle, a->center));
     float at = (one + two) * 0.5f * size, half_ = (two - one) * 0.5f * size;
     half_ = half_ > 0.5f ? half_ : 0.5f;
     half_ = half_ < 1.5f ? half_ : 1.5f;

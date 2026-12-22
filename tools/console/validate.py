@@ -30,6 +30,7 @@ def main():
     parser.add_argument("--seconds", type=int, default=60, help="how long the fake headset watches (min. 30)")
     parser.add_argument("--press", nargs="+", default=[], metavar="BUTTON",
                         help="words for tools/console/press.py, to answer what the game asks")
+    parser.add_argument("--headset", nargs="+", default=[], metavar="OPTION", help="options of fake_headset.py, without the --, as view=1.1,0.9,1.2,1.3 depth=10 hz=120")
     parser.add_argument("--output", type=Path, help="folder for the results (default: logs/validate/TITLE)")
     parser.add_argument("settings", nargs="*", help="key=value lines for config.ini")
     args = parser.parse_args()
@@ -43,6 +44,9 @@ def main():
     time.sleep(10)
 
     fake = [sys.executable, str(FAKE_HEADSET), "--host", args.host, "--still"]
+    for option in args.headset:
+        name, _, value = option.partition("=")
+        fake += [f"--{name}", *value.split(",")]
     with open(out / "vr.txt", "w", encoding="utf-8") as report:
         headset = subprocess.Popen([*fake, "--head-turns", str(args.seconds // 2), "--press",
                                     f"{args.seconds - 25}:options:1.5", "--seconds", str(args.seconds),

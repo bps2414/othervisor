@@ -22,6 +22,7 @@ struct Settings {
     int power = 0;                                  // 0 = automatic, 1 = quality, 2 = economy
     int sharp = 1;                                  // 0 = off, 1 = normal, 2 = strong
     int tv = 0;                                     // AVR_TV_*
+    int smooth = 0;                                 // 1 = makes the pictures between the ones of the game
 
     static constexpr float MIN_WIDTH = 1.6f, MAX_WIDTH = 6, MIN_DISTANCE = 1.2f, MAX_DISTANCE = 6;
 
@@ -88,7 +89,8 @@ private:
         {"swap_grip", &Settings::swap_grip, 1}, {"swap_sticks", &Settings::swap_sticks, 1},
         {"guide_seen", &Settings::guide_seen, 1}, {"around", &Settings::around, 4},
         {"frame", &Settings::frame, 2}, {"power", &Settings::power, 2},
-        {"sharp", &Settings::sharp, 2}, {"tv", &Settings::tv, 3}};
+        {"sharp", &Settings::sharp, 2}, {"tv", &Settings::tv, 3},
+        {"smooth", &Settings::smooth, 1}};
 
     static void number(const char *text, float low, float high, float &out)
     {

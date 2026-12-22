@@ -183,6 +183,7 @@ int32_t impl_sceHmd2GetFieldOfViewWithoutHandle(float tangents[4])
     tangents[1] = 0.947190642f; /* nose side */
     tangents[2] = 1.32898104f;
     tangents[3] = 1.32898104f;
+    vr_link_view(tangents);
     RET(0);
 }
 

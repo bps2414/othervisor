@@ -187,7 +187,10 @@ class Headset:
         self.file, self.rumble, self.last_stats = None, (0, 0), (0, 0, 0, 0)
         self.start = time.perf_counter()
         self.game_port = None
+        self.waits, self.waited = [], []
         self.clear()
+        if options.view and options.host:
+            proto.send_to(self.socket, proto.pack(proto.VIEW, 0, *options.view), (options.host, proto.PORT_SERVICE))
 
     def clear(self):
         self.count = dict(pictures=0, whole=0, bytes=0, sound=0, gaps=0)
@@ -199,7 +202,7 @@ class Headset:
 
     def identity(self, kind, address):
         o, rates = self.options, (72, 80, 90, 120, 0, 0, 0, 0)
-        proto.send_to(self.socket, proto.pack(kind, 0, o.device, o.name.encode()[:31], *rates, 1), address)
+        proto.send_to(self.socket, proto.pack(kind, 0, o.device, o.name.encode()[:31], *rates, 1, o.depth), address)
 
     def leave(self, why):
         print(f"PS5 disconnected: {why}", flush=True)
@@ -232,7 +235,7 @@ class Headset:
     def deliver(self, data):
         info = proto.FRAME.unpack_from(data)
         if not self.file:
-            name = self.options.output + (f"{self.connections}" if self.connections > 1 else "") + (".h265" if info[3] == 2 else ".h264")
+            name = self.options.output + (f"{self.connections}" if self.connections > 1 else "") + (".h265" if info[3] >= 2 else ".h264")
             self.file = open(name, "wb")
             print(f"recording to {name}", flush=True)
         self.file.write(data[proto.FRAME.size:])
@@ -241,7 +244,10 @@ class Headset:
         self.count["whole"] += info[1]
         self.count["bytes"] += len(data)
         if self.offset is not None:
-            self.latencies.append(local_us() + self.offset - info[8])
+            now = local_us() + self.offset
+            self.latencies.append(now - info[8])
+            if self.options.hz:
+                self.waits.append(-now % (1e6 / self.options.hz))
 
     def receive(self, data, address, now):
         packet = proto.unpack(data)
@@ -299,7 +305,21 @@ class Headset:
             if self.session and now - reported > 500_000:
                 reported = now
                 self.send_stats()
-                self.send(proto.DEVICE, self.options.battery, 0, 0, self.options.tv, 90, 0)
+                self.send(proto.DEVICE, self.options.battery, 0, 0, self.options.tv, self.options.hz or 90, 0)
+                if self.options.view:
+                    self.send(proto.VIEW, *self.options.view)
+                if self.options.hz:
+                    self.send_pace()
+
+    def send_pace(self):
+        """How long the pictures would wait for a display at --hz, as Decoder::next in the app works it out."""
+        waits, self.waits = sorted(self.waits), []
+        if len(waits) < 10:
+            return
+        refresh = 1e6 / self.options.hz
+        wait = waits[len(waits) // 2]
+        self.waited.append(wait)
+        self.send(proto.PACE, int(wait - refresh * (1.25 if wait > refresh * 0.7 else 0.25)))
 
     def send_stats(self):
         f, last = self.frames, self.last_stats
@@ -368,6 +388,8 @@ class Headset:
         self.send(proto.BYE)
         if self.file:
             self.file.close()
+        if self.waited:
+            print("wait for the display, ms, every half second:", *(f"{w / 1000:.1f}" for w in self.waited))
         print(f"end: {self.total} pictures recorded")
         return 0 if self.total else 1
 
@@ -390,6 +412,10 @@ def main():
                    help="with --still, where the right hand points from that second on, in degrees")
     p.add_argument("--tv", type=int, default=0, help="TV: 0 as in config.ini, 1 clean, 2 corners, 3 bar")
     p.add_argument("--screen", action="store_true", help="asks for the PS5 screen even with a game in VR (needs --host)")
+    p.add_argument("--view", type=float, nargs=4, metavar=("OUTER", "NOSE", "UP", "DOWN"),
+                   help="tangents of what this headset shows of each eye: the PS5 leaves the rest out")
+    p.add_argument("--depth", type=int, default=8, choices=(8, 10), help="bits a colour it says it decodes")
+    p.add_argument("--hz", type=int, default=0, help="display to keep the pictures in step with; 0 = none")
     p.add_argument("--battery", type=int, default=78, help="battery reported, in percent")
     p.add_argument("--seconds", type=float, default=0, help="stops by itself; 0 = until Ctrl+C")
     return Headset(p.parse_args()).run()

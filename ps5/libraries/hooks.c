@@ -46,6 +46,7 @@ enum { KIND_VBLANK, KIND_FLIP, KINDS };
 
 static uint64_t g_queues[KINDS][MAX_QUEUES];
 static uint32_t g_period_us = 8333;
+static int32_t g_slower; /* millionths of the period */
 static void *g_thread;
 static int g_thread_state; /* 0 stopped, 1 running, 2 ending */
 static uint64_t g_flips, g_flips_told, g_flip_time;
@@ -76,8 +77,12 @@ static void *vblank_thread(void *arg)
     (void)arg;
     uint64_t next = vr_time_us(), late_at = next;
     int late_tries = 120; /* one per second */
+    int64_t rest = 0; /* billionths of a second not counted yet */
     while (__atomic_load_n(&g_thread_state, __ATOMIC_ACQUIRE) == 1) {
-        next += g_period_us;
+        int64_t period = __atomic_load_n(&g_period_us, __ATOMIC_RELAXED);
+        rest += period * __atomic_load_n(&g_slower, __ATOMIC_RELAXED) / 1000;
+        next += (uint64_t)(period + rest / 1000);
+        rest %= 1000;
         uint64_t now = vr_time_us();
         if (late_tries && now - late_at >= 1000000) {
             late_at = now;
@@ -151,7 +156,15 @@ static void flipped(int buffer, int64_t arg)
 
 void vr_set_period(uint32_t microseconds)
 {
-    g_period_us = microseconds;
+    __atomic_store_n(&g_period_us, microseconds, __ATOMIC_RELAXED);
+}
+
+void vr_set_pace(uint32_t microseconds, int32_t slower)
+{
+    if (microseconds >= 8000 && microseconds <= 40000)
+        vr_set_period(microseconds);
+    slower = slower < -5000 ? -5000 : slower > 5000 ? 5000 : slower;
+    __atomic_store_n(&g_slower, slower, __ATOMIC_RELAXED);
 }
 
 /* ---- libSceVideoOut ---- */
@@ -1173,6 +1186,9 @@ static int hook_sceSystemServiceReceiveEvent(int32_t *event)
 #define HOOK(name) {#name, NID_##name, (void *)hook_##name, (void **)&orig_##name, 0}
 /* These only go in when config.ini turns some part of the streaming on. */
 #define OPTIONAL(name) {#name, NID_##name, (void *)hook_##name, (void **)&orig_##name, 1}
+/* Not replaced: only the address the game has is kept, for vr_find_original. */
+#define KNOWN(name) {#name, NID_##name, 0, &known_##name, 1}
+static void *known_sceAgcDriverSubmitDcb;
 
 static const struct {
     const char *name;
@@ -1213,6 +1229,7 @@ static const struct {
     HOOK(scePadVrControllerGetTriggerEffectStates),
     HOOK(scePadVrControllerSetVibrationMode),
     HOOK(scePadVrControllerSetVibration),
+    KNOWN(sceAgcDriverSubmitDcb),
     OPTIONAL(sceSystemServiceGetStatus),
     OPTIONAL(sceSystemServiceReceiveEvent),
     OPTIONAL(scePadSetVibration),
@@ -1327,7 +1344,7 @@ static int patch(size_t place)
     uint64_t *slot = g_slots[place].slot;
     uint64_t base = g_slots[place].base;
     void *original = (void *)*slot;
-    if (original == g_table[index].hook)
+    if (original && original == g_table[index].hook)
         return 1;
     /* A pointer still inside the game = an import not resolved yet. */
     if (*slot >= base && *slot < base + g_slots[place].text_end)
@@ -1335,6 +1352,10 @@ static int patch(size_t place)
     if (!original) {
         vr_log("hook %s: library not loaded yet\n", g_table[index].name);
         return 0;
+    }
+    if (!g_table[index].hook) {
+        *g_table[index].original = original;
+        return 1;
     }
     int result = sceKernelMprotect((void *)((uint64_t)slot & ~(PAGE - 1)), PAGE, 3);
     if (result) {
@@ -1537,7 +1558,8 @@ static void patch_late(void)
         return;
     int missing = 0;
     for (size_t i = 0; i < g_slot_count; i++) {
-        if (*g_slots[i].slot == (uint64_t)g_table[g_slots[i].hook].hook)
+        size_t hook = g_slots[i].hook;
+        if (g_table[hook].hook ? *g_slots[i].slot == (uint64_t)g_table[hook].hook : *g_table[hook].original != 0)
             continue;
         if (patch(i))
             vr_log("hook %s: installed after its library loaded\n", g_table[g_slots[i].hook].name);

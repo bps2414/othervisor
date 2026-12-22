@@ -65,7 +65,7 @@ test_handoff() {
     c t_handoff tests/handoff.c && link handoff t_handoff pose pad config common host && "$OUT/handoff"
 }
 test_cycle() { # stream_cycle.c includes stream_main.c, which has its own of what host.c stands in for
-    c host_cycle tests/host.c $LIBKERNEL -Dvenc_size=host_venc_size -Dstream_status=host_status \
+    c host_cycle tests/host.c $LIBKERNEL -Dvenc_size=host_venc_size -Dstream_status=host_status -Dstream_fps=host_fps \
         -Dnet_may_call=host_may_call &&
         c t_cycle tests/stream_cycle.c $LIBKERNEL && c stream_config ps5/libraries/stream_config.c &&
         link cycle t_cycle stream_config common host_cycle && "$OUT/cycle"
@@ -74,7 +74,7 @@ test_hooks() { # hooks.c included whole: only its reading of the game files is c
     python3 -c 'import sys, re, pathlib
 sys.path[:0] = ["ps5/libraries", "ps5/link"]
 import build
-names = re.findall(r"^ +(?:HOOK|OPTIONAL)\((\w+)\)", pathlib.Path("ps5/libraries/hooks.c").read_text(), re.M)
+names = re.findall(r"^ +(?:HOOK|OPTIONAL|KNOWN)\((\w+)\)", pathlib.Path("ps5/libraries/hooks.c").read_text(), re.M)
 pathlib.Path(sys.argv[1], "nids.h").write_text("".join(f"#define NID_{n} \"{build.nid(n)}\"\n" for n in names))' "$OUT" &&
     c t_hooks tests/hooks.c $LIBKERNEL -fno-pie -I"$OUT" &&
         LINK="-no-pie -Wl,--unresolved-symbols=ignore-all" link hooks t_hooks common host && "$OUT/hooks"

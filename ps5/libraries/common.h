@@ -33,6 +33,7 @@ void vr_hooks_install(void);
 void vr_hooks_finish(void);
 void vr_hooks_remove(void);
 void vr_set_period(uint32_t microseconds);
+void vr_set_pace(uint32_t microseconds, int32_t slower); /* stream_api.pace */
 void vr_tv_memory(uint64_t address);
 void vr_tv_stop(void);
 

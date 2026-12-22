@@ -19,7 +19,7 @@ constexpr uint32_t PS = 1u << 16, CREATE = 1u << 0, OPTIONS = 1u << 3, TOUCHPAD 
 enum : uint32_t { // widget numbers; the same plus MOVING for a second animation of the widget
     TABS = 1, LANGUAGE = 10, CLOSE = 11, PADS = 20, SHOW = 30, STICK = 40, SIZE = 50, FAR, CURVE, CENTER, RESET,
     LEVELS = 60, HERTZ = 70, TEST = 80, BACK = 81, PROGRESS = 82, SWAPS = 100, AROUND = 110,
-    FRAME = 120, POWER = 130, SHARP = 140, TV = 150, UPDATE = 160, MOVING = 1000,
+    FRAME = 120, POWER = 130, SHARP = 140, SMOOTH = 145, TV = 150, UPDATE = 160, MOVING = 1000,
 };
 
 std::string meters(float value, char comma)
@@ -487,14 +487,15 @@ void Panel::page_picture(const PanelView &view)
             chosen = static_cast<int>(i);
     }
     int before = chosen;
-    row(HERTZ, TOP + 296, "p.hz", names, chosen);
+    row(HERTZ, TOP + 290, "p.hz", names, chosen);
     if (chosen != before)
         settings_.hz = rates[static_cast<size_t>(chosen)];
-    row(POWER, TOP + 364, "p.performance", {text_("p.automatic"), text_("p.performance.1"), text_("p.performance.2")}, settings_.power);
-    row(SHARP, TOP + 432, "p.sharp", {text_("p.sharp.0"), text_("p.sharp.1"), text_("p.sharp.2")}, settings_.sharp);
-    row(TV, TOP + 500, "p.tv", {text_("p.tv.0"), text_("p.tv.1"), text_("p.tv.2"), text_("p.tv.3")}, settings_.tv);
+    row(POWER, TOP + 352, "p.performance", {text_("p.automatic"), text_("p.performance.1"), text_("p.performance.2")}, settings_.power);
+    row(SMOOTH, TOP + 414, "p.smooth", {text_("p.smooth.0"), text_("p.smooth.1")}, settings_.smooth);
+    row(SHARP, TOP + 476, "p.sharp", {text_("p.sharp.0"), text_("p.sharp.1"), text_("p.sharp.2")}, settings_.sharp);
+    row(TV, TOP + 538, "p.tv", {text_("p.tv.0"), text_("p.tv.1"), text_("p.tv.2"), text_("p.tv.3")}, settings_.tv);
     std::string now = view.rate ? " " + phrase("p.hz_now", std::to_string(view.rate)) : "";
-    ui_.paragraph(LEFT, TOP + 594, WIDE, text_(view.cooling ? "p.hot" : "p.hz_help") + now, 23, 450,
+    ui_.paragraph(LEFT, TOP + 624, WIDE, text_(view.cooling ? "p.hot" : "p.hz_help") + now, 23, 450,
                   view.cooling ? WARN : SOFT);
 }
 

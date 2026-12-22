@@ -13,11 +13,11 @@ typedef struct {
 /* OTHERVISOR_HOST: the same sources built on Linux, only for the tests. */
 #ifdef OTHERVISOR_HOST
 enum { OS_INET_SIZE = 2, OS_INET = 0, OS_SOCKET = 1, OS_BROADCAST = 6, OS_SEND_BUFFER = 7,
-       OS_RECEIVE_BUFFER = 8, OS_RECEIVE_TIMEOUT = 20, OS_NO_WAIT = 0x40 };
+       OS_RECEIVE_BUFFER = 8, OS_RECEIVE_TIMEOUT = 20, OS_NO_WAIT = 0x40, OS_IP = 0, OS_SERVICE = 1 };
 #else
 enum { OS_INET_SIZE = 16, OS_INET = 2, OS_SOCKET = 0xFFFF, OS_BROADCAST = 0x20,
        OS_SEND_BUFFER = 0x1001, OS_RECEIVE_BUFFER = 0x1002, OS_RECEIVE_TIMEOUT = 0x1006,
-       OS_NO_WAIT = 0x80 };
+       OS_NO_WAIT = 0x80, OS_IP = 0, OS_SERVICE = 3 };
 #endif
 
 typedef struct {
