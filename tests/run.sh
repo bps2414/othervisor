@@ -7,6 +7,13 @@
 cd "$(dirname "$0")/.." || exit 2
 # A network of our own: the protocol ports are free and the broadcast does not leave this machine.
 if [ -z "$OTHERVISOR_NET" ]; then
+    case " ${*:-web} " in *" web "* | *" update "*) # what they download, while there is still a way out
+        PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys
+sys.path.insert(0, "ps5/service")
+import build
+build.fetch(build.TLS_URL, build.TLS_SHA256)
+build.fetch(build.AUTHORITIES_URL, build.AUTHORITIES_SHA256)' || exit 1 ;;
+    esac
     if unshare -rn true 2>/dev/null; then
         OTHERVISOR_NET=own exec unshare -rn bash tests/run.sh "$@"
     fi
