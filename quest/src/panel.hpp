@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// The app's panel: what is on it and what each touch does. Knows nothing about OpenXR: it gets a
+// point on its surface and whether the trigger is down.
+#pragma once
+
+#include "checkup.hpp"
+#include "settings.hpp"
+#include "ui.hpp"
+
+#include <functional>
+
+struct PanelPointer {
+    bool on = false, down = false; // on = the laser hits the panel
+    float x = 0, y = 0;
+};
+
+struct PanelView { // what there is to show
+    bool linked = false, game_video = false; // game_video = the picture comes from the game
+    bool screen_asked = false;
+    std::string ps5;
+    Console::Values summary;
+    Traffic traffic;
+    uint32_t latency_us = 0;
+    DeviceFacts facts;
+    int rate = 0; // Hz in use
+    bool cooling = false; // hot: the automatic performance took some speed away
+    bool testing = false;
+    float progress = 0;
+    std::vector<Check> checks;
+};
+
+struct PanelAsk { // what the person did in this frame
+    uint32_t buttons = 0; // DualSense, while held
+    bool close = false, recenter = false, test = false, tick = false; // tick = a short vibration
+    int screen = -1; // 1 = show the PS5 screen, 0 = back to automatic
+    std::string level;
+};
+
+class Panel {
+public:
+    static constexpr int WIDTH = 1280, HEIGHT = 800;
+    using Texts = std::function<std::string(const std::string &)>;
+
+    Panel(Ui &ui, Settings &settings, Texts text) : ui_(ui), settings_(settings), text_(std::move(text)) {}
+    void open() // a trigger already down does not click
+    {
+        active_ = 0;
+        was_down_ = true;
+        guide_ = false;
+    }
+    void show_test()
+    {
+        tab_ = 3;
+        test_page_ = true;
+    }
+    void show_guide() { guide_ = true; } // only the drawing of the controllers, until the panel opens again
+    bool guide() const { return guide_; }
+    PanelAsk draw(const PanelView &view, const PanelPointer &pointer, float seconds);
+
+private:
+    bool touch(uint32_t id, const Box &at, bool enabled); // true = clicked now
+    bool button(uint32_t id, const Box &at, const std::string &label, bool accent, bool enabled = true, float size = 27);
+    // The option clicked now, or -1.
+    int choice(uint32_t id, const Box &at, const std::vector<std::string> &options, int chosen, bool enabled = true);
+    void slider(uint32_t id, float y, const std::string &name, const std::string &shown, float &value, float low,
+                float high, float step);
+    float glow(uint32_t id, float target); // a value that follows target smoothly
+    std::string phrase(const std::string &key, const std::string &value) const;
+
+    // A name on the left, the options on the right.
+    void row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &chosen);
+    void menu_mark(float x, float y, float size, const Tint &color); // the three lines of the menu button
+    void controllers(float x, float y, float scale); // 904 x 240 points, times scale
+    void combinations(float x, float y, float wide, float height, float size);
+
+    void rail();
+    void page_controls();
+    void draw_guide();
+    void page_ps5(const PanelView &view);
+    void page_screen();
+    void page_picture(const PanelView &view);
+    void page_connection(const PanelView &view);
+    void page_test(const PanelView &view);
+
+    Ui &ui_;
+    Settings &settings_;
+    Texts text_;
+    PanelPointer pointer_;
+    PanelAsk ask_;
+    int tab_ = 0;
+    bool test_page_ = false, guide_ = false;
+    uint32_t active_ = 0, hovered_ = 0;
+    bool was_down_ = true, pressed_ = false, released_ = false;
+    float seconds_ = 0, clock_ = 0;
+    std::map<uint32_t, float> glows_;
+    std::string level_asked_;
+    float level_until_ = 0;
+};

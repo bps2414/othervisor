@@ -1,0 +1,17 @@
+# built
+build/
+dist/
+logs/
+__pycache__/
+
+# signing: never commit a key or a password
+signing/
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.password
+.env
+.env.*

@@ -1,0 +1,32 @@
+# Tests
+
+## On a PC
+
+```sh
+bash tests/run.sh            # Linux or WSL, with clang-18
+python3 tests/installer.py   # installer against a fake console (FTP, loader, page)
+python3 tests/installer_ui.py
+python3 tests/translations.py
+python3 tools/privacy_scan.py
+```
+
+`tests/run.sh` builds the real source files of the PS5 and headset for Linux, with the address and
+undefined-behaviour sanitizers, and checks: poses and prediction, buttons, configuration, memory, encoder
+setup, bitrate control, packets on both sides, the network and the fake devices talking to each other, picture
+pacing, TV picture, lens correction and the headset panel.
+
+- The network tests use a private network namespace (`unshare -rn`). On Ubuntu 24.04 that may need
+  `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
+- The simulator test uses `ffmpeg` when it is installed.
+- The picture test needs photos taken on a console and is skipped without them.
+
+## Without one of the devices
+
+`tools/simulators/fake_headset.py` plays the headset against a real console; `tools/simulators/fake_ps5.py`
+plays the console against a real headset. See [tools/SIMULATORS.md](tools/SIMULATORS.md).
+
+## Only on the devices
+
+Whether a game accepts the libraries, the encoder, real delay, comfort and heat can only be seen on a console
+and a headset. A change in `ps5/` or `quest/` is not done because it compiled: say in the pull request what was
+seen and what was not.

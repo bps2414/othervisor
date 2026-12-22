@@ -1,0 +1,448 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Three threads: the network (libraries/stream_net.c, the same code that runs inside the games), the capture,
+ * and the virtual controller, which takes long to appear and cannot hold the picture back. */
+#include "screen.h"
+
+#include "../libraries/stream.h"
+#include "capture/gv_avcap_api.h"
+#include "controller.h"
+#include "settings.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define GAME_US 2000000u  /* no notice from the game for longer than this: it is not in VR */
+#define HUB_US 1000000u
+#define PAD_US 500000u    /* nothing new: let go of everything */
+#define PAGE_US 5000000u
+#define LEAVE_US 30000000u /* the virtual controller stays a little after the headset leaves */
+
+static stream_config g_config;
+static stream_api g_shared = {.version = STREAM_API_VERSION, .config = &g_config, .title = "PS5"};
+stream_api *g_api = &g_shared;
+
+static uint64_t g_game_seen, g_page_seen;
+static uint64_t g_game_linked; /* the headset is in the session of the game */
+static uint64_t g_hub_seen, g_screen_asked; /* any notice from the app; one that asks for the screen */
+static uint32_t g_hub_buttons, g_hub_sequence;
+static int g_reload = 1, g_stopping;
+
+static int g_capturing, g_open_result;
+static uint32_t g_width, g_height;
+static uint32_t g_fps, g_age_us, g_failures;
+
+static uint64_t g_pad_seen;
+static avr_pad g_pad;
+static int g_pad_lock, g_pad_ready, g_pad_done;
+
+static int recent(const uint64_t *when, uint64_t limit)
+{
+    uint64_t at = __atomic_load_n(when, __ATOMIC_ACQUIRE);
+    return at && (int64_t)(vr_time_us() - at) < (int64_t)limit;
+}
+
+/* ---- what the other modules ask for ---- */
+
+int net_may_call(void)
+{
+    return g_config.screen && (!recent(&g_game_seen, GAME_US) || recent(&g_screen_asked, HUB_US));
+}
+
+void venc_size(uint32_t *width, uint32_t *height, uint32_t *codec)
+{
+    uint32_t w, h;
+    gv_avcap_res_size(g_config.screen_height <= 720 ? 3 : g_config.screen_height <= 1080 ? 4
+                      : g_config.screen_height <= 1440 ? 5 : 6, &w, &h);
+    *width = g_width ? g_width : w;
+    *height = g_height ? g_height : h;
+    *codec = CODEC_H264;
+}
+
+size_t stream_status(char *out, size_t size)
+{
+    return vr_text(out, size, "fps=%u\nwidth=%u\nheight=%u\n", g_fps, g_width, g_height);
+}
+
+void pose_receive(const avr_state *state, uint64_t now)
+{
+    (void)state, (void)now;
+}
+void pose_forget(void) {}
+void pad_receive(const avr_state *state, uint64_t now)
+{
+    (void)state, (void)now;
+}
+
+static void lock_pad(void)
+{
+    while (__atomic_exchange_n(&g_pad_lock, 1, __ATOMIC_ACQUIRE))
+        sceKernelUsleep(50);
+}
+
+static void unlock_pad(void)
+{
+    __atomic_store_n(&g_pad_lock, 0, __ATOMIC_RELEASE);
+}
+
+void pad_direct(const avr_pad *pad)
+{
+    lock_pad();
+    if (!recent(&g_pad_seen, PAD_US) || (int32_t)(pad->sequence - g_pad.sequence) > 0)
+        g_pad = *pad;
+    unlock_pad();
+    __atomic_store_n(&g_pad_seen, vr_time_us(), __ATOMIC_RELEASE);
+}
+
+void pad_forget(void)
+{
+    __atomic_store_n(&g_pad_seen, 0, __ATOMIC_RELEASE);
+}
+
+/* ---- messages at the port of the service ---- */
+
+void screen_game(const avr_game *game)
+{
+    uint64_t now = vr_time_us();
+    __atomic_store_n(&g_game_seen, game->vr ? now : 0, __ATOMIC_RELEASE);
+    if (game->linked)
+        __atomic_store_n(&g_game_linked, now, __ATOMIC_RELEASE);
+}
+
+/* Only a headset already in the paired list sends buttons or asks for the network test. */
+static int paired_device(uint64_t device)
+{
+    char text[4096];
+    if (os_read_file(STREAM_FOLDER "/paired.txt", text, sizeof(text)) <= 0)
+        return 0;
+    for (char *at = text; *at;) {
+        char *end;
+        if (strtoull(at, &end, 16) == device && end != at)
+            return 1;
+        while (*at && *at++ != '\n')
+            ;
+    }
+    return 0;
+}
+
+void screen_hub(const avr_hub *hub)
+{
+    if (!paired_device(hub->device))
+        return;
+    if (recent(&g_hub_seen, HUB_US) && (int32_t)(hub->sequence - g_hub_sequence) <= 0)
+        return;
+    g_hub_sequence = hub->sequence;
+    uint64_t now = vr_time_us();
+    __atomic_store_n(&g_hub_buttons, hub->buttons, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hub_seen, now, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_screen_asked, hub->screen ? now : 0, __ATOMIC_RELEASE);
+}
+
+typedef struct {
+    int socket;
+    uint32_t address, id, kbits, milliseconds;
+} probe_job;
+
+static probe_job g_probe;
+static int g_probing;
+
+static void *probe_thread(void *arg)
+{
+    static avr_probe packet;
+    probe_job job = g_probe;
+    (void)arg;
+    uint32_t count = (uint32_t)((uint64_t)job.kbits * job.milliseconds / 8 / AVR_PROBE_SIZE);
+    os_address to = {OS_INET_SIZE, OS_INET,
+                     (uint16_t)(AVR_PORT_HEADSET << 8 | AVR_PORT_HEADSET >> 8), job.address, {0}};
+    packet.header = (avr_header){AVR_MAGIC, AVR_VERSION, AVR_PROBE, sizeof(packet), 0};
+    packet.id = job.id;
+    packet.count = count;
+    uint64_t start = vr_time_us();
+    /* Like the real video: one burst per picture, 60 a second. */
+    for (uint32_t i = 0; i < count;) {
+        uint64_t due = (vr_time_us() - start) / 16667 + 1;
+        uint32_t until = (uint32_t)((uint64_t)count * due * 16667 / (job.milliseconds * 1000ull));
+        for (uint32_t burst = 0; i < until && i < count; i++, burst++) {
+            packet.index = i;
+            packet.sent = vr_time_us();
+            sendto(job.socket, &packet, sizeof(packet), OS_NO_WAIT, &to, sizeof(to));
+            if (burst % 12 == 11)
+                sceKernelUsleep(200);
+        }
+        sceKernelUsleep(1000);
+    }
+    __atomic_store_n(&g_probing, 0, __ATOMIC_RELEASE);
+    return 0;
+}
+
+void screen_probe(const avr_ask_probe *ask, uint32_t address, int socket)
+{
+    void *thread;
+    if (!ask->kbits || ask->kbits > 200000 || ask->milliseconds < 100 || ask->milliseconds > 2000 ||
+        !paired_device(ask->device) || __atomic_exchange_n(&g_probing, 1, __ATOMIC_ACQ_REL))
+        return;
+    g_probe = (probe_job){socket, address, ask->id, ask->kbits, ask->milliseconds};
+    if (os_thread(&thread, probe_thread, "othervisor-probe"))
+        __atomic_store_n(&g_probing, 0, __ATOMIC_RELEASE);
+}
+
+void screen_page_open(void)
+{
+    __atomic_store_n(&g_page_seen, vr_time_us(), __ATOMIC_RELEASE);
+}
+
+void screen_reload(void)
+{
+    __atomic_store_n(&g_reload, 1, __ATOMIC_RELEASE);
+}
+
+static void load_config(void)
+{
+    static char text[16384];
+    stream_config next;
+    stream_config_defaults(&next);
+    long size = os_read_file(STREAM_FOLDER "/config.ini", text, sizeof(text));
+    if (size > 0)
+        stream_config_text(&next, text, (size_t)size);
+    stream_config_finish(&next);
+    next.daemon = 1;
+    next.sound = SOUND_BOTH;
+    next.fps = 60;
+    next.hz = 0;
+    next.adaptive = 0;
+    next.bitrate = next.screen_bitrate;
+    g_config = next;
+}
+
+/* ---- capture ---- */
+
+static void log_line(const char *line)
+{
+    vr_log("  %s\n", line);
+}
+
+static int open_capture(void)
+{
+    uint32_t height = (uint32_t)g_config.screen_height;
+    gv_avcap_config wanted = {
+        .res = height <= 720 ? 3 : height <= 1080 ? 4 : height <= 1440 ? 5 : 6,
+        .fps = 60, .kbps = (unsigned)g_config.screen_bitrate, .audio = 1,
+    };
+    int result = gv_avcap_open(&wanted, log_line);
+    if (!result)
+        gv_avcap_opened(&g_width, &g_height);
+    g_open_result = result;
+    vr_log("  screen: capture %s 0x%x, %ux%u\n", result ? "refused" : "open", (uint32_t)result,
+           g_width, g_height);
+    return result;
+}
+
+static void close_capture(void)
+{
+    gv_avcap_close();
+    g_fps = 0;
+    vr_log("  screen: capture closed\n");
+}
+
+static void *capture_thread(void *arg)
+{
+    (void)arg;
+    static uint8_t data[(AVR_MAX_CHUNKS * AVR_CHUNK)];
+    static float sound[4096];
+    uint32_t frame_number = 0, frames = 0, height = 0, bitrate = 0;
+    int greeted = 0;
+    uint64_t retry = 0, counted = vr_time_us(), age_sum = 0;
+    for (;;) {
+        uint64_t now = vr_time_us();
+        if (__atomic_exchange_n(&g_reload, 0, __ATOMIC_ACQ_REL))
+            load_config();
+        if (!greeted && net_connected()) { /* the first headset ever: start from good settings */
+            greeted = 1;
+            if (settings_first_time()) {
+                vr_log("  screen: recommended config.ini written\n");
+                load_config();
+            }
+        }
+        int wanted = net_connected() && net_may_call() && !g_stopping;
+        int changed = height != (uint32_t)g_config.screen_height ||
+                      bitrate != (uint32_t)g_config.screen_bitrate;
+        if (g_capturing && (!wanted || changed)) {
+            close_capture();
+            __atomic_store_n(&g_capturing, 0, __ATOMIC_RELEASE);
+        }
+        if (!wanted || (!g_capturing && now < retry)) {
+            sceKernelUsleep(10000);
+            continue;
+        }
+        if (!g_capturing) {
+            height = (uint32_t)g_config.screen_height;
+            bitrate = (uint32_t)g_config.screen_bitrate;
+            if (open_capture()) {
+                g_failures++;
+                retry = vr_time_us() + 1000000; /* a game leaving takes about 2 s to give the encoder back */
+                continue;
+            }
+            __atomic_store_n(&g_capturing, 1, __ATOMIC_RELEASE);
+            frames = 0, age_sum = 0, counted = vr_time_us();
+        }
+        if (net_take_key())
+            gv_avcap_request_key();
+        size_t head_size = 0;
+        const uint8_t *head = gv_avcap_params(&head_size);
+        int key = 0;
+        uint64_t age = 0;
+        uint32_t width = 0, lines = 0;
+        /* The parameters go in front of each whole picture. */
+        int size = gv_avcap_read_video(data + head_size, sizeof(data) - head_size - sizeof(avr_frame),
+                                       &key, &age, &width, &lines);
+        if (size < 0) {
+            vr_log("  screen: the capture ended, 0x%x\n", (uint32_t)size);
+            close_capture();
+            __atomic_store_n(&g_capturing, 0, __ATOMIC_RELEASE);
+            retry = now + 500000;
+            continue;
+        }
+        if (size > 0) {
+            if (key)
+                memcpy(data, head, head_size);
+            avr_frame frame = {
+                .frame = ++frame_number, .key = (uint8_t)key, .layout = AVR_FLAT,
+                .codec = CODEC_H264, .width = (uint16_t)width, .height = (uint16_t)lines,
+                .render_time = vr_time_us() - age, .orientation = {0, 0, 0, 1},
+            };
+            net_video(&frame, key ? data : data + head_size,
+                      (uint32_t)size + (key ? (uint32_t)head_size : 0));
+            frames++;
+            age_sum += age;
+        }
+        int got = gv_avcap_read_pcm(sound, 2048);
+        if (got > 0)
+            sound_mix(0, sound, (uint32_t)got);
+        if (now - counted > 2000000) {
+            g_fps = (uint32_t)((uint64_t)frames * 1000000 / (now - counted));
+            g_age_us = frames ? (uint32_t)(age_sum / frames) : 0;
+            frames = 0, age_sum = 0, counted = now;
+        }
+        if (size <= 0 && got <= 0)
+            sceKernelUsleep(500);
+    }
+    return 0;
+}
+
+/* ---- virtual controller ---- */
+
+static void *pad_thread(void *arg)
+{
+    (void)arg;
+    uint64_t needed = 0, retry = 0, home = 0;
+    int failures = 0, was_connected = 0, used = 0;
+    for (int result; (result = control_clean(log_line)) == CONTROL_WAIT && !g_stopping;)
+        sceKernelUsleep(500000);
+    if (!g_stopping && control_asking())
+        needed = vr_time_us(); /* only a controller closes that window: one of ours, for a while */
+    while (!g_stopping || g_pad_ready) {
+        uint64_t now = vr_time_us();
+        int connected = net_connected();
+        if (connected || recent(&g_hub_seen, HUB_US) || recent(&g_game_linked, GAME_US))
+            needed = now;
+        int wanted = needed && now - needed < LEAVE_US && !g_stopping;
+        if (g_pad_ready && !wanted) {
+            control_close();
+            g_pad_ready = 0;
+            vr_log("  screen: virtual controller off\n");
+        }
+        if (!g_pad_ready && wanted && now > retry && failures < 5) {
+            int result = control_open(log_line);
+            g_pad_ready = !result;
+            failures = g_pad_ready ? 0 : failures + (result != CONTROL_WAIT);
+            retry = vr_time_us() + (result == CONTROL_WAIT ? 500000 : 3000000);
+            continue;
+        }
+        if (!g_pad_ready) {
+            sceKernelUsleep(20000);
+            continue;
+        }
+        /* Whoever opened the page on the PS5 only wanted to connect: holding PS goes back to the home screen. */
+        if (connected && !was_connected && recent(&g_page_seen, PAGE_US))
+            home = now + 500000;
+        was_connected = connected;
+        control_state state = {.stick = {128, 128, 128, 128}};
+        lock_pad();
+        if (recent(&g_pad_seen, PAD_US)) {
+            state.buttons = g_pad.buttons;
+            memcpy(state.stick, g_pad.stick, sizeof(state.stick));
+            memcpy(state.trigger, g_pad.trigger, sizeof(state.trigger));
+        }
+        unlock_pad();
+        if (recent(&g_hub_seen, HUB_US))
+            state.buttons |= __atomic_load_n(&g_hub_buttons, __ATOMIC_RELAXED);
+        if (home && now > home) {
+            state.buttons |= CONTROL_PS;
+            if (now > home + 1200000) {
+                home = 0;
+                g_page_seen = 0;
+            }
+        }
+        /* Whoever uses the headset controllers wants them in charge, even with the DualSense on. */
+        if (state.buttons || state.trigger[0] > 60 || state.trigger[1] > 60 ||
+            abs(state.stick[0] - 128) > 60 || abs(state.stick[1] - 128) > 60) {
+            if (!used)
+                control_alone();
+            used = 1;
+        } else {
+            used = 0;
+        }
+        if (control_send(&state)) {
+            static uint32_t refused;
+            if (++refused >= 250) { /* refusing for a second: the system took the device away */
+                refused = 0;
+                control_close();
+                g_pad_ready = 0;
+            }
+        }
+        sceKernelUsleep(4000);
+    }
+    control_close(); /* one still without its number, too */
+    __atomic_store_n(&g_pad_done, 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+/* ---- */
+
+int screen_vr(void)
+{
+    return recent(&g_game_seen, GAME_US);
+}
+
+size_t screen_status(char *out, size_t size)
+{
+    return (size_t)snprintf(out, size,
+                            "{\"on\":%s,\"connected\":%s,\"capture\":%s,\"error\":%u,\"fps\":%u,"
+                            "\"width\":%u,\"height\":%u,\"delay_us\":%u,\"controller\":%s,\"vr\":%s}",
+                            g_config.screen ? "true" : "false", net_connected() ? "true" : "false",
+                            g_capturing ? "true" : "false", (unsigned)g_open_result, g_fps, g_width,
+                            g_height, g_age_us, g_pad_ready ? "true" : "false",
+                            recent(&g_game_seen, GAME_US) ? "true" : "false");
+}
+
+/* Gives the recorder and the controller back to the system before the process leaves. */
+void screen_stop(void)
+{
+    __atomic_store_n(&g_stopping, 1, __ATOMIC_RELEASE);
+    net_stop();
+    for (int i = 0; i < 1200 && (g_capturing || !__atomic_load_n(&g_pad_done, __ATOMIC_ACQUIRE)); i++)
+        sceKernelUsleep(10000);
+}
+
+int screen_start(void)
+{
+    void *capture, *pad;
+    vr_log_start("othervisor");
+    vr_log("=== service, build=%s\n", OTHERVISOR_BUILD);
+    load_config();
+    net_source = AVR_FROM_SCREEN;
+    if (net_start())
+        return -1;
+    g_pad_done = os_thread(&pad, pad_thread, "othervisor-pad") != 0;
+    return os_thread(&capture, capture_thread, "othervisor-tv") | g_pad_done;
+}

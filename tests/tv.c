@@ -1,0 +1,301 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The TV picture: tables, shader (on the CPU) and panels.
+ *   tv [photo.bin width height slices out.ppm info]   with a photo of the console, also writes the picture */
+#include <string.h>
+#include "../ps5/libraries/stream_tv.c"
+
+#include "../ps5/libraries/stream_lens.h"
+#include "case.h"
+
+stream_api *g_api;
+static stream_config g_config;
+static stream_api g_table_ = {.config = &g_config, .title = "TEST"};
+
+/* What stream_tv.c takes from the parts that are not here. */
+static int g_gpu_runs = 1, g_gpu_pending;
+static const tv_args *g_given;
+size_t gpu_code_size(int shader) { return (void)shader, 256; }
+gpu_program gpu_place(int shader, void *address) { return (void)shader, (gpu_program){.code = (uint64_t)address}; }
+int gpu_run(void *dcb, gpu_marks *marks, uint32_t sequence, const gpu_work *work, uint32_t count)
+{
+    (void)dcb;
+    CHECK(count == 1 && work->groups_x == 480 && work->groups_y == 270);
+    g_given = work->args;
+    if (g_gpu_runs && !g_gpu_pending)
+        marks->done = sequence;
+    return g_gpu_runs;
+}
+int os_memory_get(os_memory *memory, size_t size)
+{
+    *memory = (os_memory){.address = aligned_alloc(0x10000, (size + 0xFFFF) & ~0xFFFFull), .size = size};
+    memset(memory->address, 0, (size + 0xFFFF) & ~0xFFFFull);
+    return 0;
+}
+void os_memory_free(os_memory *memory) { free(memory->address), memory->address = 0; }
+static avr_device g_device = {.battery = 78};
+int net_headset(avr_device *device, uint32_t *latency_us) { return *device = g_device, *latency_us = 82000, 1; }
+int net_losing(void) { return 0; }
+
+static uint32_t g_width = 4000, g_height = 2040, g_slices = 1;
+static float g_aspect;
+static int g_layout_kind = AVR_STEREO;
+void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *image)
+{
+    (void)flip_arg;
+    uint32_t eye = image->slices == 2 ? image->width : image->width / 2;
+    memset(out, 0, sizeof(*out));
+    out->layout = g_layout_kind, out->columns = image->columns, out->rows = image->rows;
+    out->slices = image->slices;
+    out->aspect = g_aspect ? g_aspect : (float)eye / (float)image->height;
+    out->view[0] = (image_view){0, 0, eye, image->height, 0.55f, 0.5f, 0, {{0}}};
+}
+
+static stream_image picture(uint8_t *data)
+{
+    stream_image image = {(uint64_t)data, g_width, g_height, (g_width + 127) / 128, (g_height + 127) / 128,
+                          g_slices, {0}, {0}};
+    image.words[1] = (g_slices == 2 ? 0x82u : 0x32u) << 20;
+    image.words[3] = 0x1Bu << 20 | (g_slices == 2 ? 4u | 5u << 3 | 6u << 6 : 6u | 5u << 3 | 4u << 6);
+    return image;
+}
+
+/* Runs the shader for what tv_draw asked and undoes the shuffle: x + y * TV_WIDTH, 0xRRGGBB. */
+static void show(uint32_t *out)
+{
+    static uint32_t columns[TV_WIDTH * TV_STEP], rows[TV_HEIGHT * TV_STEP];
+    image_layout straight = {.columns = TV_COLUMNS, .slices = 1, .aspect = 1,
+                             .view = {{0, 0, 128, 128, 0.5f, 0.5f, 0, {{0}}}}};
+    image_tv_tables(&straight, TV_WIDTH, TV_HEIGHT, TV_COLUMNS, columns, rows);
+    const tv_args *a = g_given;
+    uint8_t *target = (uint8_t *)a->target;
+    for (uint32_t y = 0; y < TV_HEIGHT; y++)
+        for (uint32_t x = 0; x < TV_WIDTH; x++)
+            tv_pixel(a, (const uint32_t *)a->columns, (const uint32_t *)a->rows, (const uint8_t *)a->source,
+                     target, x, y);
+    uint32_t down = a->mask == 1023 ? 2 : 0;
+    for (uint32_t y = 0; y < TV_HEIGHT; y++)
+        for (uint32_t x = 0; x < TV_WIDTH; x++) {
+            uint32_t v = *(uint32_t *)(target + tv_address(columns[x * TV_STEP + 3], rows[y * TV_STEP + 3]));
+            out[y * TV_WIDTH + x] = (v >> a->red & a->mask) >> down << 16 |
+                                    (v >> a->green & a->mask) >> down << 8 | (v >> a->blue & a->mask) >> down;
+        }
+}
+
+/* A source whose red grows to the right and green downwards: each place of the TV says where it came from. */
+static void straight(void)
+{
+    stream_image image = picture(0);
+    size_t bytes = (size_t)image.columns * image.rows << 16;
+    uint8_t *data = malloc(bytes), *target = malloc((size_t)TV_COLUMNS * 17 << 16);
+    uint32_t *columns = malloc(g_width * 16), *rows = malloc(g_height * 16), *out = malloc(TV_WIDTH * TV_HEIGHT * 4);
+    /* the place of each source pixel, from the fourth word of the same tables */
+    image_layout own = {.columns = image.columns, .slices = 1, .aspect = 1,
+                        .view = {{0, 0, 128, 128, 0.5f, 0.5f, 0, {{0}}}}};
+    image_tv_tables(&own, g_width, g_height, image.columns, columns, rows);
+    for (uint32_t y = 0; y < g_height; y++)
+        for (uint32_t x = 0; x < g_width; x++)
+            *(uint32_t *)(data + tv_address(columns[x * 4 + 3], rows[y * 4 + 3])) =
+                (x < 2000 ? x * 1023 / 1999 : 0) << 20 | (y * 1023 / 2039) << 10;
+    image.base = (uint64_t)data;
+    g_config.tv = 1;
+    CHECK(tv_draw(&image, &image, 0, (uint64_t)target) == 0, "drew before it was ready");
+    tv_update(2000000, 60, 30000);
+    CHECK(tv_draw(&image, &image, 0, (uint64_t)target) == 1);
+    show(out);
+    /* 86% of the width, around 0.55 as far as the border allows; as high as 16:9 asks. */
+    double part = 0.86 * (2000.0 / 2040) * 9 / 16;
+    for (int i = 0; i < 25; i++) {
+        uint32_t x = 100 + (uint32_t)(i % 5) * 900, y = 100 + (uint32_t)(i / 5) * 480, v = out[y * TV_WIDTH + x];
+        NEAR(v >> 16, (0.12 + 0.86 * (x + 0.5) / TV_WIDTH) * 255, 1.5);
+        NEAR(v >> 8 & 255, (0.5 - part / 2 + part * (y + 0.5) / TV_HEIGHT) * 255, 1.5);
+        CHECK(!(v & 255), "%x", v);
+    }
+    free(data), free(target), free(columns), free(rows), free(out);
+}
+
+static void life(void)
+{
+    stream_image image = picture((uint8_t *)0x100000);
+    g_config.tv = 0;
+    tv_update(2000000, 60, 30000);
+    CHECK(!g_memory.address && tv_draw(&image, &image, 0, 0x10000) == 0);
+    g_device.tv = AVR_TV_DOCK; /* chosen in the headset, whatever the file says */
+    tv_update(2100000, 60, 30000);
+    CHECK(tv_draw(&image, &image, 0, 0x10000) == 1 && g_given->panel[0].width && !g_given->panel[1].width);
+    CHECK(tv_draw(0, &image, 0, 0x10000) == 0); /* flip from the CPU: no list to write in */
+    g_layout_kind = AVR_FLAT;
+    CHECK(tv_draw(&image, &image, 0, 0x10000) == 0);
+    g_layout_kind = AVR_STEREO;
+    g_device.tv = AVR_TV_CORNERS;
+    tv_update(2200000, 60, 30000);
+    CHECK(tv_draw(&image, &image, 0, 0x10000) == 1 && g_given->panel[0].width && g_given->panel[1].width);
+    /* A GPU that is behind: nothing it may be reading changes, and the picture on the TV stays. */
+    g_gpu_pending = 1;
+    int drawn = 0;
+    for (int i = 0; i < 10; i++)
+        drawn += tv_draw(&image, &image, 0, 0x10000) == 1;
+    CHECK(drawn == (int)IN_FLIGHT, "%d", drawn);
+    CHECK(tv_busy());
+    tv_update(9000000, 60, 30000), tv_update(19000000, 60, 30000);
+    CHECK(!done(g_sheet_used[!g_sheet]) || !g_sheet_used[!g_sheet] || g_sheet_used[g_sheet] == 0);
+    ((tv_shared *)g_memory.address)->marks.done = g_sequence;
+    g_gpu_pending = 0;
+    g_gpu_runs = 0; /* no room in the game's list */
+    CHECK(tv_draw(&image, &image, 0, 0x10000) == -1 && !tv_busy());
+    g_gpu_runs = 1;
+    tv_release();
+    CHECK(!g_memory.address && tv_draw(&image, &image, 0, 0x10000) == 0);
+    tv_update(30000000, 60, 30000); /* and back, with new memory */
+    CHECK(tv_draw(&image, &image, 0, 0x10000) == 1);
+}
+
+static void panels(void)
+{
+    static uint32_t pixels[SHEET_PIXELS];
+    static const tv_facts all[] = {
+        {0}, {.fps = 60}, {.connected = 1, .battery = 255, .fps = 60, .kbits = 30000, .delay_us = 82000},
+        {1, 1, 1, 1, 9999, 9999999, 9999999, 100}, {.connected = 1, .fps = 120, .kbits = 29700, .battery = 0},
+    };
+    for (size_t i = 0; i < sizeof(all) / sizeof(*all); i++)
+        for (int info = 1; info <= 2; info++) {
+            tv_panel p[TV_PANELS];
+            uint32_t used = tv_panels(info, &all[i], pixels, SHEET_PIXELS, p);
+            CHECK(used && used <= SHEET_PIXELS, "%zu %d: %u", i, info, used);
+            for (int k = 0; k < TV_PANELS; k++)
+                CHECK(p[k].x + p[k].width <= TV_WIDTH && p[k].y + p[k].height <= TV_HEIGHT);
+            for (uint32_t n = 0; n < used; n++) /* colours never above their opacity */
+                CHECK((pixels[n] >> 16 & 255) <= (pixels[n] >> 24) + 1 && (pixels[n] & 255) <= (pixels[n] >> 24) + 1);
+        }
+}
+
+/* ---- the tables the GPU makes (stream_lens.h) against the ones of the CPU ---- */
+
+static uint32_t g_out[2][2][4096 * IMAGE_STEP]; /* CPU or GPU, columns or lines */
+
+static void fill(const void *args)
+{
+    uint32_t total;
+    image_lens_check(args, &total); /* counts them */
+    const lens_args *job = args;
+    for (uint32_t n = 0; n < job->axes; n++)
+        for (uint32_t i = 0; i < job->axis[n].count; i++)
+            lens_entry(&job->axis[n], i);
+    CHECK(image_lens_check(args, &total) == 0 && total);
+}
+
+/* The two tables ask for the same place, in source pixels, whatever the weights. */
+static void compare(const image_layout *layout, int line, uint32_t first, uint32_t entries, uint32_t step, double margin)
+{
+    static uint32_t where[16384];
+    for (uint32_t i = 0; i < 16384; i++)
+        where[i] = lens_place(line ? LENS_LINES : LENS_COLUMNS, layout->columns, layout->rows, layout->slices, i);
+    double worst = 0;
+    for (uint32_t i = first; i < first + entries; i++) {
+        double at[2] = {0, 0};
+        for (int k = 0; k < 2; k++) {
+            const uint32_t *e = g_out[k][line] + i * step;
+            for (uint32_t s = 0; s < (step == 4 ? 2 : 4); s++) {
+                uint32_t p = 0, weight = step == 4 ? s ? e[2] : 64 - e[2] : e[4] >> s * 8 & 255;
+                while (p < 16384 && where[p] != e[s])
+                    p++;
+                CHECK(p < 16384, "place %x is not in the picture", e[s]);
+                at[k] += p * weight / 64.0;
+            }
+        }
+        /* The CPU table has 129 points and rounds the end of the lens: there the GPU is the exact one. */
+        double off = fabs(at[0] - at[1]);
+        if (i % 1280 < entries / 64 || i % 1280 > 1280 - entries / 64 || i > first + entries - entries / 64)
+            CHECK(off <= margin * 4, "%d: %g pixels at %u", line, off, i);
+        else
+            worst = fmax(worst, off);
+    }
+    CHECK(worst <= margin, "%d: %g pixels", line, worst);
+}
+
+static void lens(void)
+{
+    static float points[2][256];
+    for (int k = 0; k < 256; k++) { /* the middle larger, as the games draw */
+        double t = (k + 0.5) / 128 - 1;
+        points[0][k] = (float)(0.5 + 0.5 * t * (1.4 - 0.4 * t * t));
+        points[1][k] = (float)(0.5 + 0.5 * t * (1.2 - 0.2 * t * t));
+    }
+    for (int slices = 1; slices <= 2; slices++)
+        for (int curved = 0; curved < 2; curved++) {
+            uint32_t eye = 2000, columns = slices == 2 ? 16 : 32;
+            image_layout layout = {.layout = AVR_STEREO, .center = 40, .columns = columns, .rows = 16,
+                                   .slices = (uint32_t)slices, .aspect = 1,
+                                   .view = {{0, 0, eye, 2040, 0.55f, 0.5f, curved, {{0}}},
+                                            {slices == 2 ? 2048 : eye, 0, eye, 2040, 0.45f, 0.5f, curved, {{0}}}}};
+            for (int i = 0; i < 4; i++) {
+                float *out = layout.view[i >> 1].lens[i & 1];
+                const float *from = points[i & 1];
+                layout.table[i >> 1][i & 1].base = (uint64_t)from;
+                layout.table[i >> 1][i & 1].count = 256;
+                for (int k = 0; k <= LENS; k++) { /* as in ps5/libraries/stream_main.c */
+                    float at = fminf(fmaxf((float)k / LENS * 256 - 0.5f, 0), 255);
+                    int n = (int)at < 255 ? (int)at : 254;
+                    out[k] = from[n] + (from[n + 1] - from[n]) * (at - (float)n);
+                }
+            }
+            _Alignas(8) uint8_t args[LENS_ARGS];
+            double margin = curved ? 0.5 : 0.05;
+            image_tables(&layout, 2560, 1440, g_out[0][0], g_out[0][1]);
+            CHECK(image_lens_args(&layout, 2560, 1440, (uint64_t)g_out[1][0], (uint64_t)g_out[1][1], args) == 1);
+            fill(args);
+            compare(&layout, 0, 0, 2560, IMAGE_STEP, margin);
+            compare(&layout, 1, 0, 1440, IMAGE_STEP, margin);
+            image_tv_tables(&layout, TV_WIDTH, TV_HEIGHT, TV_COLUMNS, g_out[0][0], g_out[0][1]);
+            CHECK(image_tv_lens_args(&layout, TV_WIDTH, TV_HEIGHT, TV_COLUMNS, (uint64_t)g_out[1][0],
+                                     (uint64_t)g_out[1][1], args) == 2);
+            fill(args);
+            compare(&layout, 0, 0, TV_WIDTH, 4, margin);
+            compare(&layout, 1, 0, TV_HEIGHT, 4, margin);
+            for (uint32_t i = 0; i < TV_WIDTH; i++)
+                CHECK(g_out[0][0][i * 4 + 3] == g_out[1][0][i * 4 + 3]);
+        }
+}
+
+static int photo(char **args)
+{
+    g_width = (uint32_t)atoi(args[2]), g_height = (uint32_t)atoi(args[3]), g_slices = (uint32_t)atoi(args[4]);
+    stream_image image = picture(0);
+    size_t bytes = (size_t)image.columns * image.rows * image.slices << 16;
+    uint8_t *data = malloc(bytes), *target = malloc((size_t)TV_COLUMNS * 17 << 16);
+    uint32_t *out = malloc(TV_WIDTH * TV_HEIGHT * 4);
+    FILE *f = fopen(args[1], "rb");
+    if (!f || fread(data, 1, bytes, f) != bytes)
+        return puts("short photo"), 2;
+    fclose(f);
+    image.base = (uint64_t)data;
+    g_device.tv = (uint8_t)(AVR_TV_CLEAN + atoi(args[6]));
+    tv_update(2000000, 60, 30000);
+    if (tv_draw(&image, &image, 0, (uint64_t)target) != 1)
+        return puts("not drawn"), 1;
+    show(out);
+    f = fopen(args[5], "wb");
+    if (!f)
+        return 2;
+    fprintf(f, "P6 %u %u 255\n", TV_WIDTH, TV_HEIGHT);
+    for (uint32_t i = 0; i < TV_WIDTH * TV_HEIGHT; i++) {
+        const uint8_t rgb[3] = {(uint8_t)(out[i] >> 16), (uint8_t)(out[i] >> 8), (uint8_t)out[i]};
+        fwrite(rgb, 1, 3, f);
+    }
+    tv_release();
+    free(data), free(target), free(out);
+    return fclose(f);
+}
+
+int main(int count, char **args)
+{
+    stream_config_defaults(&g_config);
+    g_api = &g_table_;
+    if (count == 7)
+        return photo(args);
+    run_case("straight picture, cut to 16:9", straight);
+    run_case("memory, options and a slow GPU", life);
+    run_case("panels", panels);
+    run_case("lens tables by the GPU", lens);
+    return finish("tv");
+}

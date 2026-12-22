@@ -1,0 +1,569 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * Connects libSceHmd2 to the streaming: reads config.ini, loads libOthervisorStream only when some part is
+ * on, and passes the calls along. Without the file, nothing here changes the game. */
+#include "stream_api.h"
+#include "common.h"
+
+int sceKernelOpen(const char *path, int flags, int mode);
+int sceKernelClose(int fd);
+long sceKernelRead(int fd, void *data, size_t size);
+int sceKernelGettimeofday(int64_t now[2]);
+int sceKernelLoadStartModule(const char *path, size_t args, const void *argp, uint32_t flags,
+                             void *option, int *result);
+const char *sceKernelGetFsSandboxRandomWord(void);
+
+#define HMD_HANDLE 0x0E010000
+
+static stream_config g_config;
+static int g_active;
+static stream_api g_api = {.version = STREAM_API_VERSION, .config = &g_config};
+static stream_image g_images[16];
+
+/* ---- settings and loading ---- */
+
+static long read_text(const char *path, char *out, size_t size)
+{
+    int fd = sceKernelOpen(path, 0, 0);
+    if (fd < 0)
+        return -1;
+    long result = sceKernelRead(fd, out, size - 1);
+    sceKernelClose(fd);
+    while (result == (long)size - 1 && size > 1 && out[size - 2] != '\n')
+        size--, result--; /* a file larger than the space: no half lines */
+    out[result > 0 ? result : 0] = '\0';
+    return result;
+}
+
+void vr_link_start(void)
+{
+    static char text[16384];
+    char path[96];
+    stream_config_defaults(&g_config);
+    long size = read_text(STREAM_FOLDER "/config.ini", text, sizeof(text));
+    if (size < 0)
+        return;
+    stream_config_text(&g_config, text, (size_t)size);
+    vr_text(path, sizeof(path), STREAM_FOLDER "/profiles/%s.ini", vr_title());
+    long profile = read_text(path, text, sizeof(text));
+    if (profile > 0)
+        stream_config_text(&g_config, text, (size_t)profile);
+    stream_config_finish(&g_config);
+    const stream_config *c = &g_config;
+    g_active = c->record || c->video || c->head || c->hands || c->sound != SOUND_TV;
+    vr_log("config.ini: record=%d video=%d head=%d controllers=%d audio=%d quality=%d app=%d "
+           "profile=%d\n", c->record, c->video, c->head, c->hands, c->sound, c->quality, c->daemon,
+           profile > 0);
+    vr_log("  %dx%d at %d fps, %d kbit/s, conversion=%d codec=%d hz=%d center=%d adaptive=%d "
+           "extra_memory=%d\n",
+           c->width, c->height, c->fps, c->bitrate, c->gpu, c->codec, c->hz, c->center,
+           c->adaptive, c->extra_memory);
+}
+
+int vr_link_active(void)
+{
+    return g_active;
+}
+
+int vr_link_photos(void)
+{
+    return g_config.photos;
+}
+
+static int load(const char *folder, const char *name, size_t args, const void *argp)
+{
+    char path[160];
+    int result = 0;
+    vr_text(path, sizeof(path), "%s/%s", folder, name);
+    int module = sceKernelLoadStartModule(path, args, argp, 0, 0, &result);
+    vr_log("  %s: 0x%x\n", path, (uint32_t)module);
+    return module;
+}
+
+void vr_link_load(void)
+{
+    static int done;
+    if (!g_active || __atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL))
+        return;
+    char system[96];
+    const char *word = sceKernelGetFsSandboxRandomWord();
+    vr_text(system, sizeof(system), "/%s/common/lib", word ? word : "system");
+    /* The two libOthervisorStream imports from: the game does not load them by itself. */
+    static const char *const needed[] = {"libSceResourceArbitrator.sprx", "libSceVenc.sprx"};
+    for (int i = 0; i < 2; i++)
+        if (load(system, needed[i], 0, 0) < 0 &&
+            load("/system/common/lib", needed[i], 0, 0) < 0) {
+            vr_log("streaming off: a system library is missing\n");
+            return;
+        }
+    g_api.title = vr_title();
+    g_api.find = vr_find_original;
+    stream_api *api = &g_api;
+    if (load(system, "libOthervisorStream.sprx", sizeof(api), &api) < 0 &&
+        load(STREAM_FOLDER, "libOthervisorStream.sprx", sizeof(api), &api) < 0)
+        vr_log("streaming off: libOthervisorStream did not load\n");
+}
+
+void vr_link_stop(void)
+{
+    if (g_api.stop)
+        g_api.stop();
+}
+
+/* ---- headset and picture ---- */
+
+/* The service rewrites headsets.txt on each announcement: "ip id time name". */
+static int seen_recently(void)
+{
+    char text[1024];
+    int64_t now[2] = {0, 0};
+    if (!g_config.daemon || read_text(STREAM_FOLDER "/headsets.txt", text, sizeof(text)) <= 0)
+        return 0;
+    sceKernelGettimeofday(now);
+    for (const char *at = text; *at;) {
+        int64_t time = 0;
+        for (int field = 0; field < 2; at++)
+            if (!*at || *at == '\n')
+                break;
+            else
+                field += *at == ' ';
+        while (*at >= '0' && *at <= '9')
+            time = time * 10 + *at++ - '0';
+        if (time + 30 >= now[0])
+            return 1;
+        while (*at && *at++ != '\n')
+            ;
+    }
+    return 0;
+}
+
+int vr_link_headset(void)
+{
+    static int present;
+    static uint64_t checked;
+    if (!g_active || !g_config.auto_detect)
+        return 1;
+    if (g_api.connected && g_api.connected())
+        return present = 1;
+    uint64_t now = vr_time_us();
+    if (!checked || now - checked > 1000000) {
+        checked = now;
+        present = seen_recently();
+    }
+    return present;
+}
+
+/* Without "hz", the pace of the video: a game that draws more than we send (Village makes 67 a second when
+ * asked for 120) would have pictures dropped here and there, and the movement would judder. */
+uint32_t vr_link_period(uint32_t asked)
+{
+    uint32_t rate = !g_active ? 0 : g_config.hz ? (uint32_t)g_config.hz : g_config.video ? (uint32_t)g_config.fps : 0;
+    if (!rate)
+        return asked;
+    uint32_t period = 1000000u / (rate < 60 ? 60 : rate);
+    return g_config.hz || period > asked ? period : asked;
+}
+
+void vr_link_image(int index, uint64_t base, uint32_t width, uint32_t height, uint32_t slices,
+                   const uint32_t *words)
+{
+    if (index < 0 || index >= 16)
+        return;
+    g_images[index] = (stream_image){.base = base, .width = width, .height = height,
+                                     .columns = (width + 127) / 128,
+                                     .rows = (height + 127) / 128, .slices = slices,
+                                     .words = {words[0], words[1], words[2], words[3]}};
+    for (int i = 0; i < LAYER_WORDS; i++)
+        g_images[index].layer[i] = words[i - 1];
+}
+
+void vr_link_flip(void *dcb, int index, int64_t flip_arg)
+{
+    if (g_api.flip && index >= 0 && index < 16 && g_images[index].base)
+        g_api.flip(dcb, &g_images[index], flip_arg);
+}
+
+int vr_link_tv(void *dcb, int index, int64_t flip_arg, uint64_t target)
+{
+    if (!g_api.tv || index < 0 || index >= 16 || !g_images[index].base)
+        return 0;
+    return g_api.tv(dcb, &g_images[index], flip_arg, target);
+}
+
+void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer)
+{
+    if (g_api.layer)
+        g_api.layer(index, flip_arg, layer);
+}
+
+size_t vr_link_extra_memory(void)
+{
+    return g_active && (g_config.record || g_config.video) ? (size_t)g_config.extra_memory << 20 : 0;
+}
+
+void vr_link_lend(void *address, size_t size)
+{
+    if (g_api.lend)
+        g_api.lend(address, size);
+}
+
+void vr_link_give_back(void)
+{
+    if (g_api.give_back)
+        g_api.give_back();
+}
+
+void vr_link_quiet(void)
+{
+    if (g_api.quiet)
+        g_api.quiet();
+}
+
+/* ---- head, hands and vibration ---- */
+
+static uint32_t take_system(void *field)
+{
+    uint32_t system;
+    __builtin_memcpy(&system, field, 4);
+    __builtin_memset(field, 0, 4);
+    return system;
+}
+
+int vr_link_tracker(int hand, const int32_t *param, uint8_t *result)
+{
+    int device = hand == 1 ? 1 : hand == 0 ? 2 : 0;
+    uint32_t system = take_system(result + TRACKER_SYSTEM_RESULT);
+    if (!g_api.tracker || !param || (hand < 0 && param[1] != HMD_HANDLE))
+        return 0;
+    return g_api.tracker(device, system, result);
+}
+
+int vr_link_hand(int hand, stream_hand *out)
+{
+    return g_api.hand && g_api.hand(hand, out);
+}
+
+int vr_link_rumble(int hand, const uint8_t motors[2])
+{
+    if (!g_api.rumble || !g_config.hands || !g_api.connected() || !motors)
+        return 0;
+    g_api.rumble(hand, motors[0] > motors[1] ? motors[0] : motors[1]);
+    return 1;
+}
+
+int (*orig_sceVrTracker2LocateCoordinateSystem)(uint32_t, float *);
+int hook_sceVrTracker2LocateCoordinateSystem(uint32_t system, float *pose)
+{
+    int result = orig_sceVrTracker2LocateCoordinateSystem(system, pose);
+    if (result)
+        return result;
+    uint32_t current = take_system((uint8_t *)pose + TRACKER_SYSTEM_LOCATE);
+    if (g_api.locate)
+        g_api.locate(system, current, pose);
+    return result;
+}
+
+/* ---- audio: libSceAudioOut2 ----
+ * Each port gets a pointer to the samples (attribute 0) and the context advances one grain at a time. The
+ * mix goes out on the advance, when all ports of the grain have been filled. */
+
+enum { PORT_VIBRATION = 6, PORT_OBJECT = 0x100 };
+#define PORTS 256
+#define CONTEXTS 8
+#define MAX_GRAIN 2048
+
+/* 0 is a valid handle (the main port and context of Village): used tells whether it counts. */
+enum { FREE, FILLING, USED };
+static struct {
+    int used;
+    uint64_t handle, context;
+    uint32_t type, channels;
+    const float *samples;
+    float gain[8];
+    int fresh;
+} g_ports[PORTS];
+static struct {
+    int used;
+    uint64_t handle;
+    uint32_t grain;
+    float mixed[MAX_GRAIN * 2]; /* each context advances on its own thread */
+} g_contexts[CONTEXTS];
+static const float g_silence[MAX_GRAIN * 8];
+
+static int port_index(uint64_t port)
+{
+    for (int i = 0; i < PORTS; i++)
+        if (__atomic_load_n(&g_ports[i].used, __ATOMIC_ACQUIRE) == USED && g_ports[i].handle == port)
+            return i;
+    return -1;
+}
+
+int (*orig_sceAudioOut2ContextCreate)(const uint32_t *, void *, uint64_t, uint64_t *);
+int hook_sceAudioOut2ContextCreate(const uint32_t *param, void *memory, uint64_t size,
+                                   uint64_t *context)
+{
+    int result = orig_sceAudioOut2ContextCreate(param, memory, size, context);
+    if (result || !param || !context)
+        return result;
+    vr_log("  sound: context %X, %u samples at a time\n", *context, param[4]);
+    for (int i = 0; i < CONTEXTS; i++)
+        if (!g_contexts[i].used || g_contexts[i].handle == *context) {
+            g_contexts[i].grain = param[4];
+            g_contexts[i].handle = *context;
+            __atomic_store_n(&g_contexts[i].used, 1, __ATOMIC_RELEASE);
+            break;
+        }
+    return result;
+}
+
+int (*orig_sceAudioOut2PortCreate)(uint64_t, const uint32_t *, uint64_t *);
+int hook_sceAudioOut2PortCreate(uint64_t context, const uint32_t *param, uint64_t *port)
+{
+    int result = orig_sceAudioOut2PortCreate(context, param, port);
+    if (result || !param || !port)
+        return result;
+    uint32_t type = param[0] & 0xFFFF, format = param[1], channels = format >> 8 & 15;
+    static uint32_t logged;
+    if (vr_should_log(&logged))
+        vr_log("  sound: port %X type=0x%x format=0x%x rate=%u options=0x%x\n", *port, type, format,
+               param[2], param[3]);
+    if ((format & 15) || !channels || channels > 8 || param[2] != 48000)
+        return result; /* only float samples at 48 kHz */
+    for (int i = 0; i < PORTS; i++) {
+        int empty = FREE;
+        if (!__atomic_compare_exchange_n(&g_ports[i].used, &empty, FILLING, 0, __ATOMIC_ACQ_REL,
+                                         __ATOMIC_ACQUIRE))
+            continue;
+        g_ports[i].context = context;
+        g_ports[i].type = type;
+        g_ports[i].channels = channels;
+        g_ports[i].samples = 0;
+        g_ports[i].fresh = 0;
+        for (int c = 0; c < 8; c++)
+            g_ports[i].gain[c] = 1.0f;
+        g_ports[i].handle = *port;
+        __atomic_store_n(&g_ports[i].used, USED, __ATOMIC_RELEASE);
+        break;
+    }
+    return result;
+}
+
+int (*orig_sceAudioOut2PortDestroy)(uint64_t);
+int hook_sceAudioOut2PortDestroy(uint64_t port)
+{
+    int index = port_index(port);
+    if (index >= 0)
+        __atomic_store_n(&g_ports[index].used, FREE, __ATOMIC_RELEASE);
+    return orig_sceAudioOut2PortDestroy(port);
+}
+
+int (*orig_sceAudioOut2PortSetAttributes)(uint64_t, const audio_attribute *, uint32_t);
+int hook_sceAudioOut2PortSetAttributes(uint64_t port, const audio_attribute *attributes,
+                                       uint32_t count)
+{
+    audio_attribute copy[16];
+    const void *silence = g_silence;
+    int index = port_index(port);
+    if (index < 0 || !attributes)
+        return orig_sceAudioOut2PortSetAttributes(port, attributes, count);
+    int mute = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const audio_attribute *a = &attributes[i];
+        if (count <= 16)
+            copy[i] = *a;
+        if (a->id == 0 && a->value && a->size == 8) {
+            g_ports[index].samples = *(const float *const *)a->value;
+            g_ports[index].fresh = 1;
+            if (count <= 16 && g_config.sound == SOUND_HEADSET && g_api.connected &&
+                g_api.connected() && g_ports[index].type != PORT_VIBRATION) {
+                copy[i].value = &silence;
+                mute = 1;
+            }
+        } else if (a->id == 1 && a->value) {
+            for (uint32_t c = 0; c < 8 && c < a->size / 4; c++)
+                g_ports[index].gain[c] = ((const float *)a->value)[c];
+        }
+    }
+    return orig_sceAudioOut2PortSetAttributes(port, mute ? copy : attributes, count);
+}
+
+/* L R C LFE Ls Rs Lb Rb -> two channels */
+static const float g_left[8] = {1, 0, 0.707f, 0.5f, 0.707f, 0, 0.707f, 0};
+static const float g_right[8] = {0, 1, 0.707f, 0.5f, 0, 0.707f, 0, 0.707f};
+
+static void mix(float *out, const float *in, uint32_t frames, uint32_t channels,
+                const float *gain)
+{
+    float left[8], right[8];
+    for (uint32_t c = 0; c < channels; c++) {
+        left[c] = (channels == 1 ? 0.707f : g_left[c]) * gain[c];
+        right[c] = (channels == 1 ? 0.707f : g_right[c]) * gain[c];
+    }
+    for (uint32_t i = 0; i < frames; i++, in += channels)
+        for (uint32_t c = 0; c < channels; c++) {
+            out[i * 2] += in[c] * left[c];
+            out[i * 2 + 1] += in[c] * right[c];
+        }
+}
+
+/* Vibration that comes as sound, one channel per hand: the peak of some 16 ms counts. */
+static void feel(const float *in, uint32_t frames, uint32_t channels)
+{
+    static float peak[2];
+    static uint32_t total;
+    static uint8_t last[2];
+    for (uint32_t i = 0; i < frames; i++)
+        for (uint32_t c = 0; c < 2; c++) {
+            float v = in[i * channels + (c < channels ? c : 0)];
+            v = v < 0 ? -v : v;
+            if (v > peak[c])
+                peak[c] = v;
+        }
+    total += frames;
+    if (total < 768)
+        return;
+    total = 0;
+    for (int hand = 0; hand < 2; hand++) {
+        uint8_t strength = peak[hand] >= 1 ? 255 : (uint8_t)(peak[hand] * 255);
+        if (strength > 2 || last[hand] > 2)
+            g_api.rumble(hand, strength);
+        last[hand] = strength;
+        peak[hand] = 0;
+    }
+}
+
+int (*orig_sceAudioOut2ContextAdvance)(uint64_t);
+int hook_sceAudioOut2ContextAdvance(uint64_t context)
+{
+    uint32_t grain = 0, source = 0;
+    for (uint32_t i = 0; i < CONTEXTS; i++)
+        if (g_contexts[i].used && g_contexts[i].handle == context) {
+            grain = g_contexts[i].grain;
+            source = i;
+        }
+    float *out = g_contexts[source].mixed;
+    if (!grain || grain > MAX_GRAIN || !g_api.connected || !g_api.connected())
+        return orig_sceAudioOut2ContextAdvance(context);
+
+    int sounds = 0, bed = 0;
+    vr_zero(out, grain * 8);
+    for (int i = 0; i < PORTS; i++) {
+        if (__atomic_load_n(&g_ports[i].used, __ATOMIC_ACQUIRE) != USED ||
+            g_ports[i].context != context || !g_ports[i].samples)
+            continue;
+        int is_object = (g_ports[i].type & PORT_OBJECT) != 0;
+        if (g_ports[i].type == PORT_VIBRATION) {
+            if (g_config.hands)
+                feel(g_ports[i].samples, grain, g_ports[i].channels);
+            continue;
+        }
+        bed |= !is_object;
+        /* An object nobody filled in this grain is over. */
+        if (is_object && !g_ports[i].fresh)
+            continue;
+        g_ports[i].fresh = 0;
+        mix(out, g_ports[i].samples, grain, g_ports[i].channels, g_ports[i].gain);
+        sounds++;
+    }
+    if (g_config.sound != SOUND_TV && (sounds || bed))
+        g_api.sound(source, out, grain);
+    return orig_sceAudioOut2ContextAdvance(context);
+}
+
+/* ---- audio: libSceAudioOut ---- */
+
+enum { OUT_MAIN, OUT_MUSIC };
+#define OUTPUTS 16
+static struct {
+    int handle; /* + 1, so that 0 is free */
+    uint32_t type, frames, format;
+} g_outputs[OUTPUTS];
+
+int (*orig_sceAudioOutOpen)(int, int, int, uint32_t, uint32_t, uint32_t);
+int hook_sceAudioOutOpen(int user, int type, int index, uint32_t frames, uint32_t rate,
+                         uint32_t format)
+{
+    int handle = orig_sceAudioOutOpen(user, type, index, frames, rate, format);
+    vr_log("  sound: output 0x%x type=%d samples=%u rate=%u format=0x%x\n", (uint32_t)handle, type,
+           frames, rate, format);
+    if (handle < 0 || (type != OUT_MAIN && type != OUT_MUSIC) || rate != 48000 ||
+        frames > MAX_GRAIN || (format & 0xFF) > 7)
+        return handle;
+    int slot = 0;
+    while (slot < OUTPUTS - 1 && g_outputs[slot].handle && g_outputs[slot].handle != handle + 1)
+        slot++;
+    g_outputs[slot].type = (uint32_t)type;
+    g_outputs[slot].frames = frames;
+    g_outputs[slot].format = format & 0xFF;
+    g_outputs[slot].handle = handle + 1;
+    return handle;
+}
+
+/* Adds one output; returns how many samples it has, 0 when it is not wanted. */
+static uint32_t mix_output(float *out, int handle, const void *samples)
+{
+    static const uint8_t channels[8] = {1, 2, 8, 1, 2, 8, 8, 8};
+    static const float unity[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+    static float converted[MAX_GRAIN * 8];
+    for (int i = 0; i < OUTPUTS; i++) {
+        if (g_outputs[i].handle != handle + 1)
+            continue;
+        uint32_t format = g_outputs[i].format, frames = g_outputs[i].frames;
+        if (!samples)
+            return 0;
+        if (format <= 2 || format == 6) {
+            for (uint32_t s = 0; s < frames * channels[format]; s++)
+                converted[s] = (float)((const int16_t *)samples)[s] / 32768.0f;
+            samples = converted;
+        }
+        mix(out, samples, frames, channels[format], unity);
+        return frames;
+    }
+    return 0;
+}
+
+static int muted(uint32_t frames)
+{
+    return frames && g_config.sound == SOUND_HEADSET;
+}
+
+int (*orig_sceAudioOutOutput)(int, const void *);
+int hook_sceAudioOutOutput(int handle, const void *samples)
+{
+    static float out[MAX_GRAIN * 2];
+    if (g_config.sound == SOUND_TV || !g_api.connected || !g_api.connected())
+        return orig_sceAudioOutOutput(handle, samples);
+    /* Music in a separate call would come on another thread, out of step: only the main one. */
+    int main_output = 0;
+    for (int i = 0; i < OUTPUTS; i++)
+        main_output |= g_outputs[i].handle == handle + 1 && g_outputs[i].type == OUT_MAIN;
+    if (!main_output)
+        return orig_sceAudioOutOutput(handle, samples);
+    vr_zero(out, sizeof(out));
+    uint32_t frames = mix_output(out, handle, samples);
+    if (frames)
+        g_api.sound(CONTEXTS, out, frames);
+    return orig_sceAudioOutOutput(handle, muted(frames) ? g_silence : samples);
+}
+
+int (*orig_sceAudioOutOutputs)(const audio_output *, uint32_t);
+int hook_sceAudioOutOutputs(const audio_output *outputs, uint32_t count)
+{
+    static float out[MAX_GRAIN * 2];
+    audio_output copy[OUTPUTS];
+    if (g_config.sound == SOUND_TV || !g_api.connected || !g_api.connected() || !outputs ||
+        count > OUTPUTS)
+        return orig_sceAudioOutOutputs(outputs, count);
+    uint32_t longest = 0;
+    vr_zero(out, sizeof(out));
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t frames = mix_output(out, outputs[i].handle, outputs[i].samples);
+        copy[i] = outputs[i];
+        if (muted(frames))
+            copy[i].samples = g_silence;
+        longest = frames > longest ? frames : longest;
+    }
+    if (longest)
+        g_api.sound(CONTEXTS, out, longest);
+    return orig_sceAudioOutOutputs(copy, count);
+}

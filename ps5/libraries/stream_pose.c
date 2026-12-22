@@ -1,0 +1,427 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The headset's head and hands in the result of sceVrTracker2GetResult. The headset's room already
+ * has the PS5 axes (Y up, -Z forward) and its origin on the floor; this adds the prediction for the
+ * time asked, recentering and the coordinate systems. */
+#include "stream.h"
+
+#include <immintrin.h>
+
+typedef struct { float x, y, z; } vec3;
+typedef struct { float x, y, z, w; } quat;
+typedef struct { vec3 position; quat orientation; } pose;
+
+/* ---- math ---- */
+
+static float root(float v)
+{
+    return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(v)));
+}
+
+static quat multiply(quat a, quat b)
+{
+    return (quat){a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y,
+                  a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+                  a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w,
+                  a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+static quat inverse(quat q)
+{
+    return (quat){-q.x, -q.y, -q.z, q.w};
+}
+
+static quat normalize(quat q)
+{
+    float size = root(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    if (!(size > 0.0001f))
+        return (quat){0, 0, 0, 1};
+    return (quat){q.x / size, q.y / size, q.z / size, q.w / size};
+}
+
+static vec3 rotate(quat q, vec3 v)
+{
+    vec3 t = {2 * (q.y * v.z - q.z * v.y), 2 * (q.z * v.x - q.x * v.z), 2 * (q.x * v.y - q.y * v.x)};
+    return (vec3){v.x + q.w * t.x + q.y * t.z - q.z * t.y, v.y + q.w * t.y + q.z * t.x - q.x * t.z,
+                  v.z + q.w * t.z + q.x * t.y - q.y * t.x};
+}
+
+static vec3 add(vec3 a, vec3 b, float times)
+{
+    return (vec3){a.x + b.x * times, a.y + b.y * times, a.z + b.z * times};
+}
+
+/* Quaternion of a turn (vector in radians). The series are good up to about 90 degrees, far more
+ * than the prediction can hold. */
+static quat from_rotation(vec3 v)
+{
+    float half2 = (v.x * v.x + v.y * v.y + v.z * v.z) * 0.25f;
+    float sine = 0.5f * (1 - half2 / 6 * (1 - half2 / 20 * (1 - half2 / 42)));
+    float cosine = 1 - half2 / 2 * (1 - half2 / 12 * (1 - half2 / 30));
+    return normalize((quat){v.x * sine, v.y * sine, v.z * sine, cosine});
+}
+
+/* Only the turn around the vertical axis. */
+static quat heading(quat q)
+{
+    if (q.y * q.y + q.w * q.w < 0.0001f)
+        return (quat){0, 0, 0, 1};
+    return normalize((quat){0, q.y, 0, q.w});
+}
+
+/* ---- latest sample from the headset ---- */
+
+#define ALIVE_US 1000000u
+#define MAX_PREDICTION_US 100000
+#define DEFAULT_EYE_DISTANCE 0.063f
+
+static avr_state g_states[2];
+static uint32_t g_current; /* which of the two is valid */
+static uint64_t g_received;
+static int32_t g_extra_us;
+static struct { vec3 push, turn; } g_changes[2]; /* how the head's speeds are changing, per second */
+
+static pose g_origin; /* origin of the local system, in the headset's room */
+static int g_origin_known;
+static uint32_t g_resets;
+
+static int usable(const float *values, int count)
+{
+    for (int i = 0; i < count; i++)
+        if (!(values[i] > -1000.0f && values[i] < 1000.0f)) /* refuses NaN too */
+            return 0;
+    return 1;
+}
+
+/* The headset only sends speeds; their change comes from two samples, smoothed because it is noisy. */
+static vec3 change_of(vec3 last, const float *before, const float *after, float seconds, float limit)
+{
+    float *out = &last.x;
+    for (int i = 0; i < 3; i++) {
+        float raw = (after[i] - before[i]) / seconds;
+        raw = raw < -limit ? -limit : raw > limit ? limit : raw;
+        out[i] += (raw - out[i]) * 0.3f;
+    }
+    return last;
+}
+
+void pose_receive(const avr_state *state, uint64_t now)
+{
+    if (!usable(state->head.position, 13) || !usable(state->hand[0].position, 13) ||
+        !usable(state->hand[1].position, 13))
+        return;
+    uint32_t next = !g_current;
+    const avr_state *last = &g_states[g_current];
+    int64_t passed = (int64_t)(state->time - last->time);
+    memset(&g_changes[next], 0, sizeof(g_changes[next]));
+    if (passed > 2000 && passed < 50000) {
+        float seconds = (float)passed * 0.000001f;
+        g_changes[next].push = change_of(g_changes[g_current].push, last->head.velocity,
+                                         state->head.velocity, seconds, 20.0f);
+        g_changes[next].turn = change_of(g_changes[g_current].turn, last->head.angular_velocity,
+                                         state->head.angular_velocity, seconds, 100.0f);
+    }
+    g_states[next] = *state;
+    int32_t extra = CONFIG->prediction >= 0 ? CONFIG->prediction * 1000 : state->latency_us;
+    extra = extra < 0 ? 0 : extra > 80000 ? 80000 : extra;
+    /* No jumps: the game would feel every change as a jerk of the head. */
+    g_extra_us += (extra - g_extra_us) / 32;
+    __atomic_store_n(&g_current, next, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_received, now, __ATOMIC_RELEASE);
+}
+
+void pose_forget(void)
+{
+    __atomic_store_n(&g_received, 0, __ATOMIC_RELEASE);
+}
+
+int pose_active(void)
+{
+    uint64_t received = __atomic_load_n(&g_received, __ATOMIC_ACQUIRE);
+    return received && vr_time_us() - received < ALIVE_US;
+}
+
+static pose predict(const avr_pose *sample, int64_t ahead_us)
+{
+    if (ahead_us > MAX_PREDICTION_US)
+        ahead_us = MAX_PREDICTION_US;
+    if (ahead_us < -MAX_PREDICTION_US)
+        ahead_us = -MAX_PREDICTION_US;
+    float seconds = (float)ahead_us * 0.000001f;
+    vec3 position = {sample->position[0], sample->position[1], sample->position[2]};
+    vec3 velocity = {sample->velocity[0], sample->velocity[1], sample->velocity[2]};
+    vec3 turn = {sample->angular_velocity[0] * seconds, sample->angular_velocity[1] * seconds,
+                 sample->angular_velocity[2] * seconds};
+    quat q = {sample->orientation[0], sample->orientation[1], sample->orientation[2],
+              sample->orientation[3]};
+    return (pose){add(position, velocity, seconds), normalize(multiply(from_rotation(turn), q))};
+}
+
+/* Second order: what the change of the speeds adds. Past 60 ms it would only amplify noise. */
+static pose bend(pose p, uint32_t current, int64_t ahead_us)
+{
+    float seconds = (float)(ahead_us < 0 ? 0 : ahead_us > 60000 ? 60000 : ahead_us) * 0.000001f;
+    float half = seconds * seconds * 0.5f;
+    vec3 turn = g_changes[current].turn;
+    turn = (vec3){turn.x * half, turn.y * half, turn.z * half};
+    p.position = add(p.position, g_changes[current].push, half);
+    p.orientation = normalize(multiply(from_rotation(turn), p.orientation));
+    return p;
+}
+
+/* ---- headset's room <-> system asked by the game ---- */
+
+/* As in the original library: the reset moves the first two, and only the last is fixed. */
+enum {
+    SYSTEM_FLOOR, /* under the head at the reset, facing its way, height from the floor */
+    SYSTEM_LOCAL, /* the head at the reset */
+    SYSTEM_AREA,  /* the room */
+};
+
+static float height_offset(void)
+{
+    return (float)CONFIG->height_cm * 0.01f;
+}
+
+static pose origin_of(uint32_t system)
+{
+    pose origin = g_origin;
+    if (system == SYSTEM_FLOOR)
+        origin.position.y = 0;
+    return system <= SYSTEM_LOCAL ? origin : (pose){{0, 0, 0}, {0, 0, 0, 1}};
+}
+
+static pose seen_from(pose origin, pose p)
+{
+    quat back = inverse(origin.orientation);
+    return (pose){rotate(back, add(p.position, origin.position, -1)), multiply(back, p.orientation)};
+}
+
+static pose to_game(pose p, uint32_t system)
+{
+    p.position.y += height_offset();
+    return seen_from(origin_of(system), p);
+}
+
+static void set_origin(pose head)
+{
+    g_origin.position = head.position;
+    g_origin.position.y += height_offset();
+    g_origin.orientation = heading(head.orientation);
+    g_origin_known = 1;
+}
+
+int pose_locate(uint32_t system, uint32_t current, float out[8])
+{
+    if (!pose_active() || !CONFIG->head || !g_origin_known)
+        return 0;
+    pose p = {{0, 0, 0}, {0, 0, 0, 1}};
+    if (system != current)
+        p = seen_from(origin_of(current), origin_of(system));
+    memcpy(out, &p.position, 12);
+    out[3] = 0;
+    memcpy(out + 4, &p.orientation, 16);
+    return 1;
+}
+
+/* ---- trace: trace=1 in config.ini, read by tools/measure/pose_trace.py ---- */
+
+#define TRACE_ROOM 1024 /* about 5 s of game and video */
+#define TRACE_LIMIT 40000
+typedef struct {
+    uint32_t kind; /* 1 = the game asked for the head, 2 = a picture came back */
+    int32_t extra_us;
+    uint64_t now, time;
+    uint64_t sample_time;  /* 1: of the headset's sample; 2: time of the request matched, 0 = none */
+    float sample[13];      /* 1: position, orientation, velocity, turn */
+    pose room;             /* predicted, or matched */
+    pose game;             /* 1: handed to the game; 2: what the game drew with */
+} trace_entry;
+static trace_entry g_trace[TRACE_ROOM];
+static uint32_t g_trace_next, g_trace_written;
+
+static trace_entry *trace(uint32_t kind, uint64_t time)
+{
+    if (!CONFIG->trace)
+        return 0;
+    trace_entry *entry = &g_trace[__atomic_fetch_add(&g_trace_next, 1, __ATOMIC_RELAXED) % TRACE_ROOM];
+    memset(entry, 0, sizeof(*entry));
+    entry->kind = kind;
+    entry->extra_us = g_extra_us;
+    entry->now = vr_time_us();
+    entry->time = time;
+    return entry;
+}
+
+void pose_trace_write(void)
+{
+    static int file = -1, closed;
+    uint32_t next = __atomic_load_n(&g_trace_next, __ATOMIC_ACQUIRE);
+    if (closed || next - g_trace_written < 256)
+        return;
+    if (file < 0)
+        file = sceKernelOpen(STREAM_FOLDER "/pose.bin", OS_WRITE_NEW, 0666);
+    /* One large write, so the video thread does not stop; the newest ones may still be filling. */
+    uint32_t start = g_trace_written % TRACE_ROOM, count = next - g_trace_written - 64;
+    if (count > TRACE_ROOM - start)
+        count = TRACE_ROOM - start;
+    if (file >= 0)
+        sceKernelWrite(file, &g_trace[start], count * sizeof(trace_entry));
+    g_trace_written += count;
+    if (file >= 0 && g_trace_written < TRACE_LIMIT)
+        return;
+    if (file >= 0)
+        sceKernelClose(file);
+    closed = 1;
+}
+
+/* ---- poses handed to the game, to match with the picture that comes back ---- */
+
+#define HISTORY 128
+static struct {
+    uint64_t time;
+    pose room, game;
+    int32_t residual_us;
+} g_history[HISTORY];
+static uint32_t g_history_next;
+static uint32_t g_matches[POSE_MATCHES]; /* video thread only */
+
+static void put(uint8_t *out, vec3 position, quat orientation)
+{
+    memcpy(out, &position, 12);
+    memcpy(out + 0x10, &orientation, 16);
+}
+
+int pose_tracker(int device, uint32_t system, uint8_t *result)
+{
+    if (!pose_active() || !(device == 0 ? CONFIG->head : CONFIG->hands))
+        return 0;
+    uint32_t current = __atomic_load_n(&g_current, __ATOMIC_ACQUIRE);
+    avr_state state = g_states[current];
+    const avr_pose *sample = device == 0 ? &state.head : &state.hand[device == 1 ? 1 : 0];
+    if (!(sample->flags & AVR_POSE_VALID))
+        return 0;
+    uint64_t time = *(const uint64_t *)(result + 0x10);
+    int64_t ahead = (int64_t)(time + (uint64_t)g_extra_us - state.time);
+    pose room = predict(sample, ahead);
+    if (device == 0 && CONFIG->prediction_order != 1) /* 0 = the sample as it came, 2 = with the changes */
+        room = CONFIG->prediction_order ? bend(room, current, ahead) : predict(sample, 0);
+
+    if (device == 0) {
+        uint32_t resets = *(const uint32_t *)(result + 0x08); /* goes up at each recentering */
+        if (!g_origin_known || resets != g_resets) {
+            g_resets = resets;
+            set_origin(room);
+            vr_log("  head: center at %d %d %d cm, coordinates=%u\n",
+                   (int)(room.position.x * 100), (int)(room.position.y * 100),
+                   (int)(room.position.z * 100), system);
+        }
+    } else {
+        if (!g_origin_known)
+            set_origin(predict(&state.head, 0));
+        if (CONFIG->hand_angle) {
+            vec3 tilt = {(float)CONFIG->hand_angle * 0.01745329f, 0, 0};
+            room.orientation = normalize(multiply(room.orientation, from_rotation(tilt)));
+        }
+    }
+
+    pose p = to_game(room, system);
+    put(result + 0x60, p.position, p.orientation);
+    if (device)
+        return 1;
+    float half = state.eye_distance > 0.04f && state.eye_distance < 0.09f
+                     ? state.eye_distance / 2 : DEFAULT_EYE_DISTANCE / 2;
+    vec3 side = rotate(p.orientation, (vec3){half, 0, 0});
+    put(result + 0xA0, add(p.position, side, -1), p.orientation);
+    put(result + 0xE0, add(p.position, side, 1), p.orientation);
+    put(result + 0x120, p.position, p.orientation);
+    put(result + 0x160, p.position, p.orientation);
+
+    uint32_t slot = __atomic_fetch_add(&g_history_next, 1, __ATOMIC_RELAXED) % HISTORY;
+    g_history[slot].time = time;
+    g_history[slot].room = room;
+    g_history[slot].game = p;
+    g_history[slot].residual_us = (int32_t)(ahead > 1000000 ? 1000000 : ahead < -1000000 ? -1000000
+                                                                                          : ahead);
+    trace_entry *entry = trace(1, time);
+    if (entry) {
+        entry->sample_time = state.time;
+        memcpy(entry->sample, state.head.position, sizeof(entry->sample));
+        entry->room = room;
+        entry->game = p;
+    }
+    return 1;
+}
+
+/* frame comes with the pose of the game's layer and leaves with the one in the headset's room. The
+ * layer keeps the pose we gave the game, so the closest one wins, even among those of a head at rest:
+ * a neighbour's pose would shake the picture. The time only decides between equal poses, or when the
+ * game changed the pose. */
+int pose_of_frame(uint64_t time, avr_frame *frame)
+{
+    const float *q = frame->orientation, *p = frame->position;
+    float best = 1e9f;
+    int found = -1, match = POSE_LOST;
+    for (int i = 0; i < HISTORY; i++) {
+        if (!g_history[i].time)
+            continue;
+        int64_t late = (int64_t)(g_history[i].time - time);
+        if (late < -50000 || late > 50000)
+            continue;
+        quat o = g_history[i].game.orientation;
+        vec3 at = g_history[i].game.position;
+        float sign = q[0] * o.x + q[1] * o.y + q[2] * o.z + q[3] * o.w < 0 ? -1.0f : 1.0f;
+        float turn[4] = {q[0] - sign * o.x, q[1] - sign * o.y, q[2] - sign * o.z, q[3] - sign * o.w};
+        float dx = p[0] - at.x, dy = p[1] - at.y, dz = p[2] - at.z;
+        float score = turn[0] * turn[0] + turn[1] * turn[1] + turn[2] * turn[2] + turn[3] * turn[3] +
+                      dx * dx + dy * dy + dz * dz, far = (float)(late < 0 ? -late : late);
+        score = score > 0.0001f ? 1.0f + far * 0.00001f : score + far * 1e-13f;
+        if (score < best) {
+            best = score;
+            found = i;
+        }
+    }
+    trace_entry *entry = trace(2, time);
+    if (entry) {
+        memcpy(&entry->game, p, sizeof(vec3));
+        memcpy(&entry->game.orientation, q, sizeof(quat));
+        if (found >= 0) {
+            entry->sample_time = g_history[found].time;
+            entry->room = g_history[found].room;
+        }
+    }
+    pose room;
+    if (found >= 0) {
+        room = g_history[found].room;
+        frame->residual_us = g_history[found].residual_us;
+        match = best < 1e-8f ? POSE_EXACT : best < 1.0f ? POSE_NEAR : POSE_FAR;
+        /* The game drew with a pose that is close to ours but not ours (its own prediction, or one between
+         * two answers): the same small difference, carried to the room. */
+        if (match == POSE_NEAR && CONFIG->exact_pose) {
+            pose drawn, answered = g_history[found].game;
+            memcpy(&drawn.position, p, sizeof(drawn.position));
+            memcpy(&drawn.orientation, q, sizeof(drawn.orientation));
+            pose step = seen_from(answered, (pose){drawn.position, normalize(drawn.orientation)});
+            room.position = add(room.position, rotate(room.orientation, step.position), 1);
+            room.orientation = normalize(multiply(room.orientation, step.orientation));
+        }
+    } else if (g_origin_known) {
+        room = g_origin; /* no head: the picture stays still in the room */
+        room.position.y -= height_offset();
+    } else if (pose_active()) {
+        set_origin(predict(&g_states[g_current].head, 0));
+        return pose_of_frame(time, frame);
+    } else {
+        return 0;
+    }
+    g_matches[match]++;
+    memcpy(frame->position, &room.position, 12);
+    memcpy(frame->orientation, &room.orientation, 16);
+    return 1;
+}
+
+void pose_matches(uint32_t out[POSE_MATCHES])
+{
+    memcpy(out, g_matches, sizeof(g_matches));
+    memset(g_matches, 0, sizeof(g_matches));
+}

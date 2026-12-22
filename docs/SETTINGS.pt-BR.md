@@ -1,0 +1,59 @@
+# Ajustes
+
+[English](SETTINGS.md)
+
+Mude os ajustes na página ou no painel. Eles ficam no console em `/data/othervisor/config.ini`, em linhas
+`chave=valor`. Valem na próxima vez que um jogo abrir; os da tela do PS5 valem na hora.
+
+Sem o `config.ini`, nada é transmitido, mas as bibliotecas falsas continuam dizendo aos jogos que há um headset.
+Desinstale para ter os jogos exatamente como antes.
+
+## Níveis de qualidade
+
+| Nível | Imagem do jogo | Tela do PS5 | Observação |
+|---|---|---|---|
+| Economia | 1920×1080, 15 Mbit/s | menor | Wi-Fi fraco |
+| Recomendado | 2560×1440, 30 Mbit/s | 1440p | o que o `install` grava |
+| Máximo | 3840×2160, 30 Mbit/s | maior | tira 32 MB a mais de memória do jogo; alguns jogos podem não abrir |
+
+Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica e foco no centro 40.
+
+## Chaves
+
+| Chave | Valores (padrão) | O que faz |
+|---|---|---|
+| `video`, `head`, `controllers` | 0/1 | imagem no headset, rastreio da cabeça, controles do headset |
+| `audio` | `tv`, `headset`, `both` | onde o som do jogo toca |
+| `app` | 0/1 | só headsets permitidos; achados pelo app |
+| `quality` | 0/1 | libera `codec`, `hz`, `center`, `adaptive` e mais de 60 fps |
+| `width`, `height` | 640–3840 × 360–2160 (2560×1440) | tamanho da imagem com os dois olhos |
+| `fps` | 10–120 (60) | imagens enviadas por segundo |
+| `bitrate` | 1000–200000 kbit/s (30000) | |
+| `codec` | `h264`, `h265` | |
+| `conversion` | `gpu`, `cpu` | quem converte a imagem para o codificador |
+| `hz` | 0–120 (0) | ritmo que o jogo mira; 0 segue o `fps` |
+| `center` | 0–60 | mais resolução no centro |
+| `adaptive` | 0/1 | baixa o bitrate quando a rede piora |
+| `extra_memory` | 0–256 MB (0) | pedida ao jogo para codificar em resolução maior; acima de 2560 de largura, 32 |
+| `headset` | `always`, `auto` | `auto` diz que não há headset se nenhum foi visto por 30 s, e os jogos híbridos abrem na TV |
+| `headset_ip` | endereço | quando o broadcast não chega ao headset |
+| `height_cm` | −100–200 (0) | sobe ou desce o chão |
+| `hand_angle` | −90–90 | inclinação das mãos |
+| `prediction` | −1–100 (−1) | previsão de movimento em ms; −1 mede sozinho |
+| `tv` | 0/1 (1) | imagem em tela cheia e sem distorção na TV durante o VR |
+| `tv_info` | 0–2 (0) | informações desenhadas na TV |
+| `screen` | 0/1 (1) | mostra a tela do PS5 no headset fora do VR |
+| `screen_height` | 720–2160 (1440) | |
+| `screen_bitrate` | 2000–100000 kbit/s (50000) | |
+| `record` | 0/1 | grava 10 s de vídeo em `/data/othervisor` quando um jogo entra em VR |
+
+Para quem desenvolve: `exact_pose`, `prediction_order` (0–2), `own_gpu`, `gpu_lens`, `trace`, `photos`.
+
+## Por jogo
+
+Escolha um jogo em "vale para" na página: só o que for diferente é guardado, em
+`/data/othervisor/profiles/<título>.ini`. Os perfis só contam quando existe o `config.ini`.
+
+## Ajustes do lado do headset
+
+Tamanho e distância da tela, cenário, nitidez, desempenho, analógico e troca de botões ficam no app.

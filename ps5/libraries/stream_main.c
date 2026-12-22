@@ -1,0 +1,1015 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * libOthervisorStream: takes the picture the game just sent to the headset screen, compresses it and hands
+ * it to the network or to a file.
+ *
+ * The render thread (stream_flip) only adds GPU commands to the list of the game. All the rest runs on the
+ * thread "othervisor-video": if it falls behind, the picture is dropped and the game does not wait. */
+#include "stream.h"
+
+stream_api *g_api;
+
+/* ---- layers the game described ---- */
+
+enum { LAYER_STEREO = 0x10 };
+typedef struct {
+    uint32_t type, reserved0;
+    uint32_t image_width, image_height;
+    uint32_t reserved1[6];
+    struct {
+        uint32_t width, height, x, y;
+    } eye[2];
+    float tangents[2][4]; /* left, right, up, down */
+    float position[3];
+    float orientation[4];
+    uint32_t reserved2;
+    uint64_t time;
+    int64_t flip_arg;
+} game_layer;
+_Static_assert(offsetof(game_layer, eye) == 0x28, "eye");
+_Static_assert(offsetof(game_layer, tangents) == 0x48, "tangents");
+_Static_assert(offsetof(game_layer, position) == 0x68, "position");
+_Static_assert(offsetof(game_layer, orientation) == 0x74, "orientation");
+_Static_assert(offsetof(game_layer, time) == 0x88, "time");
+
+#define LAYERS 16
+static struct {
+    int64_t flip_arg;
+    game_layer layer;
+} g_layers[LAYERS];
+static uint32_t g_next_layer;
+
+static void stream_layer(uint32_t index, int64_t flip_arg, const void *layer)
+{
+    (void)index;
+    uint32_t slot = g_next_layer % LAYERS;
+    g_layers[slot].flip_arg = 0;
+    memcpy(&g_layers[slot].layer, layer, sizeof(game_layer));
+    __atomic_store_n(&g_layers[slot].flip_arg, flip_arg, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_next_layer, g_next_layer + 1, __ATOMIC_RELEASE);
+}
+
+enum { LAYER_NONE, LAYER_FOUND, LAYER_OTHER /* not the one of this flip: the newest */ };
+static int find_layer(int64_t flip_arg, game_layer *out)
+{
+    uint32_t next = __atomic_load_n(&g_next_layer, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < LAYERS && i < next; i++) {
+        uint32_t slot = (next - 1 - i) % LAYERS;
+        if (g_layers[slot].flip_arg == flip_arg) {
+            *out = g_layers[slot].layer;
+            return LAYER_FOUND;
+        }
+    }
+    if (!next)
+        return LAYER_NONE;
+    *out = g_layers[(next - 1) % LAYERS].layer;
+    return LAYER_OTHER;
+}
+
+/* ---- pictures being worked on ---- */
+
+enum { SLOT_FREE, SLOT_GPU, SLOT_BUSY /* being converted or encoded */ };
+typedef struct {
+    int state;
+    uint32_t sequence;
+    uint64_t taken; /* when the game handed it over */
+    int64_t flip_arg;
+    int by_gpu; /* the tables in memory are of this picture only */
+    uint32_t drawn; /* g_drawn at that moment */
+    int layout;
+    image_layout tables_of; /* columns = 0: no tables yet */
+    image_job job;
+    uint32_t source_width, source_bytes;
+    os_memory raw; /* only in BY_COPY */
+    image_cpu cpu;
+    avr_frame frame;  /* filled when it goes to the encoder */
+    uint64_t encoding; /* when that was */
+} slot;
+
+/* Memory the GPU reads and writes, one for each picture being worked on. */
+typedef struct {
+    gpu_marks marks;
+    uint8_t reserved0[256 - sizeof(gpu_marks)];
+    image_job args;
+    uint8_t reserved1[256 - sizeof(image_job)];
+    uint8_t lens[LENS_ARGS];
+    uint32_t columns[VIDEO_MAX_WIDTH * IMAGE_STEP];
+    uint32_t rows[VIDEO_MAX_HEIGHT * IMAGE_STEP];
+    uint32_t list[256] __attribute__((aligned(256))); /* commands of our own, when the CPU flips */
+} gpu_slot;
+
+#define SLOTS VENC_INPUTS
+static slot g_slots[SLOTS];
+static uint32_t g_slot_count;
+static os_memory g_shared; /* gpu_slot[SLOTS] and, at the end, the code of the shaders */
+static gpu_program g_program, g_lens;
+static gpu_submit g_submit;
+static gpu_dma g_dma;
+static uint32_t g_width, g_height, g_codec;
+static uint32_t g_image_bytes; /* of the largest image seen */
+static int g_through_gpu;      /* the flip comes in the GPU list */
+static void *g_offer;          /* memory the game reserved and does not use */
+static size_t g_offer_size;
+static int g_suspended;        /* 1 = asked, 2 = all released */
+static int g_stuck;            /* the GPU did not let go of the memory: no video until the game closes */
+
+static int g_ready;     /* the render thread may take pictures */
+/* Who converts: the GPU, the CPU on a copy made by the GPU, or the CPU straight from the image of the game,
+ * which only draws on it again two pictures later. */
+enum { BY_GPU, BY_COPY, BY_CPU };
+static const char *const g_mode_names[] = {"GPU", "CPU, on a copy", "CPU, straight from the image"};
+static int g_mode;
+static uint32_t g_sequence;
+static uint64_t g_next_take;
+static uint32_t g_drawn; /* pictures the game drew, sent or not */
+static uint64_t g_last_flip; /* 0 = the game has not drawn in VR yet */
+static int g_gave_up;        /* no video until the game closes */
+static int g_running;
+static void *g_thread, *g_helper;
+
+/* ---- measures ---- */
+
+typedef struct {
+    uint32_t count, max;
+    uint64_t sum;
+} measure;
+
+static void add(measure *m, uint32_t value)
+{
+    m->count++;
+    m->sum += value;
+    if (value > m->max)
+        m->max = value;
+}
+
+static uint32_t mean(const measure *m)
+{
+    return m->count ? (uint32_t)(m->sum / m->count) : 0;
+}
+
+static struct {
+    measure convert, encode, total, submit, send;
+    uint32_t frames, no_slot, late, failed, keys, other_layer;
+    uint32_t stale, stale_most; /* pictures whose lens changed after we read it, and how much, 1e-6 */
+    uint32_t bent, bend; /* pictures whose lens differs from the one before; largest change, 1e-6 */
+    uint64_t bytes;
+} g_now, g_recorded;
+static uint32_t g_last_fps, g_last_drawn /* by the game */, g_last_kbits, g_last_convert, g_last_encode, g_last_dropped;
+
+/* ---- render thread ---- */
+
+/* In the registered layer: +0x44 = 1 turns it on, and from +0x48 each eye has two tables, the horizontal
+ * and the vertical one, with one number per pixel (format described in Ghost VR, warp.h). */
+#define LENS_ON 17
+#define LENS_EYE 24 /* words per eye */
+#define FORMAT_32_FLOAT 22
+
+static int lens_readable(uint64_t base, uint32_t bytes)
+{
+    static struct { uint64_t base; uint32_t bytes; int ok; } known[16];
+    static uint32_t next;
+    for (uint32_t i = 0; i < 16; i++)
+        if (known[i].base == base && known[i].bytes == bytes)
+            return known[i].ok;
+    uint32_t i = next++ % 16;
+    known[i].base = base;
+    known[i].bytes = bytes;
+    known[i].ok = os_memory_readable((const void *)base, bytes);
+    return known[i].ok;
+}
+
+static int sample_lens(uint64_t base, uint32_t count, float *out)
+{
+    const float *from = (const float *)base;
+    for (uint32_t i = 0; i <= LENS; i++) {
+        float at = (float)i / LENS * (float)count - 0.5f;
+        at = at < 0.0f ? 0.0f : at > (float)(count - 1) ? (float)(count - 1) : at;
+        uint32_t k = (uint32_t)at < count - 1 ? (uint32_t)at : count - 2;
+        float value = from[k] + (from[k + 1] - from[k]) * (at - (float)k);
+        if (!(value > -0.1f && value < 1.1f) || (i && value < out[i - 1] - 0.001f))
+            return 0;
+        out[i] = value;
+    }
+    return out[LENS] > out[0] + 0.1f;
+}
+
+static int read_lens(const uint32_t *table, image_layout *out, uint32_t eye, uint32_t line)
+{
+    uint64_t base = ((uint64_t)table[0] | (uint64_t)(table[1] & 0xFF) << 32) << 8;
+    uint32_t count = ((table[1] >> 30) | (table[2] & 0xFFF) << 2) + 1;
+    if (!base || (table[1] >> 20 & 0x1FF) != FORMAT_32_FLOAT || count < 16 ||
+        !lens_readable(base, count * 4))
+        return 0;
+    out->table[eye][line].base = base;
+    out->table[eye][line].count = count;
+    return sample_lens(base, count, out->view[eye].lens[line]);
+}
+
+static void fill_lens(image_layout *out, const uint32_t *layer)
+{
+    static uint32_t logged, refused;
+    if (layer[0] != LAYER_STEREO || !(layer[LENS_ON] & 0xFF))
+        return;
+    for (uint32_t eye = 0; eye < 2; eye++) {
+        const uint32_t *table = layer + LENS_ON + 1 + eye * LENS_EYE;
+        image_view *view = &out->view[eye];
+        if (!read_lens(table, out, eye, 0) || !read_lens(table + 8, out, eye, 1)) {
+            if (vr_should_log(&refused))
+                vr_log("  video: lens table ignored:%x %x %x %x, %x %x %x %x\n", table[0],
+                       table[1], table[2], table[3], table[8], table[9], table[10], table[11]);
+            memset(out->view[0].lens, 0, sizeof(view->lens));
+            memset(out->view[1].lens, 0, sizeof(view->lens));
+            out->view[0].curved = 0;
+            return;
+        }
+        view->curved = 1;
+    }
+    if (vr_should_log(&logged))
+        for (uint32_t i = 0; i < 4; i++) {
+            const float *lens = out->view[i >> 1].lens[i & 1];
+            vr_log("  video: lens %u: %d %d %d %d %d %d %d %d %d (thousandths)\n", i,
+                   (int)(lens[0] * 1000), (int)(lens[16] * 1000), (int)(lens[32] * 1000),
+                   (int)(lens[48] * 1000), (int)(lens[64] * 1000), (int)(lens[80] * 1000),
+                   (int)(lens[96] * 1000), (int)(lens[112] * 1000), (int)(lens[128] * 1000));
+        }
+}
+
+void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *image)
+{
+    game_layer layer;
+    memset(out, 0, sizeof(*out)); /* it is compared whole with memcmp */
+    out->columns = image->columns;
+    out->rows = image->rows;
+    out->slices = image->slices;
+    out->layout = AVR_FLAT;
+    out->view[0] = (image_view){0, 0, image->width, image->height, 0.5f, 0.5f, 0, {{0}}};
+    if (!find_layer(flip_arg, &layer) || layer.type != LAYER_STEREO)
+        return;
+    out->layout = AVR_STEREO;
+    out->center = CONFIG->center;
+    for (int i = 0; i < 2; i++) {
+        image_view *view = &out->view[i];
+        const float *t = layer.tangents[i];
+        *view = (image_view){layer.eye[i].x, layer.eye[i].y, layer.eye[i].width,
+                             layer.eye[i].height, 0.5f, 0.5f, 0, {{0}}};
+        if (view->width < 16 || view->height < 16 || view->x + view->width > image->width ||
+            view->y + view->height > image->height)
+            *view = image->slices == 2
+                        ? (image_view){0, 0, image->width, image->height, 0.5f, 0.5f, 0, {{0}}}
+                        : (image_view){(uint32_t)i * image->width / 2, 0, image->width / 2,
+                                       image->height, 0.5f, 0.5f, 0, {{0}}};
+        if (image->slices == 2)
+            view->x += (uint32_t)i * image->columns * 128;
+        if (t[0] > 0.1f && t[1] > 0.1f && t[2] > 0.1f && t[3] > 0.1f) {
+            view->middle_x = t[0] / (t[0] + t[1]);
+            view->middle_y = t[2] / (t[2] + t[3]);
+            if (!i)
+                out->aspect = (t[0] + t[1]) / (t[2] + t[3]);
+        } else if (!i) {
+            out->aspect = (float)view->width / (float)view->height;
+        }
+    }
+    fill_lens(out, image->layer);
+}
+
+static void measure_lens(const image_layout *layout)
+{
+    static float last[4][LENS + 1];
+    float most = 0;
+    for (uint32_t i = 0; i < 4; i++)
+        for (uint32_t k = 0; k <= LENS; k++) {
+            float now = layout->view[i >> 1].lens[i & 1][k], change = now - last[i][k];
+            change = change < 0 ? -change : change;
+            most = change > most ? change : most;
+            last[i][k] = now;
+        }
+    if (most > 0) {
+        g_now.bent++;
+        if ((uint32_t)(most * 1e6f) > g_now.bend)
+            g_now.bend = (uint32_t)(most * 1e6f);
+    }
+}
+
+/* The lens is read when the game gives the picture, before the GPU draws it. If it is not the same after,
+ * the game was still writing it, and a table made from the first reading is wrong (gpu_lens=0). */
+static void check_lens(const slot *s, const gpu_slot *shared)
+{
+    float most = 0, after[LENS + 1];
+    if (!s->tables_of.view[0].curved)
+        return;
+    for (uint32_t i = 0; i < 4; i++) {
+        sample_lens(s->tables_of.table[i >> 1][i & 1].base, s->tables_of.table[i >> 1][i & 1].count, after);
+        for (uint32_t k = 0; k <= LENS; k++) {
+            float change = after[k] - s->tables_of.view[i >> 1].lens[i & 1][k];
+            change = change < 0 ? -change : change;
+            most = change > most ? change : most;
+        }
+    }
+    static uint32_t checked;
+    if (s->by_gpu && checked < 1200 && ++checked % 300 == 1) {
+        uint32_t total, wrong = image_lens_check(shared->lens, &total);
+        vr_log("  video: lens tables by the GPU: %u of %u differ from the CPU now\n", wrong, total);
+    }
+    g_now.stale += most > 0;
+    if ((uint32_t)(most * 1e6f) > g_now.stale_most)
+        g_now.stale_most = (uint32_t)(most * 1e6f);
+}
+
+/* More pictures than asked for: takes one per period, without piling up delay. */
+static int on_time(uint64_t now)
+{
+    uint64_t period = 1000000 / (uint32_t)CONFIG->fps;
+    if (now + period / 8 < g_next_take)
+        return 0;
+    g_next_take = g_next_take + period > now ? g_next_take + period : now + period;
+    return 1;
+}
+
+static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
+{
+    uint32_t bytes = image->columns * image->rows * image->slices << 16;
+    uint32_t drawn = ++g_drawn;
+    __atomic_store_n(&g_last_flip, vr_time_us(), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_through_gpu, dcb != 0, __ATOMIC_RELEASE);
+    if (bytes > g_image_bytes)
+        __atomic_store_n(&g_image_bytes, bytes, __ATOMIC_RELEASE);
+    if (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE))
+        return;
+    uint64_t now = vr_time_us();
+    if (!on_time(now))
+        return;
+
+    slot *s = 0;
+    uint32_t index = 0;
+    for (; index < g_slot_count && !s; index++)
+        if (__atomic_load_n(&g_slots[index].state, __ATOMIC_ACQUIRE) == SLOT_FREE)
+            s = &g_slots[index];
+    if (!s) {
+        __atomic_fetch_add(&g_now.no_slot, 1, __ATOMIC_RELAXED);
+        return;
+    }
+    index--;
+    gpu_slot *shared = (gpu_slot *)g_shared.address + index;
+
+    static uint32_t warned;
+    if (!image_format(image, &s->job)) {
+        if (vr_should_log(&warned))
+            vr_log("  video: unknown image format %x %x %x %x\n", image->words[0],
+                   image->words[1], image->words[2], image->words[3]);
+        return;
+    }
+    image_layout layout;
+    stream_layout(&layout, flip_arg, image);
+    measure_lens(&layout);
+    if (image_line(&layout, image->width) > IMAGE_MAX_WIDTH ||
+        (g_mode == BY_COPY && bytes > s->raw.size && dcb)) {
+        if (vr_should_log(&warned))
+            vr_log("  video: a %ux%u image does not fit\n", image->width, image->height);
+        return;
+    }
+    gpu_work work[2];
+    uint32_t works = 0;
+    if (g_mode == BY_GPU && CONFIG->gpu_lens && layout.view[0].curved) {
+        uint32_t groups = image_lens_args(&layout, g_width, g_height, (uint64_t)shared->columns,
+                                          (uint64_t)shared->rows, shared->lens);
+        work[works++] = (gpu_work){&g_lens, shared->lens, 64, groups};
+        s->by_gpu = 1;
+        s->tables_of = layout;
+    } else if (s->by_gpu || memcmp(&layout, &s->tables_of, LAYOUT_BYTES)) {
+        s->by_gpu = 0;
+        image_tables(&layout, g_width, g_height, shared->columns, shared->rows);
+        if (g_mode != BY_GPU) {
+            image_cpu_tables(&layout, g_width, &s->cpu);
+            image_cpu_rows(&layout, g_height, s->cpu.rows);
+        }
+        s->tables_of = layout;
+    }
+    memcpy(s->tables_of.table, layout.table, sizeof(layout.table));
+    uint8_t *luma, *chroma;
+    venc_input(index, &luma, &chroma, &s->job.pitch);
+    s->job.columns = (uint64_t)shared->columns;
+    s->job.rows = (uint64_t)shared->rows;
+    s->job.luma = (uint64_t)luma;
+    s->job.chroma = (uint64_t)chroma;
+    s->job.width = g_width;
+    s->job.height = g_height;
+    s->job.source = image->base;
+    s->source_width = image_line(&layout, image->width);
+    s->source_bytes = bytes;
+    s->layout = layout.layout;
+    s->flip_arg = flip_arg;
+    s->drawn = drawn;
+    s->taken = now;
+    s->sequence = ++g_sequence;
+
+    int ok;
+    uint32_t across = (g_width + 31) / 32, down = (g_height + 15) / 16;
+    work[works++] = (gpu_work){&g_program, &shared->args, across, down};
+    if (!dcb && g_mode == BY_GPU && g_submit) {
+        shared->args = s->job;
+        ok = gpu_run_alone(g_submit, shared->list, 256, &shared->marks, s->sequence, work, works);
+    } else if (!dcb) {
+        shared->marks.done = s->sequence; /* the CPU asked for the flip: the drawing is over */
+        ok = g_mode != BY_GPU;
+    } else if (g_mode == BY_GPU) {
+        shared->args = s->job;
+        ok = gpu_run(dcb, &shared->marks, s->sequence, work, works);
+    } else if (g_mode == BY_CPU) {
+        ok = gpu_mark(dcb, &shared->marks, s->sequence);
+    } else {
+        s->job.source = (uint64_t)s->raw.address;
+        ok = gpu_copy_image(dcb, &shared->marks, s->sequence, g_dma, s->job.source, image->base,
+                            bytes);
+    }
+    if (ok) {
+        __atomic_store_n(&s->state, SLOT_GPU, __ATOMIC_RELEASE);
+    } else {
+        s->sequence = shared->marks.done; /* nothing to wait for from the GPU */
+        __atomic_fetch_add(&g_now.failed, 1, __ATOMIC_RELAXED);
+    }
+}
+
+/* ---- conversion on the CPU: half on this thread, half on the helper ---- */
+
+static void *g_work, *g_work_done;
+static slot *g_work_slot;
+
+static void convert_lines(const slot *s, uint32_t first, uint32_t last)
+{
+    static image_scratch scratch[2];
+    image_convert(&s->job, &s->cpu, s->source_width, first, last, &scratch[first != 0]);
+}
+
+/* The CPU only reads the image of the game after checking the permission, once per image. */
+static int readable(const slot *s)
+{
+    static struct { uint64_t base; uint32_t bytes; int ok; } known[16];
+    static uint32_t next;
+    if (s->job.source == (uint64_t)s->raw.address)
+        return 1;
+    for (uint32_t i = 0; i < 16; i++)
+        if (known[i].base == s->job.source && known[i].bytes == s->source_bytes)
+            return known[i].ok;
+    uint32_t i = next++ % 16;
+    known[i].base = s->job.source;
+    known[i].bytes = s->source_bytes;
+    return known[i].ok = os_memory_readable((const void *)s->job.source, s->source_bytes);
+}
+
+static void *helper_thread(void *arg)
+{
+    (void)arg;
+    while (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE)) {
+        uint32_t timeout = 100000;
+        if (sceKernelWaitSema(g_work, 1, &timeout))
+            continue;
+        convert_lines(g_work_slot, 0, g_work_slot->job.height / 4 * 2);
+        sceKernelSignalSema(g_work_done, 1);
+    }
+    return 0;
+}
+
+static void convert_on_cpu(slot *s)
+{
+    uint32_t half = s->job.height / 4 * 2;
+    int shared = g_helper != 0;
+    if (shared) {
+        g_work_slot = s;
+        shared = !sceKernelSignalSema(g_work, 1);
+    }
+    convert_lines(s, half, s->job.height);
+    if (!shared)
+        convert_lines(s, 0, half);
+    else
+        for (uint32_t timeout = 100000; sceKernelWaitSema(g_work_done, 1, &timeout);
+             timeout = 100000)
+            if (!__atomic_load_n(&g_running, __ATOMIC_ACQUIRE))
+                break; /* closing: the helper may be gone */
+}
+
+/* ---- GPU clock: its frequency comes from comparing it with the one of the CPU ---- */
+
+static uint64_t g_clock_gpu, g_clock_cpu;
+
+static uint32_t gpu_time_us(const gpu_marks *marks, uint64_t now)
+{
+    uint64_t start = marks->drawn_clock, end = marks->done_clock;
+    if (!g_clock_gpu) {
+        g_clock_gpu = end;
+        g_clock_cpu = now;
+        return 0;
+    }
+    uint64_t gpu = end - g_clock_gpu, cpu = now - g_clock_cpu;
+    if (cpu < 500000 || gpu >> 40 || end < start || end - start > 0xFFFFFFFFu)
+        return 0;
+    return (uint32_t)((end - start) * cpu / (gpu + 1));
+}
+
+/* ---- recording to a file ---- */
+
+#define RECORD_US 10000000u
+static int g_file = -1, g_record_done;
+static uint64_t g_record_start;
+
+static void record(const uint8_t *data, uint32_t size, int key, uint64_t now)
+{
+    if (g_file < 0) {
+        const char *path = g_codec == CODEC_HEVC ? STREAM_FOLDER "/video.h265"
+                                                 : STREAM_FOLDER "/video.h264";
+        if (!key)
+            return;
+        g_file = sceKernelOpen(path, OS_WRITE_NEW, 0666);
+        vr_log("  recording: %s -> 0x%x\n", path, (uint32_t)g_file);
+        if (g_file < 0) {
+            g_record_done = 1;
+            return;
+        }
+        g_record_start = now;
+        memset(&g_recorded, 0, sizeof(g_recorded));
+    }
+    g_recorded.frames++;
+    g_recorded.bytes += size;
+    long written = sceKernelWrite(g_file, data, size);
+    if (written == (long)size && now - g_record_start < RECORD_US)
+        return;
+    sceKernelClose(g_file);
+    g_record_done = 1;
+    uint32_t ms = (uint32_t)((now - g_record_start) / 1000);
+    vr_log("  recording done: %u pictures in %u ms, %u KiB, %ux%u, converted by the %s%s\n",
+           g_recorded.frames, ms, (uint32_t)(g_recorded.bytes >> 10), g_width, g_height,
+           g_mode_names[g_mode], written == (long)size ? "" : " (the disk refused)");
+    vr_log("  recording: conversion %u us (max %u), encoding %u us (max %u), delay %u us "
+           "(max %u)\n", mean(&g_recorded.convert), g_recorded.convert.max,
+           mean(&g_recorded.encode), g_recorded.encode.max, mean(&g_recorded.total),
+           g_recorded.total.max);
+    vr_log("  recording: dropped %u with no room, %u too late, %u failed\n",
+           g_recorded.no_slot + g_now.no_slot, g_recorded.late + g_now.late,
+           g_recorded.failed + g_now.failed);
+}
+
+/* ---- video thread ---- */
+
+/* The newest picture that is ready; the ready ones older than it are dropped. */
+static int newest_done(uint64_t now)
+{
+    int found = -1;
+    for (uint32_t i = 0; i < g_slot_count; i++) {
+        slot *s = &g_slots[i];
+        if (__atomic_load_n(&s->state, __ATOMIC_ACQUIRE) != SLOT_GPU)
+            continue;
+        const gpu_marks *marks = &((gpu_slot *)g_shared.address + i)->marks;
+        if (marks->done != s->sequence) {
+            if ((int64_t)(now - s->taken) < 3000000) /* it may have been taken after "now" */
+                continue;
+            /* Using the memory again would be dangerous: the slot stays taken for as long as it needs. */
+            static uint32_t logged;
+            if (vr_should_log(&logged))
+                vr_log("  video: the GPU has not finished picture %u\n", s->sequence);
+            continue;
+        }
+        if (found < 0 || g_slots[found].sequence < s->sequence) {
+            if (found >= 0) {
+                g_slots[found].state = SLOT_FREE;
+                g_now.late++;
+            }
+            found = (int)i;
+        } else {
+            s->state = SLOT_FREE;
+            g_now.late++;
+        }
+    }
+    return found;
+}
+
+/* The encoder returns pictures in the order it got them. */
+#define ENCODING_LIMIT 2 /* more would only add delay */
+static uint8_t g_queue[SLOTS];
+static uint32_t g_queued;
+static uint32_t g_rate; /* kbit/s the open encoder was told; 0 = just opened */
+
+static void encoder_failed(void)
+{
+    g_now.failed++;
+    __atomic_store_n(&g_ready, 0, __ATOMIC_RELEASE); /* the thread reopens the encoder */
+}
+
+static void start_encoding(uint32_t index)
+{
+    slot *s = &g_slots[index];
+    s->state = SLOT_BUSY;
+    if (s->layout == AVR_STEREO)
+        check_lens(s, (gpu_slot *)g_shared.address + index);
+    uint64_t start = vr_time_us();
+    uint32_t convert_us;
+    if (g_mode == BY_GPU) {
+        convert_us = gpu_time_us(&((gpu_slot *)g_shared.address + index)->marks, start);
+    } else {
+        if (!readable(s)) {
+            g_now.failed++;
+            __atomic_store_n(&s->state, SLOT_FREE, __ATOMIC_RELEASE);
+            return;
+        }
+        convert_on_cpu(s);
+        convert_us = (uint32_t)(vr_time_us() - start);
+        static uint32_t slow;
+        slow = convert_us > 25000 ? slow + 1 : 0;
+        if (slow == 30)
+            vr_log("  video: the CPU reads this image slowly (%u us); try conversion=gpu\n", convert_us);
+    }
+
+    if (net_take_key())
+        venc_key();
+    if (net_bitrate() != g_rate && net_connected()) {
+        g_rate = net_bitrate();
+        venc_bitrate(g_rate, (uint32_t)CONFIG->fps);
+    }
+    s->frame = (avr_frame){
+        .layout = (uint8_t)s->layout, .codec = (uint8_t)g_codec,
+        .center = (uint8_t)s->tables_of.center, .width = (uint16_t)g_width,
+        .height = (uint16_t)g_height, .render_time = s->taken, .orientation = {0, 0, 0, 1},
+        .convert_us = (uint16_t)convert_us, .drawn = s->drawn,
+    };
+    game_layer layer;
+    int found = find_layer(s->flip_arg, &layer);
+    g_now.other_layer += found == LAYER_OTHER;
+    if (found && s->layout == AVR_STEREO) {
+        memcpy(s->frame.tangents, layer.tangents, sizeof(s->frame.tangents));
+        memcpy(s->frame.position, layer.position, sizeof(s->frame.position));
+        memcpy(s->frame.orientation, layer.orientation, sizeof(s->frame.orientation));
+        s->frame.pose_time = layer.time;
+    }
+    pose_of_frame(s->frame.pose_time, &s->frame);
+    s->encoding = vr_time_us();
+    if (venc_submit(index)) {
+        encoder_failed();
+        return;
+    }
+    g_queue[g_queued++] = (uint8_t)index;
+    add(&g_now.submit, (uint32_t)(vr_time_us() - s->encoding));
+}
+
+/* 1 = a picture came out and was sent. */
+static int finish_encoding(void)
+{
+    static uint32_t numbers;
+    const uint8_t *data;
+    uint32_t size;
+    int key, result = venc_collect(&data, &size, &key);
+    slot *s = &g_slots[g_queue[0]];
+    uint64_t end = vr_time_us();
+    if (!result && end - s->encoding > 500000) {
+        vr_log("  encoder: no output\n");
+        venc_stuck();
+        result = -1;
+    }
+    if (result < 0)
+        encoder_failed();
+    if (result <= 0)
+        return 0;
+    uint32_t encode_us = (uint32_t)(end - s->encoding), convert_us = s->frame.convert_us;
+    avr_frame frame = s->frame;
+    frame.frame = ++numbers;
+    frame.key = (uint8_t)key;
+    frame.encode_us = (uint16_t)encode_us;
+    uint64_t taken = s->taken;
+    g_queued--;
+    for (uint32_t i = 0; i < g_queued; i++)
+        g_queue[i] = g_queue[i + 1];
+    __atomic_store_n(&s->state, SLOT_FREE, __ATOMIC_RELEASE);
+
+    __typeof__(g_now) *both[2] = {&g_now, g_file >= 0 && !g_record_done ? &g_recorded : 0};
+    for (int i = 0; i < 2 && both[i]; i++) {
+        if (convert_us)
+            add(&both[i]->convert, convert_us);
+        add(&both[i]->encode, encode_us);
+        add(&both[i]->total, (uint32_t)(end - taken));
+    }
+    g_now.frames++;
+    g_now.keys += (uint32_t)key;
+    g_now.bytes += size;
+    if (CONFIG->video)
+        net_video(&frame, data, size);
+    if (CONFIG->record && !g_record_done)
+        record(data, size, key, end);
+    add(&g_now.send, (uint32_t)(vr_time_us() - end));
+    return 1;
+}
+
+/* Closes all that depends on the encoder. Only after the GPU let go of every slot. */
+static void teardown(void)
+{
+    __atomic_store_n(&g_ready, 0, __ATOMIC_RELEASE);
+    sceKernelUsleep(50000); /* a stream_flip already past the check ends */
+    int stuck = 0;
+    for (uint32_t i = 0; i < g_slot_count; i++) {
+        const gpu_marks *marks = &((gpu_slot *)g_shared.address + i)->marks;
+        for (int wait = 0; wait < 300 && marks->done != g_slots[i].sequence; wait++)
+            sceKernelUsleep(10000);
+        stuck |= marks->done != g_slots[i].sequence;
+    }
+    if (stuck) {
+        vr_log("  video: the GPU still uses the memory; off until the game closes, the game goes on\n");
+        g_stuck = 1;
+        g_slot_count = 0;
+        return;
+    }
+    g_queued = 0;
+    venc_close();
+    for (uint32_t i = 0; i < SLOTS; i++) {
+        os_memory_free(&g_slots[i].raw);
+        g_slots[i].state = SLOT_FREE;
+        g_slots[i].tables_of.columns = 0;
+    }
+    os_memory_free(&g_shared);
+    g_slot_count = 0;
+}
+
+/* How many copies of the image fit in memory, up to two; fewer than that is not worth it. */
+static uint32_t get_copies(void)
+{
+    uint32_t bytes = __atomic_load_n(&g_image_bytes, __ATOMIC_ACQUIRE), got = 0;
+    while (got < 2 && !os_memory_get(&g_slots[got].raw, bytes))
+        got++;
+    for (uint32_t i = 0; got < 2 && i < got; i++)
+        os_memory_free(&g_slots[i].raw);
+    return got < 2 ? 0 : got;
+}
+
+static void take_offer(void)
+{
+    void *offer = __atomic_exchange_n(&g_offer, 0, __ATOMIC_ACQ_REL);
+    if (offer)
+        os_memory_lend(offer, g_offer_size);
+}
+
+static int setup(void)
+{
+    take_offer();
+    if (!g_shared.address) {
+        size_t code = (gpu_code_size(GPU_NV12) + 255) & ~255ull;
+        if (os_memory_get(&g_shared, sizeof(gpu_slot) * SLOTS + code + gpu_code_size(GPU_LENS) + 1024))
+            return -1;
+        uint64_t end = ((uint64_t)g_shared.address + sizeof(gpu_slot) * SLOTS + 255) & ~255ull;
+        g_program = gpu_place(GPU_NV12, (void *)end);
+        g_lens = gpu_place(GPU_LENS, (void *)(end + code));
+    }
+    if (!g_dma)
+        g_dma = (gpu_dma)g_api->find("sceAgcDcbDmaData");
+    int through_gpu = __atomic_load_n(&g_through_gpu, __ATOMIC_ACQUIRE);
+    if (!through_gpu && CONFIG->gpu && CONFIG->own_gpu && !g_submit) {
+        g_submit = (gpu_submit)g_api->find("sceAgcDriverSubmitDcb");
+        vr_log("  video: GPU list of our own: %s\n", g_submit ? "yes" : "function not found");
+    }
+    g_mode = !through_gpu ? g_submit ? BY_GPU : BY_CPU : CONFIG->gpu ? BY_GPU : g_dma ? BY_COPY : BY_CPU;
+    if (CONFIG->gpu && g_mode != BY_GPU)
+        vr_log("  video: the game flips from the CPU, so the conversion stays there\n");
+    if (venc_open()) {
+        os_memory_free(&g_shared);
+        return -1;
+    }
+    venc_size(&g_width, &g_height, &g_codec);
+    g_rate = 0;
+    uint32_t count = venc_inputs();
+    if (g_mode == BY_COPY) {
+        uint32_t copies = count >= 2 ? get_copies() : 0;
+        if (copies)
+            count = copies;
+        else
+            g_mode = BY_CPU; /* no memory for copies */
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        g_slots[i].sequence = 0;
+        ((gpu_slot *)g_shared.address + i)->marks.done = 0;
+    }
+    g_sequence = 0;
+    g_slot_count = count;
+    vr_log("  video: ready, %ux%u, %u pictures at a time, converted by the %s\n", g_width, g_height,
+           count, g_mode_names[g_mode]);
+    venc_key();
+    __atomic_store_n(&g_ready, 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static void report(uint64_t elapsed_us)
+{
+    static uint32_t lines;
+    static uint32_t drawn;
+    uint32_t matches[POSE_MATCHES], total = g_drawn;
+    pose_matches(matches);
+    g_last_drawn = (uint32_t)(((uint64_t)(total - drawn) * 1000000 + elapsed_us / 2) / (elapsed_us + 1));
+    drawn = total;
+    g_last_kbits = (uint32_t)(g_now.bytes * 8000 / (elapsed_us + 1));
+    g_last_fps = (uint32_t)((uint64_t)g_now.frames * 1000000 / (elapsed_us + 1));
+    g_last_convert = mean(&g_now.convert);
+    g_last_encode = mean(&g_now.encode);
+    g_last_dropped = g_now.no_slot + g_now.late + g_now.failed;
+    if (g_file >= 0 && !g_record_done) {
+        g_recorded.no_slot += g_now.no_slot;
+        g_recorded.late += g_now.late;
+        g_recorded.failed += g_now.failed;
+    }
+    lines++;
+    if ((g_now.frames || g_last_dropped) && (lines <= 30 || lines % 15 == 0))
+        vr_log("  video: %u fps, %u kbit/s, conversion %u us (max %u), encoding %u us (max %u), "
+               "delay %u us, dropped %u+%u+%u, submit %u, send %u (max %u), lens %u (max %u), "
+               "read early %u (max %u), pose %u exact %u near %u by time %u none, other layer %u\n",
+               g_last_fps, g_last_kbits, g_last_convert,
+               g_now.convert.max, g_last_encode, g_now.encode.max, mean(&g_now.total),
+               g_now.no_slot, g_now.late, g_now.failed, mean(&g_now.submit), mean(&g_now.send),
+               g_now.send.max, g_now.bent, g_now.bend, g_now.stale, g_now.stale_most, matches[POSE_EXACT], matches[POSE_NEAR],
+               matches[POSE_FAR], matches[POSE_LOST], g_now.other_layer);
+    memset(&g_now, 0, sizeof(g_now));
+}
+
+/* With no new drawing, the service shows the PS5 screen instead: a menu, a notice, a loading screen. */
+#define STILL_US 3000000u
+int net_may_call(void)
+{
+    uint64_t last = __atomic_load_n(&g_last_flip, __ATOMIC_ACQUIRE);
+    if (!CONFIG->daemon || !CONFIG->video)
+        return 1;
+    return last && !__atomic_load_n(&g_gave_up, __ATOMIC_ACQUIRE) &&
+           (int64_t)(vr_time_us() - last) < (int64_t)STILL_US;
+}
+
+#define IDLE_US 1500000u
+static void *video_thread(void *arg)
+{
+    (void)arg;
+    uint64_t last_report = vr_time_us(), retry = 0, used = 0, opened = 0;
+    int failures = 0;
+    while (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE)) {
+        uint64_t now = vr_time_us();
+        int wanted = (CONFIG->record && !g_record_done) || (CONFIG->video && net_connected());
+        pose_trace_write();
+        if (now - last_report > 2000000) {
+            report(now - last_report);
+            last_report = now;
+        }
+        if (g_slot_count && (!__atomic_load_n(&g_ready, __ATOMIC_ACQUIRE) || venc_lost())) {
+            vr_log("  video: %s\n", venc_lost() ? "the system asked for the encoder back"
+                                                : "the encoder failed");
+            teardown();
+            retry = now + 10000000;
+            if (now - opened > 60000000) /* it was working: a long session is not a broken encoder */
+                failures = 0;
+            failures++;
+        }
+        if (__atomic_load_n(&g_suspended, __ATOMIC_ACQUIRE)) {
+            if (g_slot_count)
+                teardown();
+            tv_release();
+            if (__atomic_load_n(&g_suspended, __ATOMIC_ACQUIRE) == 1) {
+                __atomic_store_n(&g_offer, 0, __ATOMIC_RELEASE);
+                os_memory_unlend();
+                __atomic_store_n(&g_image_bytes, 0, __ATOMIC_RELEASE);
+                __atomic_store_n(&g_suspended, 2, __ATOMIC_RELEASE);
+            }
+            sceKernelUsleep(5000);
+            continue;
+        }
+        /* The encoder first: it needs much more memory, and in one piece. */
+        if (g_slot_count || (!wanted && __atomic_load_n(&g_image_bytes, __ATOMIC_ACQUIRE))) {
+            take_offer();
+            tv_update(now, g_last_drawn, g_last_kbits);
+        }
+        if (!wanted || !__atomic_load_n(&g_image_bytes, __ATOMIC_ACQUIRE)) {
+            /* Nobody watching: give the encoder and the memory back, the PS5 screen may need them. */
+            if (g_slot_count && (!CONFIG->video || now - used > IDLE_US))
+                teardown();
+            sceKernelUsleep(20000);
+            continue;
+        }
+        used = now;
+        if (!g_slot_count) {
+            if (g_stuck || failures >= 4)
+                __atomic_store_n(&g_gave_up, 1, __ATOMIC_RELEASE);
+            if (g_stuck || failures >= 4 || now < retry) { /* gave up: the game goes on */
+                sceKernelUsleep(100000);
+                continue;
+            }
+            if (setup()) {
+                failures++;
+                retry = vr_time_us() + 5000000;
+                if (failures >= 4)
+                    vr_log("  video: off until the game closes, the game goes on as usual\n");
+                continue;
+            }
+            opened = vr_time_us();
+        }
+        int index = g_queued < ENCODING_LIMIT ? newest_done(now) : -1;
+        if (index >= 0)
+            start_encoding((uint32_t)index);
+        if ((!g_queued || !finish_encoding()) && index < 0)
+            sceKernelUsleep(200);
+    }
+    if (g_slot_count)
+        teardown();
+    tv_release();
+    return 0;
+}
+
+size_t stream_status(char *out, size_t size)
+{
+    return vr_text(out, size, "fps=%u\nconvert_us=%u\nencode_us=%u\ndropped=%u\n"
+                   "width=%u\nheight=%u\ncodec=%u\n", g_last_fps, g_last_convert, g_last_encode,
+                   g_last_dropped, g_width, g_height, g_codec);
+}
+
+/* ---- the game starts and ends VR ---- */
+
+static void stream_lend(void *address, size_t size)
+{
+    g_offer_size = size;
+    __atomic_store_n(&g_offer, address, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_suspended, 0, __ATOMIC_RELEASE);
+}
+
+static void stream_give_back(void)
+{
+    __atomic_store_n(&g_suspended, 1, __ATOMIC_RELEASE);
+    for (int i = 0; i < 2000 && __atomic_load_n(&g_running, __ATOMIC_ACQUIRE); i++) {
+        if (__atomic_load_n(&g_suspended, __ATOMIC_ACQUIRE) != 1)
+            return;
+        sceKernelUsleep(5000);
+    }
+    vr_log("  video: the memory of the game was not released in time\n");
+}
+
+static void stream_quiet(void)
+{
+    for (int i = 0; i < 100; i++) {
+        int busy = tv_busy();
+        for (uint32_t s = 0; s < SLOTS; s++)
+            busy |= __atomic_load_n(&g_slots[s].state, __ATOMIC_ACQUIRE) != SLOT_FREE;
+        if (!busy)
+            return;
+        sceKernelUsleep(1000);
+    }
+}
+
+/* ---- start and stop ---- */
+
+static void stream_stop(void)
+{
+    if (!__atomic_exchange_n(&g_running, 0, __ATOMIC_ACQ_REL))
+        return;
+    if (g_thread)
+        scePthreadJoin(g_thread, 0);
+    if (g_helper)
+        scePthreadJoin(g_helper, 0);
+    net_stop();
+}
+
+int module_start(size_t args, const void *argp)
+{
+    stream_api *api = argp && args == sizeof(void *) ? *(stream_api *const *)argp : 0;
+    vr_module_start("libOthervisorStream");
+    if (!api || api->version != STREAM_API_VERSION) {
+        vr_log("  not the version libSceHmd2 expects, nothing turned on\n");
+        return 0;
+    }
+    g_api = api;
+    const stream_config *c = api->config;
+    int uses_net = c->video || c->head || c->hands || c->sound != SOUND_TV;
+    if (uses_net && net_start())
+        return 0;
+    g_running = 1;
+    if (c->record || c->video) {
+        if (sceKernelCreateSema(&g_work, "othervisor-work", 1, 0, 1, 0) ||
+            sceKernelCreateSema(&g_work_done, "othervisor-done", 1, 0, 1, 0) ||
+            os_thread(&g_helper, helper_thread, "othervisor-color"))
+            g_helper = 0;
+        if (os_thread(&g_thread, video_thread, "othervisor-video")) {
+            g_running = 0;
+            return 0;
+        }
+        api->tv = tv_draw;
+        api->flip = stream_flip;
+        api->layer = stream_layer;
+        api->lend = stream_lend;
+        api->give_back = stream_give_back;
+        api->quiet = stream_quiet;
+    }
+    api->connected = net_connected;
+    api->tracker = pose_tracker;
+    api->locate = pose_locate;
+    api->hand = pad_hand;
+    api->rumble = net_rumble;
+    api->sound = sound_mix;
+    __atomic_store_n(&api->stop, stream_stop, __ATOMIC_RELEASE);
+    return 0;
+}
+
+int module_stop(size_t args, const void *argp)
+{
+    (void)args;
+    (void)argp;
+    stream_stop();
+    return 0;
+}
+
+int32_t vr_default_general(void)
+{
+    return -1;
+}

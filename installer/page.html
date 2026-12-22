@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1a20">
+<title>Othervisor</title>
+<style>
+@font-face { font-family: Onest; font-weight: 100 900; font-display: swap; src: url(/font) format("woff2"); }
+:root { /*COLORS*/ --ease: cubic-bezier(.16, 1, .3, 1); }
+* { box-sizing: border-box; }
+html { background: var(--night); color-scheme: dark; }
+body { margin: 0; color: var(--text); font: 400 1rem/1.5 Onest, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, p, ul, ol { margin: 0; padding: 0; }
+button, input, select { font: inherit; color: inherit; }
+button, select, label { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.hidden { display: none !important; }
+.wide { max-width: 720px; margin: 0 auto; padding: 0 24px; }
+
+.stage { background: radial-gradient(70% 90% at 50% 100%, rgba(235, 128, 84, .9) 0%, rgba(176, 104, 82, .6) 30%, rgba(98, 86, 88, .28) 60%, rgba(42, 71, 80, 0) 100%), linear-gradient(#0a1a21, #12303b 55%, #24454f); }
+.top { display: flex; align-items: center; justify-content: space-between; padding-top: 20px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 1.25rem; letter-spacing: -.02em; }
+.logo { width: 36px; height: 36px; }
+select { background: rgba(11, 26, 32, .55); border: 1px solid var(--strong); border-radius: 10px; padding: 8px 12px; }
+.hero { text-align: center; padding-top: 36px; padding-bottom: 44px; }
+.hero h1 { font-size: 2.25rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; text-wrap: balance; }
+.hero p { margin: 10px auto 0; max-width: 46ch; color: #dbe7e9; font-size: 1.0625rem; }
+
+main.wide { padding-top: 24px; padding-bottom: 56px; }
+.card { background: var(--area); border-radius: 18px; padding: 22px 24px; margin-bottom: 16px; }
+.head { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; }
+.number { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: var(--field); border: 1px solid var(--strong); font-weight: 700; }
+.card.done .number { background: var(--good); border-color: var(--good); color: var(--night); }
+.card.done .number::before { content: "✓"; }
+.card.done .number span { display: none; }
+.card h2 { font-size: 1.25rem; font-weight: 650; letter-spacing: -.01em; }
+.soft { color: var(--soft); }
+.small { font-size: .9375rem; }
+
+.button { border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 650; padding: 12px 20px; min-height: 48px; transition: background .18s, transform .18s var(--ease); }
+.button:hover { background: var(--accent-light); }
+.button:active { transform: scale(.97); }
+.button:disabled { background: var(--line); color: var(--soft); cursor: default; transform: none; }
+.button.outline { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--strong); }
+.button.outline:hover { background: var(--line); }
+.button.big { width: 100%; min-height: 60px; font-size: 1.1875rem; }
+.link { background: none; border: 0; padding: 6px; color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+input[type=text] { flex: 1 1 200px; min-width: 0; background: var(--field); border: 1px solid var(--strong); border-radius: 12px; padding: 12px 14px; min-height: 48px; }
+
+.consoles { display: grid; gap: 10px; margin-top: 14px; }
+.console { display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; background: var(--field); border: 2px solid var(--line); border-radius: 14px; padding: 14px 16px; width: 100%; }
+.console[aria-pressed=true] { border-color: var(--accent); }
+.console strong { font-weight: 650; }
+
+.checks { list-style: none; display: grid; gap: 6px; margin-top: 14px; }
+.checks li { display: flex; gap: 10px; align-items: baseline; }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--strong); }
+.dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.notice { margin-top: 14px; border-left: 4px solid var(--warn); background: var(--field); border-radius: 8px; padding: 12px 14px; }
+.notice.bad { border-color: var(--bad); }
+
+.spinner { display: inline-block; width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; vertical-align: -3px; margin-right: 10px; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+
+.bar { height: 8px; border-radius: 4px; background: var(--field); overflow: hidden; margin: 14px 0 8px; }
+.bar i { display: block; height: 100%; width: 4%; background: var(--accent); transition: width .6s var(--ease); }
+details { margin-top: 14px; }
+summary { cursor: pointer; color: var(--soft); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; background: var(--field); border-radius: 10px; padding: 12px; font-size: .8125rem; margin: 8px 0 0; }
+#result h2 { margin-top: 18px; }
+.next { margin: 14px 0 0 20px; display: grid; gap: 8px; }
+footer { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <header class="wide top">
+    <div class="brand"><!--LOGO-->Othervisor</div>
+    <select id="language" aria-label="Language"></select>
+  </header>
+  <div class="wide hero">
+    <h1 data-t="setup.title"></h1>
+    <p data-t="setup.subtitle"></p>
+  </div>
+</div>
+
+<main class="wide">
+  <section class="card" id="card-ps5">
+    <div class="head"><div class="number"><span>1</span></div><h2 data-t="setup.ps5"></h2></div>
+    <p class="soft" data-t="setup.ps5_help"></p>
+    <p id="searching" class="row"><span><i class="spinner"></i><span data-t="setup.searching"></span></span></p>
+    <p id="none" class="notice hidden" data-t="setup.none"></p>
+    <div id="consoles" class="consoles"></div>
+    <div class="row">
+      <input type="text" id="address" inputmode="decimal" autocomplete="off" spellcheck="false">
+      <button class="button outline" id="use" data-t="setup.use"></button>
+      <button class="button outline" id="again" data-t="setup.again"></button>
+    </div>
+    <ul class="checks" id="checks"></ul>
+    <p class="notice bad hidden" id="problem"></p>
+  </section>
+
+  <section class="card" id="card-quest">
+    <div class="head"><div class="number"><span>2</span></div><h2 data-t="setup.quest"></h2></div>
+    <p class="soft" data-t="setup.quest_help"></p>
+    <ul class="checks"><li><i class="dot" id="quest-dot"></i><span id="quest-text"></span></li></ul>
+  </section>
+
+  <section class="card" id="card-install">
+    <div class="head"><div class="number"><span>3</span></div><h2 data-t="setup.install"></h2></div>
+    <p class="soft" data-t="setup.install_help" id="install-help"></p>
+    <div class="row"><button class="button big" id="install" data-t="setup.button" disabled></button></div>
+    <p class="soft small" id="without-quest" data-t="setup.without_quest"></p>
+    <div id="progress" class="hidden">
+      <div class="bar"><i id="fill"></i></div>
+      <p><i class="spinner"></i><span id="step"></span></p>
+      <p class="soft small" data-t="setup.keep_on"></p>
+    </div>
+    <div id="result" class="hidden" role="status">
+      <h2 id="result-title"></h2>
+      <p id="result-text" class="soft"></p>
+      <ol id="next" class="next"></ol>
+      <div class="row">
+        <a class="button hidden" id="open-page" target="_blank" rel="noopener" data-t="setup.open_page" style="text-decoration:none;display:inline-flex;align-items:center"></a>
+        <button class="button outline hidden" id="quest-only" data-t="setup.quest_only"></button>
+      </div>
+    </div>
+    <details id="details" class="hidden"><summary data-t="setup.details"></summary><pre id="log"></pre></details>
+  </section>
+
+  <footer>
+    <button class="link" id="remove" data-t="setup.remove"></button>
+    <button class="link" id="close" data-t="setup.close"></button>
+  </footer>
+  <section class="card hidden" id="card-remove">
+    <h2 data-t="setup.remove"></h2>
+    <p class="soft" data-t="setup.remove_help"></p>
+    <p class="row"><label><input type="checkbox" id="remove-app"> <span data-t="setup.remove_app"></span></label></p>
+    <div class="row">
+      <button class="button" id="remove-yes" data-t="setup.remove_yes"></button>
+      <button class="button outline" id="remove-no" data-t="setup.cancel"></button>
+    </div>
+  </section>
+  <p class="notice bad hidden" id="gone" data-t="setup.gone"></p>
+</main>
+
+<script>
+"use strict";
+const token = location.hash.slice(1) || sessionStorage.getItem("setup") || "";
+sessionStorage.setItem("setup", token);
+history.replaceState(null, "", "/");
+const $ = id => document.getElementById(id);
+const show = (id, yes) => $(id).classList.toggle("hidden", !yes);
+let tables = {}, table = {}, chosen = "", check = null, state = null, searched = false;
+const t = (key, values = {}) => (table[key] || key).replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
+
+async function api(path, body) {
+  const answer = await fetch(path, {
+    method: body ? "POST" : "GET", headers: {"X-Setup": token}, body: body ? JSON.stringify(body) : undefined
+  });
+  if (!answer.ok) throw new Error(answer.status);
+  return answer.json();
+}
+
+function translate(code) {
+  table = tables[code];
+  document.documentElement.lang = code;
+  localStorage.setItem("language", code);
+  document.querySelectorAll("[data-t]").forEach(element => element.textContent = t(element.dataset.t));
+  $("address").placeholder = t("setup.address");
+  render();
+}
+
+function choose(host) {
+  chosen = host;
+  check = null;
+  render();
+  api("/api/check", {host}).then(answer => { if (answer.host === chosen) { check = answer; render(); } })
+    .catch(() => { if (host === chosen) { check = {host, ftp: false}; render(); } });
+}
+
+function line(kind, text) {
+  const item = document.createElement("li");
+  const dot = document.createElement("i");
+  dot.className = "dot " + kind;
+  const span = document.createElement("span");
+  span.textContent = text;
+  item.append(dot, span);
+  return item;
+}
+
+function render() {
+  if (!state) return;
+  const job = state.job, search = state.search, quest = state.quest;
+
+  show("searching", search.running);
+  show("none", search.done && !search.found.length && !chosen);
+  const hosts = [...search.found];
+  if (chosen && !hosts.includes(chosen)) hosts.push(chosen);
+  if (!chosen && search.done && search.found.length === 1) { choose(search.found[0]); return; }
+  $("consoles").replaceChildren(...hosts.map(host => {
+    const button = document.createElement("button");
+    button.className = "console";
+    button.setAttribute("aria-pressed", host === chosen);
+    const name = document.createElement("strong");
+    name.textContent = "PS5";
+    const address = document.createElement("span");
+    address.className = "soft";
+    address.textContent = host;
+    button.append(name, address);
+    button.onclick = () => choose(host);
+    return button;
+  }));
+
+  const checks = [];
+  if (chosen && !check) checks.push(line("", t("setup.checking")));
+  if (check) {
+    checks.push(line(check.ftp ? "good" : "bad", t(check.ftp ? "setup.ok.ftp" : "setup.no.ftp")));
+    if (check.ftp) {
+      checks.push(line(check.pldmgr ? "good" : "bad", t(check.pldmgr ? "setup.ok.pldmgr" : "setup.no.pldmgr")));
+      checks.push(line(check.shadowmount ? "good" : "bad", t(check.shadowmount ? "setup.ok.shadowmount" : "setup.no.shadowmount")));
+      if (check.installed) checks.push(line("warn", t("setup.already")));
+    }
+  }
+  $("checks").replaceChildren(...checks);
+  show("problem", check && check.foreign);
+  $("problem").textContent = t("setup.foreign");
+  const ready = Boolean(check && check.ftp && check.pldmgr && check.shadowmount && !check.foreign);
+  $("card-ps5").classList.toggle("done", ready);
+
+  $("quest-dot").className = "dot " + (quest === "ready" ? "good" : "warn");
+  $("quest-text").textContent = t("setup.quest." + quest);
+  $("card-quest").classList.toggle("done", quest === "ready");
+
+  const busy = job.running;
+  $("install").disabled = !ready || busy;
+  $("install").textContent = t(check && check.installed ? "setup.update" : "setup.button");
+  show("without-quest", ready && quest !== "ready" && !busy);
+  show("progress", busy);
+  const order = ["setup.step.old", "setup.step.libraries", "setup.step.service", "setup.step.autoload", "setup.step.start"];
+  if (busy) {
+    const at = order.indexOf(job.step);
+    $("fill").style.width = at < 0 ? "40%" : (12 + at * 20) + "%";
+    $("step").textContent = t(job.step || "setup.step.wait");
+  }
+
+  const finished = !busy && job.ok !== null;
+  show("result", finished);
+  const installed = finished && job.ok && job.action !== "uninstall";
+  show("install", !installed);
+  show("install-help", !installed && !busy);
+  $("card-install").classList.toggle("done", installed);
+  show("details", job.log.length > 0 || Boolean(job.error));
+  $("log").textContent = job.log.join("\n") + (job.error ? "\n" + job.error : "");
+  if (!finished) return;
+  const removed = job.action === "uninstall";
+  $("result-title").textContent = t(!job.ok ? "setup.failed" : removed ? "setup.removed" : "setup.done");
+  $("result-text").textContent = t(!job.ok ? "setup.failed_help" : removed ? "setup.removed_help" :
+    job.headset === "installed" ? "setup.done_help" : "setup.done_no_quest");
+  const steps = !job.ok || removed ? [] :
+    job.headset === "installed" ? ["setup.next.open", "setup.next.test", "setup.next.game"] :
+    ["setup.next.cable", "setup.next.open", "setup.next.game"];
+  $("next").replaceChildren(...steps.map(key => {
+    const item = document.createElement("li");
+    item.textContent = t(key);
+    return item;
+  }));
+  show("open-page", job.ok && !removed && Boolean(chosen));
+  $("open-page").href = "http://" + chosen + ":9780";
+  show("quest-only", !removed && job.headset !== "installed" && job.headset !== null);
+  $("quest-only").disabled = quest !== "ready";
+}
+
+let misses = 0;
+async function poll() {
+  try {
+    state = await api("/api/state");
+    misses = 0;
+    if (!searched) { searched = true; await api("/api/search", {}); state.search.running = true; }
+    render();
+  } catch (error) {
+    if (++misses > 2) show("gone", true);
+  }
+  setTimeout(poll, state && (state.job.running || state.search.running) ? 700 : 2500);
+}
+
+$("use").onclick = () => { const host = $("address").value.trim(); if (/^[A-Za-z0-9.-]+$/.test(host)) choose(host); };
+$("address").onkeydown = event => { if (event.key === "Enter") $("use").click(); };
+$("again").onclick = () => { chosen = ""; check = null; api("/api/search", {}); };
+$("install").onclick = () => api("/api/run", {action: "install", host: chosen});
+$("quest-only").onclick = () => api("/api/run", {action: "headset", host: chosen});
+$("remove").onclick = () => { show("card-remove", true); $("card-remove").scrollIntoView({behavior: "smooth"}); };
+$("remove-no").onclick = () => show("card-remove", false);
+$("remove-yes").onclick = () => {
+  if (!chosen) { $("card-ps5").scrollIntoView({behavior: "smooth"}); return; }
+  show("card-remove", false);
+  api("/api/run", {action: "uninstall", host: chosen, remove_app: $("remove-app").checked});
+  $("card-install").scrollIntoView({behavior: "smooth"});
+};
+$("close").onclick = () => api("/api/close", {}).then(() => { window.close(); show("gone", true); });
+$("language").onchange = event => translate(event.target.value);
+
+api("/api/texts").then(answer => {
+  tables = answer;
+  for (const [code, texts] of Object.entries(tables)) $("language").add(new Option(texts._name, code));
+  const wanted = localStorage.getItem("language") || navigator.language;
+  const code = tables[wanted] ? wanted : Object.keys(tables).find(c => c.slice(0, 2) === wanted.slice(0, 2)) || "en";
+  $("language").value = code;
+  translate(code);
+  poll();
+}).catch(() => { document.body.textContent = "Open the address shown in the installer window again."; });
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+# A tag vX.Y.Z builds, signs and publishes the release with its SHA256SUMS.txt; 0.x versions are marked as
+# pre-releases. This is the only workflow that reads the signing secrets; it never runs for pull requests.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: PS5 payload SDK, compiler, ffmpeg and Android NDK
+        run: bash tools/ci_setup.sh
+      - name: Tests
+        run: |
+          sudo apt-get install -y -qq ffmpeg
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bash tests/run.sh
+          python3 tests/installer.py
+          python3 tests/installer_ui.py
+          python3 tests/translations.py
+          python3 tools/privacy_scan.py
+      - name: PS5 libraries and service
+        run: |
+          python3 ps5/libraries/build.py
+          python3 ps5/service/build.py
+      - name: Headset app, signed with the release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.OTHERVISOR_KEYSTORE_BASE64 }}
+          OTHERVISOR_KEY_PASSWORD: ${{ secrets.OTHERVISOR_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$OTHERVISOR_KEY_PASSWORD" ]; then
+            echo "the signing secrets are not set: no release" >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          OTHERVISOR_KEY="$RUNNER_TEMP/release.keystore" python3 quest/build.py
+          rm -f "$RUNNER_TEMP/release.keystore"
+      - name: Package and SHA256SUMS
+        run: |
+          python3 tools/package.py --version "${GITHUB_REF_NAME#v}" --output release
+          python3 tools/privacy_scan.py release
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs release/Othervisor.apk
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$GITHUB_REF_NAME" in v0.*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" $pre --verify-tag \
+            --title "Othervisor ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md

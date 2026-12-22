@@ -1,0 +1,350 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * The VR picture on the TV, for who is watching: 16:9, straight, with an optional panel over it.
+ *
+ * The game's drawing thread only adds a dispatch to its own list (tv_draw). Memory and panels are the
+ * video thread's (tv_update), which never touches what the GPU may still be reading. Without memory,
+ * or with tv=0, hooks.c copies the blocks of the left eye as it always did. */
+#include "stream.h"
+#include "stream_font.h"
+
+typedef uint32_t uint;
+typedef uint64_t ulong;
+typedef uint8_t uchar;
+#define GLOBAL
+#include "stream_tv.h"
+
+#define IN_FLIGHT 4u  /* pictures the GPU may have pending */
+#define TABLES (IN_FLIGHT + 1) /* the GPU makes one for each picture */
+#define SHEETS 2u     /* one on the TV, one being drawn */
+#define SHEET_PIXELS (1700u * 112u)
+#define REFRESH_US 1000000u
+
+typedef struct {
+    gpu_marks marks;
+    uint8_t reserved[256 - sizeof(gpu_marks)];
+    struct {
+        tv_args args;
+        uint8_t reserved[256 - sizeof(tv_args)];
+        uint8_t lens[LENS_ARGS];
+    } job[IN_FLIGHT];
+    uint32_t columns[TABLES][TV_WIDTH * TV_STEP], rows[TABLES][TV_HEIGHT * TV_STEP];
+    uint32_t sheet[SHEETS][SHEET_PIXELS];
+} tv_shared;
+_Static_assert(sizeof(tv_args) <= 256, "tv_args");
+
+static os_memory g_memory;
+static gpu_program g_program, g_lens;
+static int g_on;             /* the drawing thread may use the memory */
+static uint32_t g_sequence;  /* of the last picture given to the GPU */
+static image_layout g_layout; /* what g_table was made for */
+static uint32_t g_table, g_table_used[TABLES], g_sheet_used[SHEETS];
+static tv_panel g_panels[SHEETS][TV_PANELS];
+static uint32_t g_sheet;
+static int g_lost; /* the GPU never gave it back: the memory stays */
+
+/* ---- panels ---- */
+
+enum { INK = 0x0B1A20, CORAL = 0xFF946A, WHITE = 0xF4F7F8, SOFT = 0x9DB2BA, LOW = 0xFF6B5E, GOOD = 0x5FD39B };
+#define SHEET_HEIGHT 96
+#define EDGE 44
+#define GAP 40
+#define SLANT 64 /* the cut corner */
+
+typedef struct {
+    uint32_t *pixels;
+    int width, height;
+} sheet;
+
+/* colour over what is there, both already multiplied by their opacity */
+static void blend(sheet *s, int x, int y, uint32_t colour, uint32_t opacity)
+{
+    if (x < 0 || y < 0 || x >= s->width || y >= s->height || !opacity)
+        return;
+    uint32_t *to = &s->pixels[y * s->width + x], old = *to, out = 0, left = 255 - opacity;
+    for (uint32_t shift = 0; shift < 32; shift += 8) {
+        uint32_t part = shift == 24 ? 255 : colour >> shift & 255;
+        out |= ((old >> shift & 255) * left + part * opacity + 127) / 255 << shift;
+    }
+    *to = out;
+}
+
+static uint32_t cover(const uint8_t *data, uint32_t at)
+{
+    return (data[at >> 1] >> (at & 1) * 4 & 15) * 17;
+}
+
+static const font_letter *letter_of(char c)
+{
+    for (size_t i = 0; i < sizeof(font_letters) / sizeof(*font_letters); i++)
+        if (font_letters[i].letter == c)
+            return &font_letters[i];
+    return 0;
+}
+
+/* Returns where the pen stops; without pixels it only measures. */
+static int write_text(sheet *s, int x, int base, const char *text, uint32_t colour)
+{
+    for (; *text; text++) {
+        const font_letter *l = letter_of(*text);
+        if (!l)
+            continue;
+        for (uint32_t i = 0; s->pixels && i < (uint32_t)l->width * l->height; i++)
+            blend(s, x + l->left + (int)(i % l->width), base + l->top + (int)(i / l->width), colour,
+                  cover(font_data + l->at, i));
+        x += l->advance;
+    }
+    return x;
+}
+
+static void box(sheet *s, int x, int y, int width, int height, uint32_t colour)
+{
+    for (int row = 0; s->pixels && row < height; row++)
+        for (int column = 0; column < width; column++)
+            blend(s, x + column, y + row, colour, 255);
+}
+
+static int write_mark(sheet *s, int x)
+{
+    int top = (SHEET_HEIGHT - FONT_MARK) / 2;
+    for (uint32_t i = 0; s->pixels && i < FONT_MARK * FONT_MARK; i++) {
+        int column = x + (int)(i % FONT_MARK), row = top + (int)(i / FONT_MARK);
+        blend(s, column, row, INK, cover(font_mark_square, i));
+        blend(s, column, row, WHITE, cover(font_mark_visor, i));
+        blend(s, column, row, CORAL, cover(font_mark_sun, i));
+    }
+    return write_text(s, x + FONT_MARK + 18, 62, "Othervisor", WHITE);
+}
+
+static int write_value(sheet *s, int x, uint32_t value, const char *unit, uint32_t colour)
+{
+    char text[16];
+    vr_text(text, sizeof(text), "%u", value);
+    return write_text(s, write_text(s, x, 62, text, colour) + 10, 62, unit, SOFT);
+}
+
+static int write_facts(sheet *s, int x, const tv_facts *f)
+{
+    /* Connection: a dot, green when nothing is getting lost. */
+    for (int i = 0; s->pixels && i < 24 * 24; i++) {
+        int dx = i % 24 * 2 - 23, dy = i / 24 * 2 - 23, far = 23 * 23 - dx * dx - dy * dy;
+        blend(s, x + i % 24, 36 + i / 24, !f->connected ? SOFT : f->losing ? LOW : GOOD,
+              far <= 0 ? 0 : far > 92 ? 255 : (uint32_t)far * 255 / 92);
+    }
+    x = write_value(s, x + 24 + 20, f->fps, "fps", WHITE);
+    if (!f->connected)
+        return x;
+    if (f->delay_us)
+        x = write_value(s, x + GAP, (f->delay_us + 500) / 1000, "ms", WHITE);
+    x = write_value(s, x + GAP, (f->kbits + 500) / 1000, "Mbit/s", WHITE);
+    if (f->battery > 100)
+        return x;
+    uint32_t colour = f->hot ? LOW : f->charging ? GOOD : f->battery < 20 ? LOW : WHITE;
+    x += GAP;
+    box(s, x, 34, 48, 28, SOFT);
+    box(s, x + 3, 37, 42, 22, INK);
+    box(s, x + 6, 40, (int)(36 * f->battery / 100), 16, colour);
+    box(s, x + 48, 42, 5, 12, SOFT);
+    return write_value(s, x + 53 + 14, f->battery, "%", colour);
+}
+
+/* Smooth edge: how much of a pixel is inside, from its distance to the edge in half pixels. */
+static uint32_t inside(int distance)
+{
+    return distance >= 2 ? 255 : distance <= 0 ? 0 : (uint32_t)distance * 127;
+}
+
+static void background(sheet *s, int shape, uint32_t opacity)
+{
+    enum { TOP_LEFT, BOTTOM_RIGHT, BAR };
+    int w = s->width, h = s->height, radius = h / 2;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint32_t part = 255;
+            if (shape == TOP_LEFT) {
+                part = inside((w - x + h - y - SLANT) * 2);
+            } else if (shape == BOTTOM_RIGHT) {
+                part = inside((x + y + 1 - SLANT) * 2);
+            } else if (x < radius || x >= w - radius) {
+                int dx = x < radius ? radius * 2 - 1 - x * 2 : x * 2 + 1 - (w - radius) * 2;
+                int dy = y * 2 + 1 - radius * 2, r = radius * 2, far = r * r - dx * dx - dy * dy;
+                part = far <= 0 ? 0 : far >= r * 4 ? 255 : (uint32_t)far * 255 / (uint32_t)(r * 4);
+            }
+            blend(s, x, y, INK, part * opacity / 255);
+        }
+}
+
+/* Fills the panels of one of the options and returns how many pixels they took, 0 when they do not fit. */
+uint32_t tv_panels(int info, const tv_facts *facts, uint32_t *pixels, uint32_t capacity,
+                   tv_panel panel[TV_PANELS])
+{
+    sheet nothing = {0, 0, SHEET_HEIGHT};
+    int mark = write_mark(&nothing, 0), values = write_facts(&nothing, 0, facts);
+    memset(panel, 0, sizeof(*panel) * TV_PANELS);
+    if (info == AVR_TV_DOCK - AVR_TV_CLEAN) {
+        sheet bar = {pixels, EDGE + mark + GAP + 3 + GAP + values + EDGE, SHEET_HEIGHT};
+        if ((uint32_t)(bar.width * bar.height) > capacity)
+            return 0;
+        memset(pixels, 0, (size_t)(bar.width * bar.height) * 4);
+        background(&bar, 2, 166);
+        int x = write_mark(&bar, EDGE) + GAP;
+        box(&bar, x, 30, 3, 36, SOFT);
+        write_facts(&bar, x + 3 + GAP, facts);
+        panel[0] = (tv_panel){(TV_WIDTH - (uint32_t)bar.width) / 2, TV_HEIGHT - SHEET_HEIGHT - 80,
+                              (uint32_t)bar.width, SHEET_HEIGHT, (uint64_t)pixels};
+        return (uint32_t)(bar.width * bar.height);
+    }
+    sheet left = {pixels, EDGE + mark + SLANT + 24, SHEET_HEIGHT};
+    sheet right = {pixels + left.width * left.height, SLANT + 24 + values + EDGE, SHEET_HEIGHT};
+    uint32_t total = (uint32_t)((left.width + right.width) * SHEET_HEIGHT);
+    if (total > capacity)
+        return 0;
+    memset(pixels, 0, (size_t)total * 4);
+    background(&left, 0, 235);
+    write_mark(&left, EDGE);
+    background(&right, 1, 235);
+    write_facts(&right, SLANT + 24, facts);
+    panel[0] = (tv_panel){0, 0, (uint32_t)left.width, SHEET_HEIGHT, (uint64_t)left.pixels};
+    panel[1] = (tv_panel){TV_WIDTH - (uint32_t)right.width, TV_HEIGHT - SHEET_HEIGHT,
+                          (uint32_t)right.width, SHEET_HEIGHT, (uint64_t)right.pixels};
+    return total;
+}
+
+/* ---- video thread ---- */
+
+/* 0 = the blocks as the game drew them; otherwise 1 + what goes over the picture. */
+static int mode_of(const avr_device *headset)
+{
+    if (headset->tv >= AVR_TV_CLEAN && headset->tv <= AVR_TV_DOCK)
+        return headset->tv - AVR_TV_CLEAN + 1;
+    return CONFIG->tv ? CONFIG->tv_info + 1 : 0;
+}
+
+static int done(uint32_t sequence)
+{
+    const tv_shared *shared = g_memory.address;
+    return (int32_t)(shared->marks.done - sequence) >= 0;
+}
+
+void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
+{
+    static uint64_t last, refused;
+    static int shown;
+    avr_device headset;
+    tv_facts facts = {.fps = fps, .kbits = kbits};
+    facts.connected = net_headset(&headset, &facts.delay_us);
+    int mode = g_lost ? 0 : mode_of(&headset);
+    if (mode == shown && now - last < REFRESH_US)
+        return;
+    if (!mode) {
+        __atomic_store_n(&g_on, 0, __ATOMIC_RELEASE);
+        shown = 0;
+        last = now;
+        return;
+    }
+    if (!g_memory.address) {
+        if (refused && now - refused < 10000000)
+            return;
+        size_t code = (gpu_code_size(GPU_TV) + 255) & ~255ull;
+        if (os_memory_get(&g_memory, sizeof(tv_shared) + code + gpu_code_size(GPU_LENS) + 512)) {
+            refused = now;
+            return;
+        }
+        uint64_t end = ((uint64_t)g_memory.address + sizeof(tv_shared) + 255) & ~255ull;
+        g_program = gpu_place(GPU_TV, (void *)end);
+        g_lens = gpu_place(GPU_LENS, (void *)(end + code));
+        g_sequence = 0;
+        g_layout.columns = 0;
+        memset(g_table_used, 0, sizeof(g_table_used));
+        memset(g_sheet_used, 0, sizeof(g_sheet_used));
+        memset(g_panels, 0, sizeof(g_panels));
+        vr_log("  TV: 16:9 ready, %u KiB\n", (uint32_t)(g_memory.size >> 10));
+    }
+    uint32_t next = !g_sheet;
+    if (!done(__atomic_load_n(&g_sheet_used[next], __ATOMIC_ACQUIRE)))
+        return;
+    tv_shared *shared = g_memory.address;
+    facts.battery = headset.battery;
+    facts.charging = headset.charging;
+    facts.hot = headset.thermal >= 2 && headset.thermal < 8;
+    facts.losing = net_losing();
+    memset(g_panels[next], 0, sizeof(g_panels[next]));
+    if (mode > 1)
+        tv_panels(mode - 1, &facts, shared->sheet[next], SHEET_PIXELS, g_panels[next]);
+    __atomic_store_n(&g_sheet, next, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_on, 1, __ATOMIC_RELEASE);
+    shown = mode;
+    last = now;
+}
+
+int tv_busy(void)
+{
+    return g_memory.address && !done(__atomic_load_n(&g_sequence, __ATOMIC_ACQUIRE));
+}
+
+void tv_release(void)
+{
+    if (!g_memory.address || g_lost)
+        return;
+    __atomic_store_n(&g_on, 0, __ATOMIC_RELEASE);
+    sceKernelUsleep(50000); /* a tv_draw that had already looked finishes */
+    for (int i = 0; i < 300 && tv_busy(); i++)
+        sceKernelUsleep(10000);
+    if (tv_busy()) {
+        vr_log("  TV: the GPU still uses the memory; off until the game closes\n");
+        g_lost = 1;
+        return;
+    }
+    os_memory_free(&g_memory);
+}
+
+/* ---- the game's drawing thread ---- */
+
+int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target)
+{
+    if (!dcb || !__atomic_load_n(&g_on, __ATOMIC_ACQUIRE))
+        return 0;
+    image_job format;
+    image_layout layout;
+    if (!image_format(image, &format))
+        return 0;
+    stream_layout(&layout, flip_arg, image);
+    if (layout.layout != AVR_STEREO)
+        return 0;
+    tv_shared *shared = g_memory.address;
+    if (g_sequence - shared->marks.done >= IN_FLIGHT)
+        return -1;
+    uint32_t sequence = g_sequence + 1, sheet = __atomic_load_n(&g_sheet, __ATOMIC_ACQUIRE), count = 0;
+    gpu_work work[2];
+    int by_gpu = CONFIG->gpu_lens && layout.view[0].curved;
+    if (by_gpu || memcmp(&layout, &g_layout, LAYOUT_BYTES)) {
+        uint32_t next = (g_table + 1) % TABLES;
+        if (!done(g_table_used[next]))
+            return -1;
+        if (by_gpu) {
+            void *lens = shared->job[sequence % IN_FLIGHT].lens;
+            uint32_t groups = image_tv_lens_args(&layout, TV_WIDTH, TV_HEIGHT, TV_COLUMNS,
+                                                 (uint64_t)shared->columns[next], (uint64_t)shared->rows[next], lens);
+            work[count++] = (gpu_work){&g_lens, lens, 64, groups};
+        } else {
+            image_tv_tables(&layout, TV_WIDTH, TV_HEIGHT, TV_COLUMNS, shared->columns[next], shared->rows[next]);
+        }
+        g_table = next;
+        g_layout = layout;
+        g_layout.columns = by_gpu ? 0 : layout.columns; /* 0 = only for this picture */
+    }
+    tv_args *args = &shared->job[sequence % IN_FLIGHT].args;
+    *args = (tv_args){
+        .columns = (uint64_t)shared->columns[g_table], .rows = (uint64_t)shared->rows[g_table],
+        .source = image->base, .target = target, .red = format.red, .green = format.green,
+        .blue = format.blue, .mask = format.mask, .width = TV_WIDTH, .height = TV_HEIGHT,
+    };
+    memcpy(args->panel, g_panels[sheet], sizeof(args->panel));
+    work[count++] = (gpu_work){&g_program, args, TV_WIDTH / 8, TV_HEIGHT / 8};
+    if (!gpu_run(dcb, &shared->marks, sequence, work, count))
+        return -1;
+    g_table_used[g_table] = sequence;
+    __atomic_store_n(&g_sheet_used[sheet], sequence, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_sequence, sequence, __ATOMIC_RELEASE);
+    return 1;
+}

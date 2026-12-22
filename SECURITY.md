@@ -1,0 +1,22 @@
+# Security
+
+[Português](SECURITY.pt-BR.md)
+
+Othervisor is meant for **your own home network**.
+
+- The web page of the console (port 9780) has **no password**. Anyone on the same network can change settings,
+  allow a headset and read the logs. It refuses requests addressed by a name other than an IP address or
+  `localhost`, and changes must carry its own header, so that a web page on the internet cannot use it through
+  your browser.
+- The stream between console and headset is **not encrypted**. Someone on the network can watch it, and can try
+  to send inputs.
+- The list of allowed headsets prevents accidents, not an attacker on your network.
+- It runs on a modified console, inside games, with the rights that implies. There is no guarantee that it will
+  not crash a game or the console.
+
+Do not expose these ports to the internet and do not use it on public or shared networks.
+
+## Reporting a problem
+
+Use GitHub's private vulnerability report (the **Security** tab of the repository). If that is not available,
+open an issue that says only that you have a security problem to report, without the details.

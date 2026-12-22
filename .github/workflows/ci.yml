@@ -1,0 +1,61 @@
+# Tests and builds on every push and pull request. It has no access to any secret: the app it builds is
+# signed with a throwaway key made on the runner.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Tests, translations and privacy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the compiler and ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18 llvm-18 lld-18 ffmpeg
+      - name: Tests on the PC
+        run: |
+          # the network tests use a network namespace of their own
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bash tests/run.sh
+      - name: Installer against a fake console
+        run: python3 tests/installer.py
+      - name: Installer window
+        run: python3 tests/installer_ui.py
+      - name: Translations
+        run: python3 tests/translations.py
+      - name: Privacy scan of the repository
+        run: python3 tools/privacy_scan.py
+
+  build:
+    name: PS5 and headset builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: PS5 payload SDK, compiler and Android NDK
+        run: bash tools/ci_setup.sh
+      - name: PS5 libraries
+        run: python3 ps5/libraries/build.py
+      - name: PS5 service
+        run: python3 ps5/service/build.py
+      - name: Headset app
+        run: python3 quest/build.py
+      - name: Privacy scan of what was built
+        run: python3 tools/privacy_scan.py dist

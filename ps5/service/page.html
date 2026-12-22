@@ -1,0 +1,674 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1a20">
+<title>Othervisor</title>
+<link rel="icon" href="data:image/svg+xml,LOGO_URL">
+<style>
+/* The PS5 browser is old: no oklch, no :has, no nesting. */
+@font-face { font-family: Onest; font-weight: 100 900; font-display: block; src: url(data:font/woff2;base64,FONT_BASE64) format("woff2"); }
+:root { /*COLORS*/ --ease: cubic-bezier(.16, 1, .3, 1); }
+* { box-sizing: border-box; }
+html { background: var(--night); color-scheme: dark; scrollbar-color: var(--strong) var(--night); -webkit-text-size-adjust: 100%; }
+body { margin: 0; color: var(--text); font: 400 1rem/1.5 Onest, "SST", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+::selection { background: var(--accent); color: var(--on-accent); }
+h1, h2, p { margin: 0; }
+h2 { font-size: 1.375rem; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; }
+button, input, select { font: inherit; color: inherit; }
+button, select, summary, label.switch { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
+.hidden { display: none !important; }
+.soft { color: var(--soft); }
+.reader-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.wide { max-width: 1120px; margin: 0 auto; padding: 0 32px; }
+
+/* top and stage: the same twilight as the headset app, the sun in the middle and the blue on the sides */
+.stage { background: radial-gradient(62% 62% at 50% 100%, rgba(235, 128, 84, .92) 0%, rgba(176, 104, 82, .62) 28%, rgba(98, 86, 88, .3) 58%, rgba(42, 71, 80, 0) 100%), linear-gradient(#0a1a21, #12303b 55%, #24454f); position: relative; margin-bottom: 40px; }
+.stage::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 88px; background: radial-gradient(50% 100% at 50% 0, rgba(122, 78, 62, .55), rgba(11, 26, 32, 0)); pointer-events: none; }
+main { position: relative; z-index: 1; }
+.top { display: flex; align-items: center; justify-content: space-between; padding-top: 24px; padding-bottom: 24px; }
+.brand { display: flex; align-items: center; font-weight: 700; font-size: 1.25rem; letter-spacing: -.02em; }
+.brand svg { width: 36px; height: 36px; margin-right: 12px; }
+.scene { display: grid; grid-template-columns: 208px minmax(120px, 1fr) 208px; align-items: center; padding-top: 16px; position: relative; z-index: 1; }
+.end { text-align: center; min-width: 0; }
+.end strong { display: block; margin-top: 14px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.3; }
+.cover, .device { width: 152px; height: 152px; margin: 0 auto; border-radius: 22px; display: grid; place-items: center; }
+.cover { background: #0a171d; overflow: hidden; box-shadow: 0 18px 40px -12px rgba(0, 0, 0, .6); }
+.cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cover svg { width: 76px; color: var(--soft); }
+.device svg { width: 152px; color: var(--soft); transition: color .4s var(--ease); }
+.wire { position: relative; height: 152px; margin-bottom: 38px; }
+.wire svg { position: absolute; left: 0; top: 50%; width: 100%; height: 8px; margin-top: -4px; overflow: visible; }
+.wire line { stroke: var(--strong); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 1 14; }
+.wire b { position: absolute; left: 0; right: 0; top: calc(50% - 62px); text-align: center; font-size: 2rem; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.wire span { position: absolute; left: 0; right: 0; top: calc(50% + 16px); text-align: center; color: #cfdfe2; }
+.live .device svg { color: var(--text); }
+.live .wire line { stroke: var(--text); animation: flow 1s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -30; } }
+.phrase { position: relative; z-index: 1; text-align: center; padding-top: 28px; padding-bottom: 64px; }
+.phrase h1 { font-size: 2.25rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; }
+.phrase p { margin: 10px auto 0; max-width: 58ch; color: #dbe7e9; font-size: 1.0625rem; }
+
+/* measures */
+.measures { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); margin-bottom: 40px; }
+.measures div { padding: 4px 0 22px; }
+.measures dt { color: var(--soft); font-size: .9375rem; }
+.measures dd { margin: 2px 0 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* a headset asking to connect */
+.request { display: grid; grid-template-columns: 1fr auto; grid-column-gap: 24px; align-items: center; background: var(--accent); color: var(--on-accent); border-radius: 16px; padding: 20px 24px; margin-bottom: 40px; }
+.request strong { font-size: 1.1875rem; font-weight: 650; }
+.request .button { background: var(--on-accent); color: #fff; }
+.request .button:hover { background: #46200f; }
+.request .button.plain { background: transparent; color: var(--on-accent); }
+.request .button.plain:hover { background: rgba(43, 16, 5, .14); }
+.request :focus-visible { outline-color: var(--on-accent); }
+
+/* body */
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) 304px; grid-column-gap: 64px; padding-bottom: 140px; }
+.heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.scope { display: flex; align-items: center; min-width: 0; }
+.scope label { color: var(--soft); margin-right: 12px; white-space: nowrap; }
+.item { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-column-gap: 28px; align-items: center; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.item .name { font-weight: 550; }
+.item .help { color: var(--soft); font-size: .9375rem; line-height: 1.45; max-width: 52ch; }
+.item .own { color: var(--accent-light); font-size: .9375rem; }
+.item .own button { background: none; border: 0; padding: 2px 6px; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.item.idle .name, .item.idle .help { color: var(--faint); }
+.main { background: var(--area); border-radius: 16px; border-bottom: 0; padding: 22px 24px; margin: 18px 0 6px; }
+.main .name { font-size: 1.1875rem; font-weight: 650; }
+
+/* widgets */
+.button { border: 0; border-radius: 12px; background: var(--accent); color: var(--on-accent); font-weight: 650; padding: 12px 20px; min-height: 48px; transition: background .18s, transform .18s var(--ease); }
+.button:hover { background: var(--accent-light); }
+.button:active { transform: scale(.97); }
+.button:disabled { background: var(--line); color: var(--soft); cursor: default; transform: none; }
+.button.plain { background: transparent; color: var(--text); }
+.button.plain:hover { background: var(--line); }
+.button.outline { background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--strong); }
+.button.outline:hover { background: var(--area); }
+.button.danger { color: var(--bad); }
+select, input[type=text] { background: var(--field); border: 1px solid var(--strong); border-radius: 12px; min-height: 48px; padding: 0 16px; max-width: 100%; }
+select { -webkit-appearance: none; appearance: none; padding-right: 42px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' fill='none' stroke='%23a3bcc2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.500l5 5 5-5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 16px center; }
+select:hover, input[type=text]:hover { border-color: var(--soft); }
+option { background: var(--area); }
+input[type=text] { width: 176px; caret-color: var(--accent); }
+input::placeholder { color: var(--soft); }
+:disabled { cursor: default; }
+select:disabled, input:disabled { opacity: .5; }
+.switch { position: relative; display: block; width: 60px; height: 34px; }
+.switch input { position: absolute; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.switch span { position: absolute; top: 0; right: 0; bottom: 0; left: 0; border-radius: 17px; background: var(--line); box-shadow: inset 0 0 0 1px var(--strong); transition: background .2s; pointer-events: none; }
+.switch span::after { content: ""; position: absolute; left: 5px; top: 5px; width: 24px; height: 24px; border-radius: 50%; background: var(--soft); transition: transform .28s var(--ease), background .2s; }
+.switch input:checked + span { background: var(--accent); box-shadow: none; }
+.switch input:checked + span::after { transform: translateX(26px); background: var(--on-accent); }
+.switch input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 3px; }
+.switch input:disabled + span { opacity: .45; }
+.choices { display: flex; background: var(--field); border-radius: 12px; box-shadow: inset 0 0 0 1px var(--strong); padding: 4px; }
+.choices label { position: relative; cursor: pointer; }
+.choices input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; left: 0; cursor: inherit; }
+.choices span { display: block; padding: 7px 16px; border-radius: 9px; color: var(--soft); transition: background .18s, color .18s; }
+.choices label:hover span { color: var(--text); }
+.choices input:checked + span { background: var(--text); color: var(--night); font-weight: 600; }
+.choices input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+.range { display: grid; grid-template-columns: 168px 92px; align-items: center; }
+.range output { text-align: right; font-variant-numeric: tabular-nums; }
+input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 34px; background: transparent; margin: 0; cursor: pointer; }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--strong); }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: var(--strong); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 50%; border: 0; background: var(--accent); }
+input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; border: 0; background: var(--accent); }
+
+details > summary { list-style: none; display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 22px 0; border-bottom: 1px solid var(--line); }
+details > summary::-webkit-details-marker { display: none; }
+details > summary svg { width: 20px; color: var(--soft); transition: transform .25s var(--ease); }
+details[open] > summary svg { transform: rotate(180deg); }
+summary b { display: block; font-weight: 600; font-size: 1.125rem; }
+
+/* side */
+.side section { margin-bottom: 44px; }
+.side h2 { font-size: 1.1875rem; margin-bottom: 6px; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.list b { font-weight: 550; display: block; overflow-wrap: anywhere; }
+.list .button { padding: 8px 12px; font-weight: 550; }
+.present { color: var(--good); }
+.side .button.outline, #test { margin-top: 14px; }
+#test:disabled { opacity: .55; }
+#test-phrase { margin-top: 12px; }
+.test li { padding: 10px 0 10px 22px; position: relative; }
+.test li::before { content: ""; position: absolute; left: 2px; top: 18px; width: 9px; height: 9px; border-radius: 50%; background: var(--good); }
+.test li.warn::before { background: var(--accent); }
+.test li.bad::before { background: var(--bad); }
+
+.log { grid-column: 1 / -1; margin-top: 8px; }
+.log pre { margin: 16px 0 0; background: #081419; border-radius: 12px; padding: 18px 20px; height: 380px; overflow: auto; font: 400 .8125rem/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; color: #c6d8dc; white-space: pre-wrap; overflow-wrap: anywhere; }
+.log-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 20px; }
+
+/* save */
+.save { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: #17323c; border-top: 1px solid var(--strong); visibility: hidden; transform: translateY(100%); transition: transform .32s var(--ease), visibility 0s .32s; }
+.save.visible { visibility: visible; transform: none; transition: transform .32s var(--ease); }
+.save .wide { display: flex; align-items: center; padding-top: 14px; padding-bottom: 14px; }
+.save p { flex: 1; font-weight: 550; }
+.save .button { margin-left: 8px; }
+.offline { background: var(--bad); color: #35090a; text-align: center; padding: 12px 24px; font-weight: 600; }
+
+/* PS5 on a TV: seen from afar, everything larger */
+@media (min-width: 1700px) { html { font-size: 22px; } .wide { max-width: 1540px; } .scene { grid-template-columns: 260px 1fr 260px; } .columns { grid-template-columns: minmax(0, 1fr) 420px; } }
+@media (max-width: 900px) { .columns { grid-template-columns: minmax(0, 1fr); } .side { margin-top: 48px; } }
+@media (max-width: 640px) {
+  .wide { padding-left: 20px; padding-right: 20px; }
+  .top { padding-top: 16px; padding-bottom: 12px; }
+  .scene { grid-template-columns: 104px minmax(0, 1fr) 104px; }
+  .cover, .device, .wire { width: 88px; height: 88px; border-radius: 16px; }
+  .wire { width: auto; margin-bottom: 54px; }
+  .cover svg { width: 46px; } .device svg { width: 88px; }
+  .wire b { font-size: 1.375rem; top: calc(50% - 46px); } .wire span { font-size: .875rem; }
+  .end strong { font-size: .9375rem; }
+  .phrase h1 { font-size: 1.75rem; } .phrase { padding-bottom: 48px; }
+  .measures { grid-template-columns: 1fr 1fr; }
+  .heading { display: block; } .scope { margin: 12px 0 8px; } .scope select { flex: 1; width: 100%; min-width: 0; }
+  .item.large { grid-template-columns: minmax(0, 1fr); } .item.large > :last-child { margin-top: 12px; }
+  .range { grid-template-columns: 1fr 92px; } .choices label { flex: 1; text-align: center; }
+  .item.large select, .item.large input[type=text] { width: 100%; }
+  .request { grid-template-columns: 1fr; } .request > div:last-child { margin-top: 16px; }
+  .save .wide { flex-wrap: wrap; } .save p { flex-basis: 100%; margin-bottom: 8px; } .save .button { flex: 1; margin: 0 4px; }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="offline hidden" id="offline" role="alert"></div>
+<div class="stage" id="stage">
+  <header class="top wide">
+    <div class="brand"><!--LOGO-->Othervisor</div>
+    <div><label class="reader-only" for="language" data-t="language"></label><select id="language"></select></div>
+  </header>
+  <div class="scene wide">
+    <div class="end">
+      <div class="cover" id="cover"></div>
+      <strong id="game-name"></strong>
+    </div>
+    <div class="wire" aria-hidden="true">
+      <b id="wire-value"></b>
+      <svg preserveAspectRatio="none"><line x1="24" y1="4" x2="100%" y2="4" transform="scale(1)"/></svg>
+      <span id="wire-name"></span>
+    </div>
+    <div class="end">
+      <div class="device">
+        <svg viewBox="0 0 152 152" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+          <path d="M36 52h80a16 16 0 0 1 16 16v22a16 16 0 0 1-16 16H98c-5 0-8-2-11-6l-3-4a10 10 0 0 0-16 0l-3 4c-3 4-6 6-11 6H36a16 16 0 0 1-16-16V68a16 16 0 0 1 16-16z"/>
+          <path d="M40 52c4-14 18-22 36-22s32 8 36 22"/><circle cx="52" cy="78" r="9"/><circle cx="100" cy="78" r="9"/>
+        </svg>
+      </div>
+      <strong id="headset-name"></strong>
+    </div>
+  </div>
+  <div class="phrase wide" aria-live="polite"><h1 id="phrase"></h1><p id="phrase-text"></p></div>
+</div>
+
+<main class="wide">
+  <div id="requests"></div>
+  <dl class="measures hidden" id="measures"></dl>
+  <div class="columns">
+    <section>
+      <div class="heading">
+        <h2 data-t="settings"></h2>
+        <div class="scope"><label for="scope" data-t="applies_to"></label><select id="scope"></select></div>
+      </div>
+      <p class="soft" id="scope-help"></p>
+      <div id="basic"></div>
+      <details id="advanced">
+        <summary><span><b data-t="advanced"></b><span class="soft" data-t="advanced_text"></span></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l6 6 6-6"/></svg></summary>
+        <div id="fine"></div>
+      </details>
+    </section>
+    <div class="side">
+      <section>
+        <h2 data-t="test.button"></h2><p class="soft" data-t="test.d"></p>
+        <button class="button" id="test" data-t="test.button"></button>
+        <p class="soft" id="test-phrase" role="status"></p><ul class="list test" id="test-lines"></ul>
+      </section>
+      <section><h2 data-t="headsets"></h2><div id="headset-list"></div></section>
+      <section>
+        <h2 data-t="shortcut"></h2><p class="soft" data-t="shortcut.d"></p>
+        <button class="button outline" id="shortcut"></button><p id="shortcut-error" role="alert"></p>
+      </section>
+    </div>
+    <details class="log" id="log">
+      <summary><span><b data-t="log"></b><span class="soft" data-t="log.d"></span></span><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l6 6 6-6"/></svg></summary>
+      <div class="log-bar">
+        <div><label class="reader-only" for="which-log" data-t="log"></label><select id="which-log">
+          <option value="libOthervisorStream" data-t="log.stream"></option>
+          <option value="libSceHmd2" data-t="log.game"></option>
+          <option value="libSceVrTracker2" data-t="log.position"></option>
+        </select></div>
+        <button class="button outline" id="read-log" data-t="log.refresh"></button>
+      </div>
+      <pre id="log-text" tabindex="0"></pre>
+    </details>
+  </div>
+</main>
+<div class="save" id="save-bar"><div class="wide">
+  <p id="save-text" role="status"></p>
+  <button class="button plain" id="discard" data-t="discard"></button><button class="button" id="save" data-t="save"></button>
+</div></div>
+
+<script>
+(function () {
+"use strict";
+var LANGUAGES = /*LANGUAGES*/;
+var $ = function (id) { return document.getElementById(id); };
+
+/* ---- language ---- */
+var language = pickLanguage();
+function pickLanguage() {
+  var wanted = [], kept = null;
+  try { kept = localStorage.getItem("language"); } catch (e) { /* no storage */ }
+  if (kept) wanted.push(kept);
+  wanted = wanted.concat(navigator.languages || [navigator.language || "en"]);
+  for (var i = 0; i < wanted.length; i++) {
+    if (LANGUAGES[wanted[i]]) return wanted[i];
+    for (var code in LANGUAGES) if (code.split("-")[0] === wanted[i].split("-")[0]) return code;
+  }
+  return "en";
+}
+function t(key, values) {
+  var text = LANGUAGES[language][key];
+  if (text === undefined) text = LANGUAGES.en[key] || key;
+  return text.replace(/\{(\w+)\}/g, function (_, name) { return values && values[name] !== undefined ? values[name] : ""; });
+}
+function number(value, places) {
+  return Number(value).toLocaleString(language, { minimumFractionDigits: places || 0, maximumFractionDigits: places || 0 });
+}
+function duration(s) {
+  return s < 60 ? t("unit.s", { n: Math.max(1, s) }) : s < 3600 ? t("unit.min", { n: Math.floor(s / 60) })
+    : s < 86400 ? t("unit.h", { n: Math.floor(s / 3600) }) : t("unit.d", { n: Math.floor(s / 86400) });
+}
+
+/* ---- elements ---- */
+function el(kind, props, children) {
+  var node = document.createElement(kind);
+  for (var name in props || {}) {
+    if (name === "text") node.textContent = props[name];
+    else if (name.slice(0, 2) === "on") node.addEventListener(name.slice(2), props[name]);
+    else if (props[name] === true) node.setAttribute(name, "");
+    else if (props[name] !== false && props[name] !== null) node.setAttribute(name, props[name]);
+  }
+  (children || []).forEach(function (child) { if (child) node.appendChild(child); });
+  return node;
+}
+function fill(node, children) { node.textContent = ""; children.forEach(function (c) { if (c) node.appendChild(c); }); }
+function ask(path, body) {
+  var options = body === undefined ? {} : { method: "POST", headers: { "X-Othervisor": "1" }, body: body };
+  return fetch(path, options).then(function (r) {
+    return r.text().then(function (text) { if (!r.ok) throw new Error(text); return text; });
+  });
+}
+
+/* ---- settings ----
+ * initial = the one in ps5/libraries/stream_config.c. values = the words as they are in the file. */
+var SETTINGS = [
+  { c: "video", kind: "switch", initial: 0 },
+  { c: "head", kind: "switch", initial: 0 },
+  { c: "controllers", kind: "switch", initial: 0 },
+  { c: "audio", kind: "choices", initial: "tv", values: ["tv", "headset", "both"] },
+  { c: "tv", kind: "choices", initial: 1, values: ["1", "0"] },
+  { c: "tv_info", kind: "choices", initial: 0, values: ["0", "1", "2"] },
+  { c: "screen", kind: "switch", initial: 1 },
+  { c: "app", kind: "switch", initial: 0 },
+  { c: "quality", kind: "switch", initial: 0 },
+  { c: "width", fine: 1, kind: "list", initial: 2560, values: [1280, 1920, 2560, 3840], height: { 1280: 720, 1920: 1080, 2560: 1440, 3840: 2160 } },
+  { c: "bitrate", fine: 1, kind: "range", initial: 30000, min: 5000, max: 100000, step: 5000, show: function (v) { return number(v / 1000) + " Mbit/s"; } },
+  { c: "screen_height", fine: 1, kind: "list", initial: 1440, values: [720, 1080, 1440, 2160], labels: { 720: "1280 × 720", 1080: "1920 × 1080", 1440: "2560 × 1440", 2160: "3840 × 2160" } },
+  { c: "screen_bitrate", fine: 1, kind: "range", initial: 50000, min: 5000, max: 100000, step: 5000, show: function (v) { return number(v / 1000) + " Mbit/s"; } },
+  { c: "fps", fine: 1, kind: "list", initial: 60, values: [30, 60, 72, 90, 120], free: 60 },
+  { c: "codec", fine: 1, kind: "choices", initial: "h264", values: ["h264", "h265"], labels: { h264: "H.264", h265: "H.265" }, needs: 1 },
+  { c: "hz", fine: 1, kind: "list", initial: 0, values: [0, 60, 72, 80, 90, 120], unit: " Hz", needs: 1 },
+  { c: "center", fine: 1, kind: "range", initial: 0, min: 0, max: 60, step: 5, show: function (v) { return +v ? number(v) + "%" : t("off"); }, needs: 1 },
+  { c: "adaptive", fine: 1, kind: "switch", initial: 0, needs: 1 },
+  { c: "headset", fine: 1, kind: "choices", initial: "always", values: ["always", "auto"] },
+  { c: "height_cm", fine: 1, kind: "range", initial: 0, min: -50, max: 50, step: 1, show: function (v) { return (v > 0 ? "+" : "") + number(v) + " cm"; } },
+  { c: "hand_angle", fine: 1, kind: "range", initial: 0, min: -60, max: 60, step: 5, show: function (v) { return (v > 0 ? "+" : "") + number(v) + "°"; } },
+  { c: "prediction", fine: 1, kind: "list", initial: -1, values: [-1, 0, 10, 20, 30, 40, 60, 80], unit: " ms" },
+  { c: "conversion", fine: 1, kind: "choices", initial: "gpu", values: ["cpu", "gpu"] },
+  { c: "extra_memory", fine: 1, kind: "list", initial: 0, values: [0, 32, 64, 128], unit: " MB" },
+  { c: "headset_ip", fine: 1, kind: "text", initial: "" },
+  { c: "record", fine: 1, kind: "switch", initial: 0 }
+];
+var SYNONYMS = { yes: "1", no: "0", hevc: "h265" };
+var general = {}, generalText = "", game = {}, gameText = "", scope = "", changed = false, state = null;
+
+function parse(text) {
+  var out = {};
+  (text || "").split("\n").forEach(function (line) {
+    var clean = line.split(/[;#]/)[0], equal = clean.indexOf("=");
+    if (equal > 0) {
+      var value = clean.slice(equal + 1).trim().toLowerCase();
+      out[clean.slice(0, equal).trim().toLowerCase()] = SYNONYMS[value] || value;
+    }
+  });
+  return out;
+}
+/* Replaces only the lines that changed: comments and keys of another version stay. */
+function compose(text, values) {
+  var done = {}, lines = (text || "").split("\n").filter(function (line) {
+    var key = line.split(/[;#]/)[0].split("=")[0].trim().toLowerCase();
+    if (line.indexOf("=") < 0 || !known(key)) return true;
+    return key in values && !done[key] && (done[key] = true);
+  }).map(function (line) {
+    var key = line.split("=")[0].trim().toLowerCase();
+    return done[key] && line.indexOf("=") > 0 ? key + "=" + values[key] : line;
+  });
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  for (var key in values) if (!done[key] && known(key)) lines.push(key + "=" + values[key]);
+  return lines.length ? lines.join("\n") + "\n" : "";
+}
+function known(key) {
+  return key === "height" || SETTINGS.some(function (a) { return a.c === key; });
+}
+function valueOf(key, onlyGeneral) {
+  if (!onlyGeneral && scope && key in game) return game[key];
+  if (key in general) return general[key];
+  for (var i = 0; i < SETTINGS.length; i++) if (SETTINGS[i].c === key) return String(SETTINGS[i].initial);
+}
+function isOn(key) { return valueOf(key) === "1"; }
+function change(key, value) {
+  value = String(value);
+  var where = scope ? game : general;
+  if (scope && value === valueOf(key, true)) delete game[key];
+  else where[key] = value;
+  SETTINGS.forEach(function (a) {
+    if (a.c !== key || !a.height) return;
+    if (key in where) where.height = String(a.height[value] || 1440); else delete where.height;
+    /* 4K needs the extra memory (STREAM_4K_MEMORY); leaving 4K gives it back to the game. */
+    if (value === "3840" && +valueOf("extra_memory") < 32) change("extra_memory", 32);
+    if (value !== "3840" && valueOf("extra_memory") === "32") change("extra_memory", 0);
+  });
+  changed = true;
+}
+function playing() { return isOn("video") || isOn("head") || isOn("controllers") || valueOf("audio") !== "tv"; }
+
+function labelOf(a, value) {
+  if (a.labels) return a.labels[value] || value;
+  if (a.height) return value + " × " + a.height[value];
+  if (LANGUAGES.en["c." + a.c + "." + value] !== undefined) return t("c." + a.c + "." + value);
+  if (a.unit && +value === 0 && a.c === "extra_memory") return t("off");
+  return number(value) + (a.unit || "");
+}
+function widget(a, id, idle) {
+  var value = valueOf(a.c), common = { id: id, "data-c": a.c, disabled: idle, "aria-describedby": id + "-d" };
+  if (a.kind === "switch") return toggle(id, value === "1", idle, function (on) { change(a.c, on ? 1 : 0); draw(); });
+  if (a.kind === "choices") return el("div", { "class": "choices", role: "radiogroup", "aria-labelledby": id + "-n" }, a.values.map(function (v, i) {
+    var radio = el("input", { type: "radio", name: id, value: v, id: i ? id + i : id, disabled: idle, onchange: function () { change(a.c, v); draw(); } });
+    radio.checked = v === value;
+    return el("label", {}, [radio, el("span", { text: labelOf(a, v) })]);
+  }));
+  if (a.kind === "list") {
+    var values = a.values.map(String).filter(function (v) { return !a.free || +v <= a.free || isOn("quality") || v === value; });
+    if (values.indexOf(value) < 0) values.push(value);
+    common.onchange = function () { change(a.c, this.value); draw(); };
+    var list = el("select", common, values.map(function (v) { return el("option", { value: v, text: labelOf(a, v) }); }));
+    list.value = value;
+    return list;
+  }
+  if (a.kind === "range") {
+    var output = el("output", { "for": id, text: a.show(value) });
+    common.type = "range"; common.min = a.min; common.max = a.max; common.step = a.step;
+    common.oninput = function () { output.textContent = a.show(this.value); change(a.c, this.value); bar(); };
+    common.onchange = draw;
+    var range = el("input", common);
+    range.value = value;
+    return el("div", { "class": "range" }, [range, output]);
+  }
+  common.type = "text"; common.inputmode = "decimal"; common.placeholder = "192.168.0.10"; common.autocomplete = "off";
+  common.oninput = function () { change(a.c, this.value.trim()); bar(); };
+  var field = el("input", common);
+  field.value = value;
+  return field;
+}
+function toggle(id, checked, idle, onChange) {
+  var box = el("input", { type: "checkbox", role: "switch", id: id, disabled: idle, "aria-describedby": id + "-d", onchange: function () { onChange(this.checked); } });
+  box.checked = checked;
+  return el("label", { "class": "switch" }, [box, el("span")]);
+}
+function row(a) {
+  var id = "a-" + a.c, idle = !!a.needs && !isOn("quality"), own = scope && a.c in game;
+  return el("div", { "class": "item" + (idle ? " idle" : "") + (a.kind === "switch" ? "" : " large") }, [
+    el("div", {}, [
+      el("label", { "class": "name", "for": id, id: id + "-n", text: t("c." + a.c) }),
+      el("p", { "class": "help", id: id + "-d", text: idle ? t("needs_quality") : t("c." + a.c + ".d") }),
+      own ? el("p", { "class": "own" }, [document.createTextNode(t("only_this") + " "),
+        el("button", { type: "button", text: t("use_general"), onclick: function () { delete game[a.c]; if (a.height) delete game.height; changed = true; draw(); } })]) : null
+    ]), widget(a, id, idle)]);
+}
+/* A level changes several settings at once and is saved right away, by the service. */
+var LEVELS = ["economy", "recommended", "maximum"];
+function levelRow() {
+  var current = state && state.level, listed = LEVELS.indexOf(current) >= 0;
+  return el("div", { "class": "item large" }, [
+    el("div", {}, [el("span", { "class": "name", id: "level-n", text: t("level") }),
+      el("p", { "class": "help", text: listed ? t("level." + current + "_d") : (current ? t("level.custom") + ". " : "") + t("level.d") })]),
+    el("div", { "class": "choices", role: "radiogroup", "aria-labelledby": "level-n" }, LEVELS.map(function (v) {
+      var radio = el("input", { type: "radio", name: "level", value: v, id: "level-" + v, onchange: function () { setLevel(v); } });
+      radio.checked = v === current;
+      return el("label", {}, [radio, el("span", { text: t("level." + v) })]);
+    }))]);
+}
+function setLevel(name) {
+  (changed ? save() : Promise.resolve()).then(function () {
+    if (changed) { draw(); return; } /* the pending changes could not be saved */
+    return ask("/api/level?name=" + name, "").then(refresh).then(function () { draw(); bar(t("saved")); });
+  }).then(null, function () { draw(); bar(t("not_saved")); });
+}
+function draw() {
+  var focus = document.activeElement && document.activeElement.id;
+  var all = el("div", { "class": "item main" }, [
+    el("div", {}, [el("label", { "class": "name", "for": "play", text: t("c.play") }), el("p", { "class": "help", id: "play-d", text: t("c.play.d") })]),
+    toggle("play", playing(), false, function (on) {
+      ["video", "head", "controllers"].forEach(function (c) { change(c, on ? 1 : 0); });
+      change("audio", on ? "both" : "tv");
+      if (on) change("app", 1);
+      draw();
+    })]);
+  fill($("basic"), [all, scope ? null : levelRow()].concat(SETTINGS.filter(function (a) { return !a.fine; }).map(row)));
+  fill($("fine"), SETTINGS.filter(function (a) { return a.fine; }).map(row));
+  $("scope-help").textContent = t(scope ? "help_game" : "help_all");
+  if (focus && $(focus) && document.activeElement.id !== focus) $(focus).focus();
+  bar();
+}
+var savedTimer = 0;
+function bar(notice) {
+  $("save-bar").classList.toggle("visible", changed || !!notice);
+  $("save-text").textContent = notice || t("unsaved");
+  $("save").classList.toggle("hidden", !changed);
+  $("discard").classList.toggle("hidden", !changed);
+  document.body.style.paddingBottom = changed ? "40px" : "";
+  clearTimeout(savedTimer);
+  if (notice && !changed) savedTimer = setTimeout(bar, 4000);
+}
+function save() {
+  var text = scope ? compose(gameText, game) : compose(generalText, general);
+  $("save").disabled = true;
+  $("save-text").textContent = t("saving");
+  return ask(scope ? "/api/profile?title=" + scope : "/api/config", text).then(function () {
+    if (scope) gameText = text; else generalText = text;
+    changed = false;
+    bar(t("saved"));
+    if (state && !scope) state.config = text;
+    show();
+  }, function () { bar(t("not_saved")); }).then(function () { $("save").disabled = false; });
+}
+function openScope(title) {
+  if (!title) { scope = ""; game = {}; gameText = ""; changed = false; general = parse(generalText); draw(); return; }
+  ask("/api/profile?title=" + title).then(function (text) {
+    scope = title; gameText = text; game = parse(text); general = parse(generalText); changed = false; draw();
+  }, function () { $("scope").value = scope; });
+}
+
+/* ---- live state ---- */
+var silent = 0;
+/* On the console itself: tells the service this page is in front, so it can leave when the headset connects. */
+var onConsole = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+function refresh() {
+  if (onConsole && !document.hidden) ask("/api/open", "").then(null, function () { /* next round */ });
+  return ask("/api/state").then(function (text) {
+    var fresh = JSON.parse(text), first = !state;
+    silent = 0;
+    $("offline").classList.add("hidden");
+    state = fresh;
+    if (first || (!changed && !scope && (fresh.config || "") !== generalText)) {
+      generalText = fresh.config || ""; general = parse(generalText); draw();
+    }
+    show();
+  }, function () {
+    if (++silent < 2) return;
+    $("offline").textContent = t("no_service") + " " + t("retrying");
+    $("offline").classList.remove("hidden");
+  });
+}
+function nameOf(id, fallback) {
+  var found = state.headsets.concat(state.paired).filter(function (o) { return o.id === id && o.name; })[0];
+  return found ? found.name : fallback;
+}
+function show() {
+  if (!state) return;
+  var s = state.state, open = !!state.game && state.now - (+s.time || 0) < 10;
+  var linked = open && s.connected === "1", near = state.headsets.filter(function (o) { return state.now - o.seen < 30; });
+  var config = parse(state.config), gameName = open ? state.game.name : t("game_fallback");
+  var headsetName = linked ? s.headset : near.length ? near[0].name : "";
+  var active = config.video === "1" || config.head === "1" || config.controllers === "1" || (config.audio && config.audio !== "tv") || open;
+  var which = linked ? "playing" : !active ? "off" : open ? "waiting" : near.length ? "ready" : "empty";
+  $("stage").classList.toggle("live", linked);
+  $("phrase").textContent = t("state." + which);
+  $("phrase-text").textContent = t("state." + which + "_text", { game: gameName, headset: headsetName });
+  $("game-name").textContent = open ? state.game.name : t("no_game");
+  $("headset-name").textContent = headsetName || t("no_headset");
+  var cover = open ? state.game.title : "";
+  if ($("cover").getAttribute("data-of") !== cover) {
+    $("cover").setAttribute("data-of", cover);
+    $("cover").innerHTML = '<svg viewBox="0 0 76 76" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M24 22h28c9 0 13 6 15 16l2 11c1 8-8 12-13 5l-5-7H25l-5 7C15 61 6 57 7 49l2-11c2-10 6-16 15-16z"/><path d="M25 31v8M21 35h8M51 32v.010M56 38v.010"/></svg>';
+    if (cover) {
+      var img = el("img", { alt: "" });
+      img.onload = function () { fill($("cover"), [img]); };
+      img.src = "/api/cover?title=" + cover;
+    }
+  }
+  $("wire-value").textContent = linked && +s.latency_us ? number(s.latency_us / 1000) + " ms" : "";
+  $("wire-name").textContent = linked && +s.latency_us ? t("measure.delay") : "";
+  $("measures").classList.toggle("hidden", !linked);
+  if (linked) fill($("measures"), [
+    ["measure.frames", number(s.fps || 0)], ["measure.network", number((s.kbits || 0) / 1000, 1) + " Mbit/s"],
+    ["measure.lost", number(s.lost_packets || 0)], ["measure.picture", (s.width || 0) + " × " + (s.height || 0)]
+  ].map(function (m) { return el("div", {}, [el("dt", { text: t(m[0]) }), el("dd", { text: m[1] })]); }));
+
+  fill($("requests"), state.requests.map(function (p) {
+    var answer = function (which) { return function () { this.disabled = true; ask("/api/" + which + "?id=" + p.id, "").then(refresh, refresh); }; };
+    return el("div", { "class": "request", role: "alert" }, [
+      el("div", {}, [el("strong", { text: t("request", { headset: p.name || nameOf(p.id, t("headsets")) }) }), el("p", { text: t("request_text") })]),
+      el("div", {}, [el("button", { "class": "button", id: "yes-" + p.id, text: t("allow"), onclick: answer("allow") }),
+        el("button", { "class": "button plain", id: "no-" + p.id, text: t("deny"), onclick: answer("deny") })])]);
+  }));
+
+  var paired = state.paired.map(function (p) {
+    var seen = state.headsets.filter(function (o) { return o.id === p.id; })[0], ago = seen ? state.now - seen.seen : 0;
+    var present = seen && ago < 30;
+    return el("li", {}, [
+      el("div", {}, [el("b", { text: p.name || nameOf(p.id, p.id) }),
+        el("span", { "class": present ? "present" : "soft", text: present ? t("on_network") : seen ? t("seen_ago", { time: duration(ago) }) : t("never_seen") })]),
+      forget(p.id)]);
+  });
+  if (!$("headset-list").querySelector(".danger"))
+    fill($("headset-list"), [paired.length ? el("ul", { "class": "list" }, paired) : el("p", { "class": "soft", text: t("headsets_none") })]);
+
+  var games = state.profiles.slice();
+  if (state.game && !games.some(function (j) { return j.title === state.game.title; })) games.unshift(state.game);
+  var mark = language + JSON.stringify(games) + scope;
+  if ($("scope").getAttribute("data-of") !== mark) {
+    $("scope").setAttribute("data-of", mark);
+    fill($("scope"), [el("option", { value: "", text: t("all_games") })].concat(games.map(function (j) { return el("option", { value: j.title, text: j.name }); })));
+    $("scope").value = scope;
+  }
+  $("shortcut").textContent = t(state.shortcut ? "shortcut.remove" : "shortcut.create");
+  showTest();
+}
+
+/* ---- test ----
+ * The headset runs it: the page only asks and shows what came back ("item=good|warn|bad,value"). */
+var testing = 0, testFrom = 0;
+function showTest() {
+  var test = state.test || {}, fresh = test.time && test.time !== testFrom;
+  if (testing && (fresh || Date.now() - testing > 45000)) testing = 0;
+  var asked = $("test").getAttribute("data-asked"), visible = !testing && (asked ? fresh : test.time);
+  $("test").disabled = !!testing;
+  $("test-phrase").textContent = testing ? t("test.running")
+    : visible ? t("test.when", { time: duration(state.now - test.time) }) : asked ? t("test.no_headset") : "";
+  var order = { bad: 0, warn: 1, good: 2 };
+  var lines = !visible ? [] : (test.text || "").split("\n").map(function (line) {
+    var parts = /^(\w+)=(good|warn|bad),(.*)$/.exec(line);
+    return parts && LANGUAGES.en["test." + parts[1] + "." + parts[2]] !== undefined ? parts : null;
+  }).filter(Boolean).sort(function (a, b) { return order[a[2]] - order[b[2]]; });
+  fill($("test-lines"), lines.map(function (p) {
+    var name = "test." + p[1] + "." + p[2], value = p[1] === "setting" && p[3] ? t("level." + p[3]) : p[3];
+    return el("li", { "class": p[2] }, [el("div", {}, [el("b", { text: t(name, { v: value }) }),
+      LANGUAGES.en[name + "_d"] !== undefined ? el("span", { "class": "soft", text: t(name + "_d", { v: value }) }) : null])]);
+  }));
+}
+function forget(id) {
+  return el("button", { "class": "button plain", text: t("forget"), onclick: function () {
+    var button = this;
+    if (button.classList.contains("danger")) { button.classList.remove("danger"); ask("/api/forget?id=" + id, "").then(refresh, refresh); return; }
+    button.classList.add("danger"); button.textContent = t("forget_confirm");
+    setTimeout(function () { if (button.classList.contains("danger")) { button.classList.remove("danger"); show(); } }, 4000);
+  } });
+}
+
+/* ---- log, shortcut and language ---- */
+function readLog() {
+  ask("/api/log?name=" + $("which-log").value).then(function (text) {
+    $("log-text").textContent = text || t("log.empty");
+    $("log-text").scrollTop = $("log-text").scrollHeight;
+  }, function () { $("log-text").textContent = t("no_service"); });
+}
+function translate() {
+  document.documentElement.lang = language;
+  Array.prototype.forEach.call(document.querySelectorAll("[data-t]"), function (node) { node.textContent = t(node.getAttribute("data-t")); });
+  draw();
+  show();
+}
+for (var code in LANGUAGES) $("language").appendChild(el("option", { value: code, text: LANGUAGES[code]._name }));
+$("language").value = language;
+$("language").addEventListener("change", function () {
+  language = this.value;
+  try { localStorage.setItem("language", language); } catch (e) { /* it just does not remember */ }
+  translate();
+});
+$("scope").addEventListener("change", function () { openScope(this.value); });
+$("save").addEventListener("click", save);
+$("discard").addEventListener("click", function () { changed = false; general = parse(generalText); game = parse(gameText); draw(); });
+$("log").addEventListener("toggle", function () { if (this.open) readLog(); });
+$("which-log").addEventListener("change", readLog);
+$("read-log").addEventListener("click", readLog);
+$("shortcut").addEventListener("click", function () {
+  var button = this;
+  button.disabled = true;
+  $("shortcut-error").textContent = "";
+  ask("/api/shortcut" + (state && state.shortcut ? "?remove=1" : ""), "").then(null, function (error) {
+    $("shortcut-error").textContent = t("shortcut.error", { code: error.message });
+  }).then(refresh).then(function () { button.disabled = false; });
+});
+$("test").addEventListener("click", function () {
+  testing = Date.now();
+  testFrom = state && state.test ? state.test.time : 0;
+  this.setAttribute("data-asked", "1");
+  show();
+  ask("/api/test", "").then(null, function () { testing = 0; show(); });
+});
+translate();
+(function loop() { refresh().then(function () { setTimeout(loop, 2000); }); })();
+})();
+</script>
+</body>
+</html>
