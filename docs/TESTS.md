@@ -16,6 +16,8 @@ network thread and the game's threads, the video being turned on and off, config
 setup, bitrate control, packets on both sides, the network and the fake devices talking to each other, picture
 pacing, TV picture, lens correction and the headset panel.
 
+- The web test builds the service for this computer and checks that a slow browser or headset does not stop
+  it from hearing announcements. It downloads Mbed TLS into `build/` the first time.
 - The network tests use a private network namespace (`unshare -rn`). On Ubuntu 24.04 that may need
   `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0`.
 - The simulator test uses `ffmpeg` when it is installed.

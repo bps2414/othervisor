@@ -326,16 +326,60 @@ static void game_name(const char *title, char *out, size_t size)
 
 static volatile int g_quit;
 
-static void send_all(int fd, const void *data, size_t size)
+/* One client at a time, on the thread that also hears the headsets: so no wait for a client is without
+ * them, and every client has an end. */
+#define IDLE_MS 2000     /* without a byte either way */
+#define REQUEST_MS 5000  /* one that sends drop by drop does not hold the page */
+#define ANSWER_MS 60000  /* the app, over a poor network */
+
+static int g_radio = -1;  /* the socket of the announcements, while serving */
+static long long g_until; /* ms: the end of the client of the moment */
+
+static long long now_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+/* 1 = the client is ready. 0 = it stopped, or its time is over. */
+static int wait_client(int fd, short events)
+{
+    struct pollfd wait[2] = {{fd, events, 0}, {g_radio, POLLIN, 0}};
+    long long idle = now_ms() + IDLE_MS, end = idle < g_until ? idle : g_until;
+    for (long long left; (left = end - now_ms()) > 0;) {
+        wait[0].revents = wait[1].revents = 0;
+        if (poll(wait, 2, (int)left) < 0) {
+            if (errno == EINTR)
+                continue;
+            return 0;
+        }
+        if (wait[1].revents & POLLIN)
+            receive_announce(wait[1].fd);
+        else if (wait[1].revents)
+            wait[1].fd = -1; /* broken: the main loop opens it again */
+        if (wait[0].revents)
+            return 1;
+    }
+    return 0;
+}
+
+/* 0 = all of it went. */
+static int send_all(int fd, const void *data, size_t size)
 {
     const char *at = data;
     while (size) {
+        if (!wait_client(fd, POLLOUT))
+            return -1;
         ssize_t sent = send(fd, at, size, MSG_NOSIGNAL);
+        if (sent < 0 && (errno == EAGAIN || errno == EINTR))
+            continue;
         if (sent <= 0)
-            return;
+            return -1;
         at += sent;
         size -= (size_t)sent;
     }
+    return 0;
 }
 
 static void reply(int fd, int code, const char *type, const void *data, size_t size, int cache)
@@ -598,9 +642,9 @@ static void send_app(int fd)
                           "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\n"
                           "Content-Length: %lld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
                           (long long)info.st_size);
-    send_all(fd, data, (size_t)length);
-    for (ssize_t got; (got = read(file, data, sizeof(data))) > 0;)
-        send_all(fd, data, (size_t)got);
+    int lost = send_all(fd, data, (size_t)length);
+    for (ssize_t got; !lost && (got = read(file, data, sizeof(data))) > 0;)
+        lost = send_all(fd, data, (size_t)got);
     close(file);
 }
 
@@ -799,14 +843,14 @@ static int local_host(const char *host)
 static void serve(int fd)
 {
     static char data[REQUEST_LIMIT + 1];
-    struct timeval limit = {2, 0};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
-    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
+    fcntl(fd, F_SETFL, O_NONBLOCK); /* all the waiting is in wait_client */
     size_t used = 0, wanted = 0;
     char *body = 0;
-    time_t deadline = time(0) + 5; /* one that sends drop by drop does not hold the service */
-    while (used < REQUEST_LIMIT && time(0) < deadline) {
+    g_until = now_ms() + REQUEST_MS;
+    while (used < REQUEST_LIMIT && wait_client(fd, POLLIN)) {
         ssize_t got = recv(fd, data + used, REQUEST_LIMIT - used, 0);
+        if (got < 0 && (errno == EAGAIN || errno == EINTR))
+            continue;
         if (got <= 0)
             break;
         used += (size_t)got;
@@ -817,6 +861,7 @@ static void serve(int fd)
             const char *length = find_header(data, "Content-Length");
             wanted = length ? strtoul(length, 0, 10) : 0;
             if (wanted > REQUEST_LIMIT - (size_t)(body - data)) {
+                g_until = now_ms() + IDLE_MS;
                 reply_text(fd, 413, "too large");
                 return;
             }
@@ -825,6 +870,12 @@ static void serve(int fd)
             break;
     }
     char method[8], path[256];
+    long long answer = ANSWER_MS;
+#ifdef OTHERVISOR_HOST /* the tests do not wait a minute */
+    if (getenv("OTHERVISOR_ANSWER_MS"))
+        answer = atoll(getenv("OTHERVISOR_ANSWER_MS"));
+#endif
+    g_until = now_ms() + answer;
     if (!body || used - (size_t)(body - data) < wanted ||
         sscanf(data, "%7s %255s", method, path) != 2) {
         reply_text(fd, 400, "incomplete request");
@@ -907,6 +958,7 @@ static void ask_old_to_quit(void)
         result = error;
     fcntl(fd, F_SETFL, 0);
     if (!result) {
+        g_until = now_ms() + IDLE_MS;
         send_all(fd, request, sizeof(request) - 1);
         while (recv(fd, answer, sizeof(answer), 0) > 0)
             ;
@@ -957,6 +1009,7 @@ int main(void)
         if (wait[0].revents & POLLIN) {
             int fd = accept(web, 0, 0);
             if (fd >= 0) {
+                g_radio = radio;
                 serve(fd);
                 shutdown(fd, SHUT_WR);
                 close(fd);

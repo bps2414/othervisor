@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests on the PC (Linux/WSL, clang 18), with ASan and UBSan:  tests/run.sh [test...]
 # With no name, all of them: pose buttons handoff cycle config memory encoder bitrate packets network simulators
-# jitter tv image lens menu.
+# jitter tv image lens menu web.
 # TIMES=n repeats the network one; PHOTOS=folder says where the converter's photos are (default: logs).
 cd "$(dirname "$0")/.." || exit 2
 # A network of our own: the protocol ports are free and the broadcast does not leave this machine.
@@ -25,7 +25,7 @@ export PYTHONDONTWRITEBYTECODE=1
 CHECKS="-g -O1 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=alignment -fno-sanitize-recover=all"
 FLAGS="$CHECKS -mavx2 -Wall -Wextra -Ips5/libraries -Iprotocol -DOTHERVISOR_HOST -DOTHERVISOR_BUILD=\"test\" -DSTREAM_FOLDER=\"$OUT/data\""
 LIBKERNEL="-Wno-incompatible-library-redeclaration"
-ALL="pose buttons handoff cycle config memory encoder bitrate packets network simulators jitter tv image lens menu"
+ALL="pose buttons handoff cycle config memory encoder bitrate packets network simulators jitter tv image lens menu web"
 FAILED=""
 
 c() { # object source [options]
@@ -124,6 +124,9 @@ test_image() { # photo.txt next to photo.bin says "width height slices"; without
 }
 test_lens() {
     c t_lens tests/lens.c && link lens t_lens && "$OUT/lens"
+}
+test_web() { # the service built for this computer; Mbed TLS is downloaded into build/ the first time
+    python3 ps5/service/build.py --host "$OUT/service" "$OUT/web" && python3 tests/service_web.py "$OUT/service" "$OUT/web"
 }
 test_menu() {
     cpp t_menu tests/menu.cpp && link menu t_menu && "$OUT/menu"
