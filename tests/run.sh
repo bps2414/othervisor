@@ -1,8 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests on the PC (Linux/WSL, clang 18), with ASan and UBSan:  tests/run.sh [test...]
-# With no name, all of them: pose buttons handoff cycle config memory encoder bitrate packets network simulators
-# jitter tv image lens menu web update.
+# With no name, all of them: pose buttons handoff cycle hooks hmd2 config memory encoder bitrate packets network
+# simulators jitter tv image lens menu web update. SANITIZE=thread looks for data races instead.
 # TIMES=n repeats the network one; PHOTOS=folder says where the converter's photos are (default: logs).
 cd "$(dirname "$0")/.." || exit 2
 # A network of our own: the protocol ports are free and the broadcast does not leave this machine.
@@ -23,9 +23,10 @@ trap 'rm -rf "$OUT"' EXIT
 mkdir -p "$OUT/data"
 export PYTHONDONTWRITEBYTECODE=1
 CHECKS="-g -O1 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=alignment -fno-sanitize-recover=all"
+[ "$SANITIZE" != thread ] || CHECKS="-g -O1 -fsanitize=thread"
 FLAGS="$CHECKS -mavx2 -Wall -Wextra -Ips5/libraries -Iprotocol -DOTHERVISOR_HOST -DOTHERVISOR_BUILD=\"test\" -DSTREAM_FOLDER=\"$OUT/data\""
 LIBKERNEL="-Wno-incompatible-library-redeclaration"
-ALL="pose buttons handoff cycle config memory encoder bitrate packets network simulators jitter tv image lens menu web update"
+ALL="pose buttons handoff cycle hooks hmd2 config memory encoder bitrate packets network simulators jitter tv image lens menu web update"
 FAILED=""
 
 c() { # object source [options]
@@ -61,6 +62,18 @@ test_cycle() { # stream_cycle.c includes stream_main.c, which has its own of wha
         -Dnet_may_call=host_may_call &&
         c t_cycle tests/stream_cycle.c $LIBKERNEL && c stream_config ps5/libraries/stream_config.c &&
         link cycle t_cycle stream_config common host_cycle && "$OUT/cycle"
+}
+test_hooks() { # hooks.c included whole: only its reading of the game files is called
+    python3 -c 'import sys, re, pathlib
+sys.path[:0] = ["ps5/libraries", "ps5/link"]
+import build
+names = re.findall(r"^ +(?:HOOK|OPTIONAL)\((\w+)\)", pathlib.Path("ps5/libraries/hooks.c").read_text(), re.M)
+pathlib.Path(sys.argv[1], "nids.h").write_text("".join(f"#define NID_{n} \"{build.nid(n)}\"\n" for n in names))' "$OUT" &&
+    c t_hooks tests/hooks.c $LIBKERNEL -fno-pie -I"$OUT" &&
+        LINK="-no-pie -Wl,--unresolved-symbols=ignore-all" link hooks t_hooks common host && "$OUT/hooks"
+}
+test_hmd2() {
+    c t_hmd2 tests/hmd2.c && link hmd2 t_hmd2 common host && "$OUT/hmd2"
 }
 test_config() { # stream_link.c names half of libSceHmd2, which this test does not call
     c t_config tests/config.c $LIBKERNEL -fno-pie &&

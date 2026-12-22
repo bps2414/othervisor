@@ -189,7 +189,7 @@ static void *loader(void *arg)
     int listener = (int)(intptr_t)arg, fd = accept(listener, 0, 0);
     char data[4096];
     for (ssize_t got; fd >= 0 && (got = recv(fd, data, sizeof(data), 0)) > 0;)
-        g_received_bytes += (int)got;
+        __atomic_fetch_add(&g_received_bytes, (int)got, __ATOMIC_RELEASE);
     if (g_asks)
         __atomic_store_n(&g_leaving, 1, __ATOMIC_RELEASE);
     if (fd >= 0)
@@ -317,7 +317,7 @@ static void whole_update(void)
     start_loader(1);
     install("");
     CHECK(all("new"), "%s %s", g_state, g_error);
-    CHECK(g_received_bytes > 0 && !strcmp(g_app, "9.0.0"));
+    CHECK(__atomic_load_n(&g_received_bytes, __ATOMIC_ACQUIRE) > 0 && !strcmp(g_app, "9.0.0"));
     CHECK(holds(OLD, "othervisor.elf", "old contents of othervisor.elf"), "the old one is not kept");
 }
 
@@ -382,7 +382,7 @@ static void new_service_does_not_start(void)
     published("9.0.0", "main");
     start_loader(0);
     install("");
-    CHECK(g_received_bytes > 0, "the new one was not sent");
+    CHECK(__atomic_load_n(&g_received_bytes, __ATOMIC_ACQUIRE) > 0, "the new one was not sent");
     CHECK(all("old") && !strcmp(g_error, "start"), "%s %s", g_state, g_error);
 }
 

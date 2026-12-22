@@ -27,7 +27,7 @@ int os_memory_get(os_memory *memory, size_t size)
         return -1;
     memset(memory->address, 0, size);
     memory->size = size;
-    g_held++;
+    __atomic_fetch_add(&g_held, 1, __ATOMIC_RELEASE);
     return 0;
 }
 void os_memory_free(os_memory *memory)
@@ -37,7 +37,7 @@ void os_memory_free(os_memory *memory)
     g_given[g_given_count++ % 64] = memory->address;
     free(memory->address); /* whoever still writes there is caught by ASan */
     memset(memory, 0, sizeof(*memory));
-    g_held--;
+    __atomic_fetch_sub(&g_held, 1, __ATOMIC_RELEASE);
 }
 void os_memory_lend(void *address, size_t size) { (void)address, (void)size; }
 void os_memory_unlend(void) {}
@@ -113,18 +113,23 @@ int gpu_copy_image(void *dcb, gpu_marks *marks, uint32_t sequence, gpu_dma dma, 
 }
 
 /* the encoder: gives back every picture at once */
-static int g_encoders, g_opened, g_submitted, g_collected, g_refuse_open, g_lost;
+static int g_encoders, g_opened, g_refuse_open, g_lost;
 static uint8_t g_plane[16];
 static uint8_t g_coded[64];
 
 int venc_open(void)
 {
-    if (g_refuse_open)
+    if (__atomic_load_n(&g_refuse_open, __ATOMIC_ACQUIRE))
         return -1;
-    g_encoders++, g_opened++;
+    __atomic_fetch_add(&g_encoders, 1, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&g_opened, 1, __ATOMIC_RELEASE);
     return 0;
 }
-void venc_close(void) { g_encoders--, g_lost = 0; }
+void venc_close(void)
+{
+    __atomic_fetch_sub(&g_encoders, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_lost, 0, __ATOMIC_RELEASE);
+}
 int venc_lost(void) { return __atomic_load_n(&g_lost, __ATOMIC_ACQUIRE); }
 uint32_t venc_inputs(void) { return VENC_INPUTS; }
 void venc_input(uint32_t index, uint8_t **luma, uint8_t **chroma, uint32_t *pitch)
@@ -135,18 +140,17 @@ void venc_input(uint32_t index, uint8_t **luma, uint8_t **chroma, uint32_t *pitc
 void venc_size(uint32_t *width, uint32_t *height, uint32_t *codec) { *width = 1280, *height = 720, *codec = 1; }
 void venc_key(void) {}
 void venc_bitrate(uint32_t kbits, uint32_t fps) { (void)kbits, (void)fps; }
-int venc_submit(uint32_t index) { (void)index; g_submitted++; return 0; }
+int venc_submit(uint32_t index) { (void)index; return 0; }
 int venc_collect(const uint8_t **data, uint32_t *size, int *key)
 {
     *data = g_coded, *size = sizeof(g_coded), *key = 1;
-    g_collected++;
     return 1;
 }
 void venc_stuck(void) {}
 
 /* the network */
 static int g_watching, g_sent, g_net;
-int net_start(void) { g_net++; return 0; }
+int net_start(void) { g_net++; return 0; } /* module_start and module_stop only */
 void net_stop(void) { g_net--; }
 int net_connected(void) { return __atomic_load_n(&g_watching, __ATOMIC_ACQUIRE); }
 void net_video(const avr_frame *frame, const uint8_t *data, uint32_t size)
@@ -276,9 +280,145 @@ static void flip_that_never_ends(void)
     pthread_join(render, 0);
 }
 
+/* ---- the module as the game loads and unloads it ---- */
+
+#define SEEN(value) __atomic_load_n(&(value), __ATOMIC_ACQUIRE)
+#define PUT(value, to) __atomic_store_n(&(value), to, __ATOMIC_RELEASE)
+
+static const stream_api *const g_argument = &g_table;
+
+static void load(void)
+{
+    start();
+    g_config.fps = 120;
+    CHECK(!module_start(sizeof(g_argument), &g_argument));
+    CHECK(g_table.flip && g_table.give_back && g_table.lend && g_table.stop && g_net == 1);
+}
+
+static void unload(void)
+{
+    module_stop(0, 0);
+    CHECK(!SEEN(g_encoders) && !SEEN(g_held) && !g_net, "%d encoders, %d pieces of memory, %d network",
+          SEEN(g_encoders), SEEN(g_held), g_net);
+    module_stop(0, 0); /* a second time does nothing */
+}
+
+/* The game drawing until a value gets there; 0 = it did not in time. */
+static int draw_until(const int *value, int wanted, int milliseconds)
+{
+    for (int i = 0; i < milliseconds / 2; i++) {
+        flip();
+        if (__atomic_load_n(value, __ATOMIC_ACQUIRE) == wanted)
+            return 1;
+        usleep(2000);
+    }
+    return 0;
+}
+
+static int draw_until_sent(int more)
+{
+    int before = SEEN(g_sent);
+    for (int i = 0; i < 2000 && SEEN(g_sent) < before + more; i++) {
+        flip();
+        usleep(2000);
+    }
+    return SEEN(g_sent) >= before + more;
+}
+
+static void on_and_off(void)
+{
+    load();
+    CHECK(!draw_until(&g_opened, 1, 200), "an encoder with nobody watching");
+    CHECK(!SEEN(g_held), "memory with nobody watching");
+    PUT(g_watching, 1);
+    CHECK(draw_until_sent(20), "%d sent", SEEN(g_sent));
+    PUT(g_watching, 0); /* the headset leaves: after a while the encoder and the memory go back */
+    CHECK(draw_until(&g_encoders, 0, 4000));
+    CHECK(draw_until(&g_held, 0, 1000));
+    PUT(g_watching, 1);
+    CHECK(draw_until_sent(5) && SEEN(g_opened) == 2, "%d opened", SEEN(g_opened));
+    unload();
+}
+
+static void suspend_and_resume(void)
+{
+    static char lent[64];
+    load();
+    PUT(g_watching, 1);
+    CHECK(draw_until_sent(5));
+    g_table.give_back(); /* returns once everything is released */
+    CHECK(!SEEN(g_encoders) && !SEEN(g_held), "%d encoders, %d pieces of memory", SEEN(g_encoders),
+          SEEN(g_held));
+    CHECK(!draw_until(&g_opened, 2, 200), "opened while suspended");
+    g_table.lend(lent, sizeof(lent));
+    CHECK(draw_until_sent(5) && SEEN(g_opened) == 2, "%d opened", SEEN(g_opened));
+    unload();
+}
+
+static void encoder_taken_back(void)
+{
+    load();
+    PUT(g_watching, 1);
+    CHECK(draw_until_sent(5));
+    PUT(g_lost, 1);
+    CHECK(draw_until(&g_held, 0, 2000) && !SEEN(g_encoders));
+    CHECK(!draw_until(&g_opened, 2, 300), "no pause before trying again");
+    unload();
+}
+
+static void encoder_that_does_not_open(void)
+{
+    PUT(g_refuse_open, 1);
+    load();
+    PUT(g_watching, 1);
+    CHECK(!draw_until(&g_held, 1, 100) || draw_until(&g_held, 0, 500), "kept memory with no encoder");
+    CHECK(!SEEN(g_opened) && !SEEN(g_sent));
+    unload();
+}
+
+static int g_stop_drawing;
+static void *game_thread(void *arg)
+{
+    (void)arg;
+    while (!SEEN(g_stop_drawing)) {
+        flip();
+        usleep(500);
+    }
+    return 0;
+}
+
+static void unloaded_while_drawing(void)
+{
+    pthread_t game;
+    load();
+    PUT(g_watching, 1);
+    pthread_create(&game, 0, game_thread, 0);
+    for (int i = 0; i < 2000 && SEEN(g_sent) < 20; i++)
+        usleep(1000);
+    CHECK(SEEN(g_sent) >= 20, "%d sent", SEEN(g_sent));
+    unload();
+    PUT(g_stop_drawing, 1);
+    pthread_join(game, 0);
+}
+
+static void wrong_version(void)
+{
+    start();
+    g_table.version = STREAM_API_VERSION + 1;
+    CHECK(!module_start(sizeof(g_argument), &g_argument));
+    CHECK(!g_table.flip && !g_table.stop && !g_net, "turned something on");
+    module_stop(0, 0);
+}
+
 int main(void)
 {
     run_case("closing waits for a flip under way", waits_for_the_flip);
     run_case("a flip that never ends keeps the memory", flip_that_never_ends);
+    run_case("video on while someone watches, off after", on_and_off);
+    run_case("suspending releases everything, resuming opens again", suspend_and_resume);
+    run_case("an encoder the system takes back", encoder_taken_back);
+    run_case("an encoder that does not open", encoder_that_does_not_open);
+    run_case("unloaded while the game draws", unloaded_while_drawing);
+    run_case("another version of the library turns nothing on", wrong_version);
     return finish("stream_cycle");
 }
