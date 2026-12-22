@@ -1,6 +1,5 @@
 **Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2. Most of what works was seen with the build from
-before the rename to Othervisor; since then one game entered VR with it. A game crashed that console once while
-Othervisor was running; the cause is not known.
+before the rename to Othervisor; since then one game entered VR with it.
 
 ### New in 0.3.0
 
