@@ -176,8 +176,8 @@ def main():
         check(re.search(wanted, text), f"fake_ps5.py did not show {wanted!r}")
 
     print("fake_headset.py with the PS5's network, 2% loss:")
-    text = run([fake_headset, "--loss", "2", "--seconds", "12", "--output", path("recorded")],
-               ["ps5", "8", path("pictures.bin"), *local[1:]], 12)
+    text = run([fake_headset, "--loss", "2", "--seconds", "14", "--output", path("recorded")],
+               ["ps5", "8", path("pictures.bin"), *local[1:]], 14)
     with open(path("recorded.h264"), "rb") as f:
         data = f.read()
     check_order("recording", [d for _, d in proto.split_frames(data, False)], frames, 8 * 60 * 0.7)
@@ -190,12 +190,15 @@ def main():
     check(lost and 0.01 < int(lost[-1][0]) / int(lost[-1][1]) < 0.04, f"measured loss: {lost[-1:]}")
     check(re.search(r"sound (19\d|20\d|21\d|18\d) packets", text), "sound did not arrive in rhythm")
     check(re.search(r"rumble 0 [1-9]", text), "the rumble did not arrive")
-    check("PS5 disconnected: the game closed VR" in text, "did not see the end of the session")
+    # the goodbye is a single packet and may be one of the 2%: then the silence ends the session
+    check(re.search(r"PS5 disconnected: (the game closed VR|no answer)", text), "did not see the end of the session")
 
     print(f"by address only, on 127.0.0.1{'' if OWN_NETWORK else ' (no network of our own: broadcast not tested)'}:")
     broadcast(False)
     run([fake_ps5, video, "--host", "127.0.0.1", "--seconds", "5"], ["app", "3", path("app.bin")], 5)
-    run([fake_headset, "--seconds", "5", "--output", path("recorded")], ["ps5", "2", path("pictures.bin"), "127.0.0.1"], 5)
+    text = run([fake_headset, "--seconds", "5", "--output", path("recorded")],
+               ["ps5", "2", path("pictures.bin"), "127.0.0.1"], 5)
+    check("PS5 disconnected: the game closed VR" in text, "the goodbye did not arrive, with no loss")
     if OWN_NETWORK:  # without broadcast, the headset announcing itself to --host is enough for the fake PS5
         with open(path("announce.txt"), "w+", encoding="utf-8") as log:
             side = subprocess.Popen([sys.executable, fake_ps5, video, "--seconds", "4"], stdout=log)
