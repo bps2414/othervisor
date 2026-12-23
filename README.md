@@ -22,6 +22,12 @@ your head, hands and buttons go back to the game. No PS VR2 and no PC in between
 > headsets and games are unknown, and [reports](docs/GAMES.md#reporting-a-game) help. Releases before 1.0 are marked
 > as pre-releases.
 
+## Help wanted: tell what happened with yours
+
+Have a Quest 3, 3S or Pro, a firmware other than 13.60, or another PS VR2 game? Try it and
+[say what happened](https://github.com/bps2414/othervisor/issues/new?template=report.md), **also if it just worked**.
+What was tried so far, what is missing and how to bring it to another headset: [headsets and firmware](docs/HEADSETS.md).
+
 ## Why
 
 A PS VR2 is expensive or hard to find in many places, and plenty of people already own another headset.
@@ -126,6 +132,7 @@ signed with your own key.
 | [Using it, controls](docs/USAGE.md) | [Português](docs/USAGE.pt-BR.md) |
 | [Settings](docs/SETTINGS.md) | [Português](docs/SETTINGS.pt-BR.md) |
 | [Games](docs/GAMES.md) | [Português](docs/GAMES.pt-BR.md) |
+| [Headsets and firmware](docs/HEADSETS.md) | [Português](docs/HEADSETS.pt-BR.md) |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | [Português](docs/TROUBLESHOOTING.pt-BR.md) |
 | [Changelog](CHANGELOG.md) | [Português](CHANGELOG.pt-BR.md) |
 | [History](docs/HISTORY.md) | [Português](docs/HISTORY.pt-BR.md) |

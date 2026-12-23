@@ -16,6 +16,12 @@ a cabeça, as mãos e os botões voltam para o jogo. Sem PS VR2 e sem PC no meio
 > firmwares, headsets e jogos são desconhecidos, e [relatos](docs/GAMES.pt-BR.md#relatar-um-jogo) ajudam. As releases
 > anteriores à 1.0 são marcadas como pré-release.
 
+## Precisa-se de ajuda: conte o que aconteceu com o seu
+
+Tem um Quest 3, 3S ou Pro, um firmware que não seja o 13.60 ou outro jogo de PS VR2? Teste e
+[conte o que aconteceu](https://github.com/bps2414/othervisor/issues/new?template=report.md), **também se só funcionou**.
+O que já foi testado, o que falta e como levar para outro headset: [headsets e firmwares](docs/HEADSETS.pt-BR.md).
+
 ## Por quê
 
 Um PS VR2 é caro ou difícil de achar em muitos lugares, e muita gente já tem outro headset. Os jogos estão no
@@ -116,6 +122,7 @@ assinado com a sua própria chave.
 
 [Instalação](docs/INSTALL.pt-BR.md) · [Uso e controles](docs/USAGE.pt-BR.md) ·
 [Ajustes](docs/SETTINGS.pt-BR.md) · [Jogos](docs/GAMES.pt-BR.md) ·
+[Headsets e firmwares](docs/HEADSETS.pt-BR.md) ·
 [Problemas](docs/TROUBLESHOOTING.pt-BR.md) · [Mudanças](CHANGELOG.pt-BR.md) · [História](docs/HISTORY.pt-BR.md) ·
 [Próximos passos e limites](docs/ROADMAP.pt-BR.md) · [Contribuir](CONTRIBUTING.pt-BR.md) ·
 [Segurança](SECURITY.pt-BR.md)

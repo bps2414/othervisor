@@ -9,7 +9,7 @@ Testados num PS5 (firmware 13.60) com um Quest 2. Os três abrem, entram em VR e
 |---|---|---|---|
 | Resident Evil Village (modo VR) | olhos lado a lado, híbrido | uma pessoa jogou o tutorial de VR inteiro na 0.3.2: cabeça, mãos e tiro; 60 imagens por segundo; imagem cheia na TV | sessões mais longas que isso; o texto dos menus não é muito nítido |
 | Horizon Call of the Mountain | olhos lado a lado | preto por uns 45 segundos enquanto carrega, depois dá para jogar: uma pessoa jogou na 0.3.3, com o campo de visão inteiro e a imagem na TV; 1440p e 8 bits porque deixa pouca memória | sessões longas |
-| Beat Saber | Unity, um olho por fatia | VR e sabres rastreados; pedindo 120, de 91 a 120 imagens por segundo nas primeiras telas; o próprio jogo desenha a imagem dele na TV | uma música inteira, vibração; uma abertura, simulada, ficou preta e abrir de novo resolveu |
+| Beat Saber | Unity, um olho por fatia | VR e sabres rastreados; uma pessoa começou uma música; pedindo 120, de 91 a 120 imagens por segundo nas primeiras telas; o próprio jogo desenha a imagem dele na TV | uma música inteira, vibração; uma abertura, simulada, ficou preta e abrir de novo resolveu |
 
 Outros jogos de PS VR2 são desconhecidos. Um jogo pode pedir algo que as bibliotecas falsas ainda não
 respondem, e aí pode se recusar a entrar em VR ou não mostrar nada. O registro diz o nome de cada função que ninguém
@@ -21,7 +21,7 @@ jogo não mostra nada nela, e só ao jogo visto pintando a imagem inteira se ped
 
 ## Relatar um jogo
 
-Jogue até acontecer, abra a página do Othervisor num celular ou computador e escolha **Copiar relatório**. Cole numa
+Relatos de jogos que funcionaram também contam. Jogue até acontecer, abra a página do Othervisor num celular ou computador e escolha **Copiar relatório**. Cole numa
 issue com o jogo, o firmware do console, o headset e o que você viu. Endereços da rede e nomes dos headsets ficam de fora.
 Não anexe arquivos de jogo, executáveis ou dumps de memória.
 

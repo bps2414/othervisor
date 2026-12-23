@@ -2,7 +2,8 @@
 
 [Português](CONTRIBUTING.pt-BR.md)
 
-Issues and pull requests are welcome, especially reports of games, headsets and firmware tried.
+Issues and pull requests are welcome, especially reports of games, headsets and firmware tried,
+also when everything worked. What is missing, and where to start with another headset: [docs/HEADSETS.md](docs/HEADSETS.md).
 
 ## Rules
 

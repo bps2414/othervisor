@@ -2,7 +2,9 @@
 
 [English](CONTRIBUTING.md)
 
-Issues e pull requests são bem-vindos, principalmente relatos de jogos, headsets e firmwares testados.
+Issues e pull requests são bem-vindos, principalmente relatos de jogos, headsets e firmwares testados,
+também quando deu tudo certo. O que falta, e por onde começar com outro headset:
+[docs/HEADSETS.pt-BR.md](docs/HEADSETS.pt-BR.md).
 
 ## Regras
 
