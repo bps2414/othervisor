@@ -13,6 +13,8 @@ Não há datas prometidas.
   - atraso do movimento até a imagem, e o tempo de ida e volta da rede;
   - dados por segundo, e pacotes perdidos;
   - bateria e temperatura do headset.
+- Um botão para marcar um momento. Quando algo estranho acontecer, é só apertar e continuar jogando: o registro guarda
+  aquele instante com todos os números acima, para achar depois.
 
 ## Antes da 1.0
 

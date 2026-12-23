@@ -13,6 +13,8 @@ No dates are promised.
   - delay from the movement to the picture, and the round trip of the network;
   - data per second, and packets lost;
   - battery and heat of the headset.
+- A button to mark a moment. When something odd happens, press it and keep playing: the log keeps that instant with all
+  the numbers above, so it can be found later.
 
 ## Before 1.0
 
