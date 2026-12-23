@@ -54,6 +54,7 @@ void vr_log(const char *fmt, ...); /* stream.h does not go together with the soc
 #define APP_VERSION NEW "/app.txt"
 #define FIRST_CHECK 20        /* seconds after the service starts */
 #define CHECK_EVERY (6 * 3600)
+#define CHECK_AGAIN 60 /* after one that failed: the network may take a while when the console starts */
 #define LARGEST (32u << 20)
 #ifndef START_SECONDS
 #define START_SECONDS 40
@@ -427,7 +428,9 @@ static void *update_thread(void *arg)
             asked = "check";
         if (asked) {
             install(asked);
-            next = time(0) + CHECK_EVERY;
+            pthread_mutex_lock(&g_lock);
+            next = time(0) + (strcmp(g_error, "network") ? CHECK_EVERY : CHECK_AGAIN);
+            pthread_mutex_unlock(&g_lock);
         }
         usleep(200000);
     }

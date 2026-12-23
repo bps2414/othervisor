@@ -3,6 +3,7 @@
 
 #include "authorities.h" /* made by build.py */
 
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mbedtls/ctr_drbg.h>
@@ -22,8 +23,11 @@
 #include <unistd.h>
 
 #define CONNECT_MS 10000
+#define DNS_MS 2000
 #define HEAD_LIMIT 16384
 #define REDIRECTS 5
+
+void vr_log(const char *fmt, ...); /* stream.h does not go together with the socket headers */
 
 typedef struct {
     int fd, secure;
@@ -81,21 +85,122 @@ static int again(connection *c, int result)
     return 0;
 }
 
-static int connect_to(const char *host, const char *port, long long until)
+/* The addresses in the answer of a DNS server, at most max. */
+static int read_addresses(const unsigned char *data, size_t size, struct in_addr *out, int max)
 {
-    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *found = 0;
-    if (getaddrinfo(host, port, &hints, &found))
-        return -1;
-    int fd = -1;
-    for (struct addrinfo *at = found; at && fd < 0; at = at->ai_next) {
+    size_t at = 12;
+    int found = 0;
+    if (size < at || (data[3] & 15))
+        return 0;
+    for (int left = 1 + (data[6] << 8 | data[7]), question = 1; left > 0 && found < max; left--, question = 0) {
+        while (at < size && data[at] && data[at] < 0xc0)
+            at += 1u + data[at];
+        at += at < size && data[at] ? 2 : 1; /* a name ends with a zero or points to another */
+        if (question) {
+            at += 4;
+            continue;
+        }
+        if (at + 10 > size)
+            break;
+        size_t length = (size_t)(data[at + 8] << 8 | data[at + 9]);
+        int address = !data[at] && data[at + 1] == 1 && length == 4;
+        at += 10;
+        if (at + length > size)
+            break;
+        if (address)
+            memcpy(&out[found++], data + at, 4);
+        at += length;
+    }
+    return found;
+}
+
+/* Asks a public DNS server, without the system. A wrong answer does no harm: the certificate is checked. */
+static int ask_server(uint32_t server, const char *host, struct in_addr *out, int max)
+{
+    unsigned char data[1500] = {0, 0, 1, 0, 0, 1}; /* one question, and the server may ask others */
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(53)};
+    uint16_t id = (uint16_t)(now_ms() * 40503u >> 4);
+    size_t used = 12;
+    memcpy(data, &id, 2);
+    for (const char *part = host; *part;) {
+        size_t length = strcspn(part, ".");
+        if (!length || length > 63 || used + length + 6 > 512)
+            return 0;
+        data[used++] = (unsigned char)length;
+        memcpy(data + used, part, length);
+        used += length;
+        part += length + (part[length] == '.');
+    }
+    memcpy(data + used, "\0\0\1\0\1", 5); /* the end of the name, IPv4 address, internet */
+    used += 5;
+    address.sin_addr.s_addr = htonl(server);
+    int fd = socket(AF_INET, SOCK_DGRAM, 0), found = 0;
+    if (fd < 0)
+        return 0;
+    if (!connect(fd, (struct sockaddr *)&address, sizeof(address)) &&
+        send(fd, data, used, MSG_NOSIGNAL) == (ssize_t)used && wait_for(fd, POLLIN, now_ms() + DNS_MS)) {
+        ssize_t got = recv(fd, data, sizeof(data), 0);
+        if (got > 12 && !memcmp(data, &id, 2))
+            found = read_addresses(data, (size_t)got, out, max);
+    }
+    close(fd);
+    return found;
+}
+
+static int ask_system(const char *host, struct in_addr *out, int max)
+{
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *list = 0;
+    int found = 0, error = getaddrinfo(host, "443", &hints, &list);
+    if (error) {
+        vr_log("  https: the system did not find %s, error %d\n", host, error);
+        return 0;
+    }
+    for (struct addrinfo *at = list; at && found < max; at = at->ai_next)
+        out[found++] = ((struct sockaddr_in *)(void *)at->ai_addr)->sin_addr;
+    freeaddrinfo(list);
+    return found;
+}
+
+static int ask_public(const char *host, struct in_addr *out, int max)
+{
+    static const uint32_t servers[] = {0x01010101, 0x08080808, 0x01010101, 0x08080808};
+    int found = 0;
+    for (size_t i = 0; i < sizeof(servers) / sizeof(*servers) && !found; i++)
+        found = ask_server(servers[i], host, out, max);
+    if (!found)
+        vr_log("  https: the public DNS servers did not find %s\n", host);
+    return found;
+}
+
+/* The system may take 30 seconds to say that it did not find a name: after that, it is only asked when the
+ * public servers do not answer. */
+static int find_host(const char *host, struct in_addr *out, int max)
+{
+    static int system_failed;
+    int found = system_failed ? ask_public(host, out, max) : ask_system(host, out, max);
+    if (found)
+        return found;
+    system_failed = !system_failed;
+    return system_failed ? ask_public(host, out, max) : ask_system(host, out, max);
+}
+
+static int connect_to(const char *host, const char *port, long long *until)
+{
+    struct in_addr found[4];
+    long long before = now_ms();
+    int count = find_host(host, found, 4), fd = -1, error = 0;
+    *until += now_ms() - before; /* a slow DNS does not use up the time of the download */
+    for (int i = 0; i < count && fd < 0; i++) {
+        struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)atoi(port)),
+                                      .sin_addr = found[i]};
         fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0)
             break;
         fcntl(fd, F_SETFL, O_NONBLOCK);
-        int error = connect(fd, at->ai_addr, at->ai_addrlen) ? errno : 0;
+        error = connect(fd, (struct sockaddr *)&address, sizeof(address)) ? errno : 0;
         socklen_t length = sizeof(error);
         long long limit = now_ms() + CONNECT_MS;
-        if (error == EINPROGRESS && (!wait_for(fd, POLLOUT, limit < until ? limit : until) ||
+        if (error == EINPROGRESS && (!wait_for(fd, POLLOUT, limit < *until ? limit : *until) ||
                                      getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length)))
             error = ETIMEDOUT;
         if (error) {
@@ -103,7 +208,8 @@ static int connect_to(const char *host, const char *port, long long until)
             fd = -1;
         }
     }
-    freeaddrinfo(found);
+    if (count && fd < 0)
+        vr_log("  https: no connection to %s, error %d\n", host, error);
     return fd;
 }
 
@@ -126,8 +232,11 @@ static int start_tls(connection *c, const char *host)
         return -1;
     mbedtls_ssl_set_bio(&c->tls, c, bio_send, bio_receive, 0);
     while ((result = mbedtls_ssl_handshake(&c->tls)))
-        if (!again(c, result))
+        if (!again(c, result)) {
+            vr_log("  https: no TLS with %s, error -0x%x, certificate 0x%x\n", host, (unsigned)-result,
+                   (unsigned)mbedtls_ssl_get_verify_result(&c->tls));
             return -1;
+        }
     return mbedtls_ssl_get_verify_result(&c->tls) ? -1 : 0;
 }
 
@@ -207,8 +316,10 @@ static int exchange(connection *c, const char *host, const char *path, char *nex
         next[size] = '\0';
         return 1;
     }
-    if (status != 200 || header(data, "Transfer-Encoding"))
+    if (status != 200 || header(data, "Transfer-Encoding")) {
+        vr_log("  https: %s answered %d\n", host, status);
         return -1;
+    }
     const char *told = header(data, "Content-Length");
     size_t expected = told ? strtoull(told, 0, 10) : 0, total = used - (size_t)(body - data);
     if (expected > limit || total > limit || (total && sink(context, body, total)))
@@ -264,9 +375,10 @@ int https_get(const char *url, int (*sink)(void *context, const void *data, size
         }
         if (*path != '/')
             return -1;
-        c.fd = connect_to(host, port, until);
+        c.fd = connect_to(host, port, &until);
         if (c.fd < 0)
             return -1;
+        c.until = until;
         mbedtls_entropy_init(&c.entropy);
         mbedtls_ctr_drbg_init(&c.random);
         mbedtls_x509_crt_init(&c.authorities);

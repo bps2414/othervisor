@@ -54,7 +54,9 @@ functions answer the game with it.
 
 ## Path of an update
 
-The service reads `update.txt` (version, hash and size of each file) from GitHub every six hours. Its last line,
+The service reads `update.txt` (version, hash and size of each file) from GitHub every six hours, and
+again after a minute when the network failed. If the DNS of the console does not find GitHub, it asks 1.1.1.1 and
+8.8.8.8. Its last line,
 `signature=`, is an ECDSA P-256 signature of every byte before it, made with one of the two keys built into the
 service; nothing of a list is used before that is checked. Keeping it in the same file means a cache never
 serves a list with the signature of another one, and the parser of 0.2.0 ignores the extra line. When asked, it
