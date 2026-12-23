@@ -15,7 +15,6 @@ headset after that one is removed.
 """
 
 import argparse
-import hashlib
 import io
 import json
 import os
@@ -23,15 +22,15 @@ import secrets
 import shutil
 import subprocess
 import sys
-import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HERE = ROOT / "quest"
-sys.path.insert(0, str(ROOT / "brand"))
+sys.path[:0] = [str(ROOT / "brand"), str(ROOT / "tools")]
 from brand import cpp, icon, languages  # noqa: E402
+from download import fetch  # noqa: E402
 
 OPENXR_VERSION = "1.1.65"
 OPENXR_URL = ("https://repo1.maven.org/maven2/org/khronos/openxr/openxr_loader_for_android/"
@@ -74,12 +73,7 @@ def openxr_loader():
         return Path(given)
     folder = ROOT / "build/openxr" / OPENXR_VERSION
     if not (folder / "jni/arm64-v8a/libopenxr_loader.so").exists():
-        print(f"downloading {OPENXR_URL}")
-        with urllib.request.urlopen(OPENXR_URL, timeout=60) as answer:
-            data = answer.read()
-        if hashlib.sha256(data).hexdigest() != OPENXR_SHA256:
-            raise SystemExit("the OpenXR loader that came down is not the expected one; nothing was used")
-        with zipfile.ZipFile(io.BytesIO(data)) as aar:
+        with zipfile.ZipFile(io.BytesIO(fetch(OPENXR_URL, OPENXR_SHA256))) as aar:
             aar.extractall(folder)
     return folder
 

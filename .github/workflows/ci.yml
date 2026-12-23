@@ -19,6 +19,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: # each file is checked against its hash when it is used
+          path: build/downloads
+          key: downloads-checks-${{ hashFiles('quest/build.py', 'ps5/service/build.py') }}
       - name: Install the compiler and ffmpeg
         run: |
           sudo apt-get update -qq
@@ -49,6 +53,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: # each file is checked against its hash when it is used
+          path: build/downloads
+          key: downloads-build-${{ hashFiles('quest/build.py', 'ps5/service/build.py') }}
       - name: PS5 payload SDK, compiler and Android NDK
         run: bash tools/ci_setup.sh
       - name: PS5 libraries

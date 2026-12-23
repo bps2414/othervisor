@@ -11,7 +11,6 @@ build/update-test/, never to dist/.
 
 import argparse
 import base64
-import hashlib
 import io
 import json
 import os
@@ -19,7 +18,6 @@ import re
 import subprocess
 import sys
 import tarfile
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -30,8 +28,9 @@ ROOT = HERE.parents[1]
 # The public keys that may sign update.txt: the main one and the one kept offline, in PEM.
 UPDATE_KEYS = Path(os.environ.get("OTHERVISOR_UPDATE_KEYS", HERE / "update_keys.pub"))
 LIBRARIES = ROOT / "ps5/libraries"
-sys.path.insert(0, str(ROOT / "brand"))
+sys.path[:0] = [str(ROOT / "brand"), str(ROOT / "tools")]
 from brand import css, icon, languages, logo  # noqa: E402
+from download import fetch  # noqa: E402
 
 SDK = Path(os.environ.get("OTHERVISOR_SDK", Path.home() / "ps5-payload-sdk-0.43"))
 VERSION = (ROOT / "VERSION").read_text().strip()
@@ -42,22 +41,6 @@ TLS_URL = f"https://github.com/Mbed-TLS/mbedtls/releases/download/{TLS}/{TLS}.ta
 TLS_SHA256 = "bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b"
 AUTHORITIES_URL = "https://curl.se/ca/cacert-2026-12-03.pem"
 AUTHORITIES_SHA256 = "e356a5219f234da64b8589947e3a6f1ed9fc0906358c8d354d804bf3c0ff2f12"
-
-
-def fetch(url, sha256):
-    kept = ROOT / "build/downloads" / url.rsplit("/", 1)[1]
-    if not kept.exists():
-        print(f"downloading {url}")
-        request = urllib.request.Request(url, headers={"User-Agent": "othervisor-build"})
-        with urllib.request.urlopen(request, timeout=60) as answer:
-            data = answer.read()
-        kept.parent.mkdir(parents=True, exist_ok=True)
-        kept.write_bytes(data)
-    data = kept.read_bytes()
-    if hashlib.sha256(data).hexdigest() != sha256:
-        kept.unlink()
-        raise SystemExit(f"{url}: not the expected file; nothing was used")
-    return data
 
 
 def tls_objects(compiler, flags, kind):

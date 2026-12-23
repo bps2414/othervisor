@@ -11,7 +11,7 @@ NDK_VERSION=28.2.13676358
 sudo apt-get update -qq
 sudo apt-get install -y -qq clang-18 llvm-18 lld-18
 
-curl -fsSL -o /tmp/sdk.zip \
+curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o /tmp/sdk.zip \
     "https://github.com/ps5-payload-dev/sdk/releases/download/v$SDK_VERSION/ps5-payload-sdk.zip"
 echo "$SDK_SHA256  /tmp/sdk.zip" | sha256sum -c -
 unzip -q /tmp/sdk.zip -d /tmp/sdk
