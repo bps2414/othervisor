@@ -18,6 +18,19 @@ No dates are promised.
 
 Both stay in the panel, without a new combination on the controllers: they have few buttons and the game needs them.
 
+### Tools, so fixes come faster
+
+Most of the time of a fix goes into opening games on a real console, again and again, and into having a headset awake.
+The aim is to find and fix most things on a PC, and to use the devices only for the last check.
+
+- Record what a game asks of the fake libraries (calls, sizes, order and times, nothing of the game itself) and play it
+  back on a PC. A problem seen once on a console could then be repeated in seconds. Recordings stay out of the repository.
+- The headset app in a window on a PC, to work on the panel, the overlay and the video without a headset.
+- One command for a round on the console: build, install, open each game, enter VR, keep the log, a photo of the TV and
+  the frames per second, and compare them with the last round.
+- Find the PS5 and the headset by themselves, instead of by address, and tell early when one is off or low on battery.
+- Run only the tests of what changed while working, and split the slowest ones. All of them still run before a version.
+
 ## Before 1.0
 
 - Run the renamed build on a console and a headset: install, the three games, PS5 screen, panel, test and set up,

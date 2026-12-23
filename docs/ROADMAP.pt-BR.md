@@ -18,6 +18,19 @@ Não há datas prometidas.
 
 Os dois ficam no painel, sem combinação nova nos controles: eles têm poucos botões e o jogo precisa deles.
 
+### Ferramentas, para as correções saírem mais rápido
+
+A maior parte do tempo de uma correção vai em abrir jogos num console de verdade, várias vezes, e em ter um headset
+acordado. A ideia é achar e corrigir quase tudo no PC e usar os aparelhos só na conferência final.
+
+- Gravar o que um jogo pede às bibliotecas falsas (chamadas, tamanhos, ordem e tempos, nada do jogo em si) e repetir isso
+  no PC. Um problema visto uma vez no console poderia ser repetido em segundos. As gravações ficam fora do repositório.
+- O app do headset numa janela do PC, para mexer no painel, na sobreposição e no vídeo sem headset.
+- Um só comando para uma rodada no console: compilar, instalar, abrir cada jogo, entrar em VR, guardar o registro, uma foto
+  da TV e os quadros por segundo, e comparar com a rodada anterior.
+- Achar o PS5 e o headset sozinho, em vez de pelo endereço, e avisar cedo quando um está desligado ou com pouca bateria.
+- Rodar só os testes do que mudou durante o trabalho, e dividir os mais lentos. Todos continuam rodando antes de uma versão.
+
 ## Antes da 1.0
 
 - Rodar a versão renomeada num console e num headset: instalar, os três jogos, a tela do PS5, o painel, o teste
