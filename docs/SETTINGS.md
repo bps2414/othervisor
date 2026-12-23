@@ -33,7 +33,7 @@ when the network worsens.
 | `bitrate` | 1000–200000 kbit/s (30000) | |
 | `codec` | `h264`, `h265` | |
 | `depth` | 8, 10 (8) | bits per color, H.265 only; 10 smooths the bands in dark areas and takes 80 MB from the game |
-| `view` | 0–2 (2) | 0 sends the whole picture of the game; 1 leaves out what the headset does not show; 2 also tells the game, which then draws less |
+| `view` | 0–2 (2) | 0 sends the whole picture of the game; 1 leaves out what the headset does not show; 2 also tells the game, which then draws less: only a game seen painting its picture to the corners, from the next time it opens, because others squeeze a mask of their own |
 | `conversion` | `gpu`, `cpu` | who converts the picture for the encoder |
 | `hz` | 0–120 (0) | pace the game aims for; 0 follows `fps` |
 | `center` | 0–60 | more resolution in the middle |

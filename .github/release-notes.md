@@ -1,26 +1,17 @@
 **Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2, with three games.
 
-### New in 0.3.2
+### New in 0.3.3
 
-Both sides changed: update the PS5 first, then the headset app.
+Only the PS5 changed: the headset app stays at 0.3.2.
 
-- **More games should work.** The fix for the triggers of Resident Evil Village no longer depends on how that copy was
-  made: whatever a copy wrote over the functions it skips, they are put back, in memory only. Village is the only real
-  game with this problem that was tried. Plugins are found in any folder of the game,
-  large ones are read too, and the log names what a game asked for and nobody answered.
-- **Changing the PS5 profile** no longer takes the controller away.
-- **Black screen while loading.** Horizon Call of the Mountain is black for about 45 seconds. The headset now says that
-  the game is loading, and what to do if it takes too long.
-- **Stutter.** The PS5 spaces the video more when the network loses packets, every quality level lowers the bitrate when
-  it must, and the video no longer stays slow when another program held the encoder as the game opened.
-- **Easier to use.** The page shows only what you need to play, with the rest under Advanced. Both the page and the
-  headset say in one line whether the network or the game is behind a problem. Clearer words in the three languages.
-- **Copy report**, on the page, puts together what a request for help needs, without network addresses or headset names.
+- **Horizon Call of the Mountain, whole view.** It showed the world through a narrow egg. Every game now starts with the
+  whole view of a PS VR2, and only one seen painting its whole picture is asked for less, which makes it sharper.
+- **Picture on the TV** for games that show nothing there during VR, such as Horizon.
+- **Steadier pace.** Games that wait for the display lost time at each picture: Horizon drew about 53 a second instead
+  of 60.
 
-**What was tried.** On the console: the three games start and draw in VR, both hands are seen, and the controller survives
-a change of profile. The new app ran on a Quest 2 that nobody was wearing. The spacing of the video was measured with a
-simulated bad network: 2.5–3.5% of the packets lost instead of 6.9%. **Nobody has played a long session with it yet**, and
-other firmware, headsets and games are unknown: reports help.
+**What was tried.** On one PS5 and a Quest 2, a person played the whole VR tutorial of Resident Evil Village (0.3.2) and the
+start of Horizon with the new view and TV. Longer sessions, other firmware, headsets and games are unknown: reports help.
 
 Right after the update, close and open the game. All the changes are in the
 [changelog](https://github.com/bps2414/othervisor/blob/main/CHANGELOG.md).

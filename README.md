@@ -17,7 +17,8 @@ your head, hands and buttons go back to the game. No PS VR2 and no PC in between
 > [!IMPORTANT]
 > **Experimental.** It was tried with one console (firmware 13.60), one headset (Quest 2) and three games,
 > which all start and draw in VR: [Resident Evil Village, Horizon Call of the Mountain and Beat Saber](docs/GAMES.md).
-> No long session was played with the current version yet: see [what was not checked](docs/ROADMAP.md). Other firmware,
+> A person played the whole VR tutorial of Village and the start of Horizon; longer sessions were not tried: see
+> [what was not checked](docs/ROADMAP.md). Other firmware,
 > headsets and games are unknown, and [reports](docs/GAMES.md#reporting-a-game) help. Releases before 1.0 are marked
 > as pre-releases.
 

@@ -5,6 +5,20 @@
 What changed for who plays, newest first. It starts at 0.3.2; earlier versions are described in their
 [releases](https://github.com/bps2414/othervisor/releases).
 
+## 0.3.3 (2026-12-23)
+
+Only the PS5 changed: the headset app stays at 0.3.2.
+
+### Added
+
+- A picture on the TV for games that show nothing there during VR, such as Horizon Call of the Mountain.
+
+### Fixed
+
+- Horizon Call of the Mountain showed the world through a narrow egg. Every game now starts with the whole view of a PS
+  VR2, and only one seen painting its whole picture is asked for less, which makes it sharper.
+- Games that wait for the display lost time at each picture: Horizon drew about 53 a second instead of 60.
+
 ## 0.3.2 (2026-12-23)
 
 Update the PS5 first, then the headset app.

@@ -81,7 +81,10 @@ to Android's package installer, through the only Java class of the project. The 
 | Unity draws one eye per texture slice and checks the Sense controllers in other places | handle both layouts; report the controllers connected |
 | A function a game needs was missing from the public lists | implement the graphics one it expects |
 | The encoder refused to allocate its memory | lend it the reprojection buffer the game already gave the headset |
-| Horizon Call of the Mountain takes all the memory at its start, leaves a counted piece for the headset and closes when it ends | see what the system still has when the game asks how much we need; with little left, send 1440p in 8 bits and leave the TV without the picture of the game |
+| Horizon Call of the Mountain takes all the memory at its start, leaves a counted piece for the headset and closes when it ends | see what the system still has when the game asks how much we need; with little left, send 1440p in 8 bits and draw the TV in 1080p, in a quarter of what a PS VR2 asks for it |
+| Horizon opens the TV and shows nothing there, because the compositor of the PS VR2 would | when the game has not changed the picture of the TV for half a second, show ours |
+| Told of the narrower view of the headset, Horizon squeezed its own round mask and the player saw through an egg | look at the corners of the picture: only a game that paints them is told, from the next time it opens |
+| Horizon drew 52–54 pictures a second even on a black screen | its wait for the display slept a whole period, on top of the time taken to draw; now it ends with the period |
 | 4K needs more memory than the game leaves | take 32 MB at the game's start (`extra_memory`) |
 | Lens distortion of the game's picture | read the game's own correction table and undo it |
 | "Jelly" warping | the lens table changed after the processor read it; the graphics processor now reads it at the right time |

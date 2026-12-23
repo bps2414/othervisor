@@ -11,10 +11,9 @@ No dates are promised.
 
 ## Not checked on a device
 
-- 0.3.2 in play. It was seen on a Quest 2 nobody was wearing and with a simulated headset: the games start, the
-  screens of the app are right and the profile of the console can change, but nobody played with it.
 - How the extra frames look in motion, and the steps against heat.
-- Horizon Call of the Mountain past its calibration scene, and the sound of Resident Evil Village.
+- Horizon Call of the Mountain for longer than its beginning.
+- The picture on the TV on another firmware, when the game opened the TV before we were there.
 - The wider spacing of the video on a Wi-Fi that really loses packets: it was measured with a simulated one.
 - Beat Saber with a full song, sound and vibration.
 - A play session of 30 minutes or more, and headset heat.
@@ -27,7 +26,7 @@ No dates are promised.
 ## Known limits
 
 - One console firmware tried (13.60) and one headset (Quest 2).
-- Beat Saber: no picture on the TV during VR. At 120 it draws 91 to 120 pictures a second. One start stayed black
+- Beat Saber: at 120 it draws 91 to 120 pictures a second. One start stayed black
   until the game was opened again, and the reason is not known.
 - Horizon Call of the Mountain is black for about 45 seconds while it loads; the app says so.
 - Resident Evil Village draws about 70 pictures a second at most: 60 is its steady rate.

@@ -32,7 +32,7 @@ bitrate que baixa quando a rede piora.
 | `bitrate` | 1000–200000 kbit/s (30000) | |
 | `codec` | `h264`, `h265` | |
 | `depth` | 8, 10 (8) | bits por cor, só em H.265; 10 suaviza as faixas em áreas escuras e tira 80 MB do jogo |
-| `view` | 0–2 (2) | 0 manda a imagem inteira do jogo; 1 deixa de fora o que o headset não mostra; 2 também avisa o jogo, que passa a desenhar menos |
+| `view` | 0–2 (2) | 0 manda a imagem inteira do jogo; 1 deixa de fora o que o headset não mostra; 2 também avisa o jogo, que passa a desenhar menos: só o jogo visto pintando a imagem até os cantos, na próxima vez que abrir, porque os outros espremem uma máscara própria |
 | `conversion` | `gpu`, `cpu` | quem converte a imagem para o codificador |
 | `hz` | 0–120 (0) | ritmo que o jogo mira; 0 segue o `fps` |
 | `center` | 0–60 | mais resolução no centro |

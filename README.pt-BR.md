@@ -11,7 +11,8 @@ a cabeça, as mãos e os botões voltam para o jogo. Sem PS VR2 e sem PC no meio
 > [!IMPORTANT]
 > **Experimental.** Foi testado com um console (firmware 13.60), um headset (Quest 2) e três jogos, e os
 > três abrem e desenham em VR: [Resident Evil Village, Horizon Call of the Mountain e Beat Saber](docs/GAMES.pt-BR.md).
-> Ainda não houve uma sessão longa com a versão atual: veja [o que não foi conferido](docs/ROADMAP.pt-BR.md). Outros
+> Uma pessoa jogou o tutorial de VR inteiro do Village e o começo do Horizon; sessões mais longas não foram testadas:
+> veja [o que não foi conferido](docs/ROADMAP.pt-BR.md). Outros
 > firmwares, headsets e jogos são desconhecidos, e [relatos](docs/GAMES.pt-BR.md#relatar-um-jogo) ajudam. As releases
 > anteriores à 1.0 são marcadas como pré-release.
 

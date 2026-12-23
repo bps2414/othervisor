@@ -11,10 +11,9 @@ Não há datas prometidas.
 
 ## Não conferido em aparelho
 
-- A 0.3.2 jogando. Ela foi vista num Quest 2 que ninguém estava usando e com um headset simulado: os jogos abrem, as
-  telas do app estão certas e dá para trocar o perfil do console, mas ninguém jogou com ela.
 - Como os quadros extras ficam em movimento, e os passos contra o calor.
-- O Horizon Call of the Mountain depois da cena de calibração, e o som do Resident Evil Village.
+- O Horizon Call of the Mountain por mais tempo que o começo dele.
+- A imagem na TV em outro firmware, quando o jogo abriu a TV antes de nós.
 - O vídeo mais espaçado num Wi-Fi que perde pacotes de verdade: foi medido com um simulado.
 - Beat Saber com uma música inteira, som e vibração.
 - Uma sessão de 30 minutos ou mais, e o aquecimento do headset.
@@ -27,7 +26,7 @@ Não há datas prometidas.
 ## Limites conhecidos
 
 - Um só firmware testado (13.60) e um só headset (Quest 2).
-- Beat Saber: sem imagem na TV durante o VR. Em 120 ele desenha de 91 a 120 imagens por segundo. Uma abertura ficou
+- Beat Saber: em 120 ele desenha de 91 a 120 imagens por segundo. Uma abertura ficou
   preta até o jogo ser aberto de novo, e o motivo não é conhecido.
 - O Horizon Call of the Mountain fica preto por uns 45 segundos enquanto carrega; o app avisa.
 - O Resident Evil Village desenha no máximo umas 70 imagens por segundo: 60 é o ritmo firme dele.
