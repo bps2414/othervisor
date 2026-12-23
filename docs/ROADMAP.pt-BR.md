@@ -4,6 +4,16 @@
 
 Não há datas prometidas.
 
+## A seguir
+
+- Números dentro do headset. Hoje eles só aparecem na TV. Uma sobreposição que dá para ligar por cima do jogo, desligada
+  por padrão, para notar algo estranho sem tirar o headset nem ler registros:
+  - quadros por segundo que o jogo desenha, e a taxa da tela do headset (60 para 120, por exemplo);
+  - se quadros extras estão sendo criados, e quantas imagens foram repetidas ou atrasaram;
+  - atraso do movimento até a imagem, e o tempo de ida e volta da rede;
+  - dados por segundo, e pacotes perdidos;
+  - bateria e temperatura do headset.
+
 ## Antes da 1.0
 
 - Rodar a versão renomeada num console e num headset: instalar, os três jogos, a tela do PS5, o painel, o teste

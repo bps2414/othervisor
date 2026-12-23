@@ -4,6 +4,16 @@
 
 No dates are promised.
 
+## Next
+
+- Numbers inside the headset. Today they are only on the TV. An overlay that can be turned on over the game, off by
+  default, to notice something odd without taking the headset off or reading logs:
+  - frames per second the game draws, and the rate of the headset's screen (60 to 120, for example);
+  - whether extra frames are being made, and how many pictures were repeated or late;
+  - delay from the movement to the picture, and the round trip of the network;
+  - data per second, and packets lost;
+  - battery and heat of the headset.
+
 ## Before 1.0
 
 - Run the renamed build on a console and a headset: install, the three games, PS5 screen, panel, test and set up,
