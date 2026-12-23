@@ -1,5 +1,5 @@
-**Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2. Most of what works was seen with the build from
-before the rename to Othervisor; since then one game entered VR with it.
+**Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2. Most of the play was with the build from
+before the rename to Othervisor; the builds since then drew three games in VR but were hardly played.
 
 ### New in 0.3.1
 
@@ -8,9 +8,9 @@ Both sides changed: update the PS5 first, then the headset app.
 - **Horizon Call of the Mountain starts.** It closed at launch: its file has another header, and it leaves little
   memory for the headset. A game that does so is now asked for less and gets 1440p in 8 bits, whatever was chosen,
   with nothing to set. The TV shows no picture of the game then.
-- **Triggers in copies of a game changed for older systems.** Some skip the functions that tell the game a trigger was
-  pulled: in Resident Evil Village the finger moved and nothing was shot. They are put back in memory; no file of the
-  game is changed.
+- **Triggers that did nothing.** In Resident Evil Village the finger could move and nothing was shot, because the
+  functions that tell the game a trigger was pulled were skipped. They are put back in memory; no file of the game is
+  changed.
 - **Sound.** Games that send sound from all around (Resident Evil Village) lost what came from some sides. Each sound
   now comes from its side, and one that stopped no longer keeps playing.
 - **Extra frames** wobble less: they leave out the shake the game adds to its picture and movements too small to trust,

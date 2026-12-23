@@ -6,7 +6,7 @@ Não há datas prometidas.
 
 ## Antes da 1.0
 
-- Rodar a versão renomeada num console e num headset: instalar, os dois jogos, a tela do PS5, o painel, o teste
+- Rodar a versão renomeada num console e num headset: instalar, os três jogos, a tela do PS5, o painel, o teste
   que configura, desinstalar e a migração da instalação antiga (AnyVR).
 
 ## Não conferido em aparelho

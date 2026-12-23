@@ -2,7 +2,8 @@
 
 [Português](GAMES.pt-BR.md)
 
-Tried on one PS5 (firmware 13.60) with a Quest 2, using the build from before the rename to Othervisor.
+Tried on one PS5 (firmware 13.60) with a Quest 2. Unless a version is given, it was seen with the build from before
+the rename to Othervisor.
 
 | Game | Engine style | Seen | Not seen or still wrong |
 |---|---|---|---|

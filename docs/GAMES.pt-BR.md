@@ -2,7 +2,8 @@
 
 [English](GAMES.md)
 
-Testados num PS5 (firmware 13.60) com um Quest 2, usando a versão de antes da mudança de nome para Othervisor.
+Testados num PS5 (firmware 13.60) com um Quest 2. Onde não há número de versão, foi visto com a versão de antes da
+mudança de nome para Othervisor.
 
 | Jogo | Estilo | Visto | Não visto ou ainda ruim |
 |---|---|---|---|

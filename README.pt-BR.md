@@ -9,10 +9,10 @@ dos dois olhos são comprimidas pelo codificador de vídeo do próprio PS5 e env
 a cabeça, as mãos e os botões voltam para o jogo. Sem PS VR2 e sem PC no meio.
 
 > [!IMPORTANT]
-> **Experimental.** Foi testado com um console (firmware 13.60), um headset (Quest 2) e dois jogos.
-> A maior parte do que se diz que funciona foi vista com a versão anterior à mudança de nome do projeto. Depois
-> dela, ele foi instalado nesse console e nesse headset e um jogo entrou em VR com ele. As releases anteriores à
-> 1.0 são marcadas como pré-release.
+> **Experimental.** Foi testado com um console (firmware 13.60), um headset (Quest 2) e três jogos.
+> A maior parte do que foi jogado foi com a versão anterior à mudança de nome do projeto. As versões de depois dela
+> desenharam os três jogos em VR, mas quase não foram jogadas: veja [o que não foi conferido](docs/ROADMAP.pt-BR.md).
+> As releases anteriores à 1.0 são marcadas como pré-release.
 
 ## Por quê
 
@@ -123,7 +123,7 @@ Para quem desenvolve (em inglês): [arquitetura](docs/ARCHITECTURE.md), [protoco
 
 ## Perguntas
 
-**Funciona com o meu jogo?** Dois jogos foram jogados: veja [docs/GAMES.pt-BR.md](docs/GAMES.pt-BR.md). Os
+**Funciona com o meu jogo?** Três jogos rodaram em VR, um deles mal foi testado: veja [docs/GAMES.pt-BR.md](docs/GAMES.pt-BR.md). Os
 outros são desconhecidos.
 
 **Pode estragar o jogo?** Os arquivos do jogo não são alterados. As bibliotecas são trocadas só na memória,

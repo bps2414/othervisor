@@ -6,7 +6,7 @@ No dates are promised.
 
 ## Before 1.0
 
-- Run the renamed build on a console and a headset: install, both games, PS5 screen, panel, test and set up,
+- Run the renamed build on a console and a headset: install, the three games, PS5 screen, panel, test and set up,
   uninstall, and the move from the old AnyVR installation.
 
 ## Not checked on a device

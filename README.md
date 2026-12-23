@@ -15,9 +15,10 @@ for both eyes are compressed by the PS5's own video encoder and sent over your n
 your head, hands and buttons go back to the game. No PS VR2 and no PC in between.
 
 > [!IMPORTANT]
-> **Experimental.** It was tried with one console (firmware 13.60), one headset (Quest 2) and two games.
-> Most of what is said to work was seen with the build before the project was renamed. Since then it was installed
-> on that console and headset and one game entered VR with it. Releases before 1.0 are marked as pre-releases.
+> **Experimental.** It was tried with one console (firmware 13.60), one headset (Quest 2) and three games.
+> Most of the play was with the build before the project was renamed. The builds since then drew all three games in
+> VR, but were hardly played: see [what was not checked](docs/ROADMAP.md). Releases before 1.0 are marked as
+> pre-releases.
 
 ## Why
 
@@ -134,7 +135,7 @@ For developers: [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.m
 
 ## FAQ
 
-**Does it work with my game?** Two games were played: see [docs/GAMES.md](docs/GAMES.md). Others are unknown.
+**Does it work with my game?** Three games ran in VR, one of them barely tried: see [docs/GAMES.md](docs/GAMES.md). Others are unknown.
 
 **Can a game be harmed?** Game files are not changed. The libraries are replaced only in memory, through
 ShadowMount+, and `uninstall` removes them.
