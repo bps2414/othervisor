@@ -11,6 +11,7 @@
 /* ---- what is imitated ---- */
 
 static int g_headset, g_lent, g_given_back, g_tv_stopped;
+static uint32_t g_tv_across_;
 static uint64_t g_tv_address;
 static uint32_t g_period;
 
@@ -33,7 +34,7 @@ void vr_hooks_install(void) {}
 void vr_hooks_finish(void) {}
 void vr_hooks_remove(void) {}
 void vr_set_period(uint32_t microseconds) { g_period = microseconds; }
-void vr_tv_memory(uint64_t address) { g_tv_address = address; }
+void vr_tv_memory(uint64_t address, uint32_t width) { g_tv_address = address, g_tv_across_ = width; }
 void vr_tv_stop(void) { g_tv_stopped++; }
 
 #define IS(call, expected) CHECK((uint32_t)(call) == (uint32_t)(expected), "0x%x", (uint32_t)(call))
@@ -121,13 +122,13 @@ static void picture(void)
 
     uint64_t mirroring[2] = {0x1000, 0x2000};
     g_tight = 1;
-    CHECK(impl_sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign().size == 0x10000);
+    CHECK(impl_sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign().size == 0x1950000);
     IS(impl_sceHmd2ReprojectionEnableMirroring(mirroring), ERR_PARAMETER_INVALID);
-    CHECK(!g_tv_address, "the TV got memory that was not asked for");
+    CHECK(g_tv_address == 0x2000 && g_tv_across_ == TV_SMALL);
     g_tight = 0;
     CHECK(impl_sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign().size == 0x5FA0000);
     IS(impl_sceHmd2ReprojectionEnableMirroring(mirroring), ERR_PARAMETER_INVALID);
-    CHECK(g_tv_address == 0x2000);
+    CHECK(g_tv_address == 0x2000 && g_tv_across_ == TV_WIDTH);
     IS(impl_sceHmd2ReprojectionDisableVrMode(), 0);
     CHECK(g_tv_stopped == 1);
     IS(impl_sceHmd2ReprojectionTerminate(), 0);

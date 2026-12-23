@@ -86,6 +86,8 @@ typedef struct {
 
 /* 0 = a format the conversion does not know. */
 int image_format(const stream_image *image, image_job *job);
+/* One pixel of the image of the game, as it is in memory; x and y as in image_view. */
+uint32_t image_pixel(const image_layout *layout, uint64_t base, uint32_t x, uint32_t y);
 /* NV12_STEP words per output column and line (stream_nv12.h). */
 #define IMAGE_STEP 5
 void image_tables(const image_layout *layout, uint32_t width, uint32_t height, uint32_t *columns,
@@ -175,8 +177,12 @@ typedef struct {
     int connected, losing, hot, charging;
     uint32_t fps, kbits, delay_us, battery;
 } tv_facts;
-/* Drawing thread. 1 = drawn at target, 0 = not ours to draw, -1 = leave the picture that is there. */
-int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target);
+/* Drawing thread. 1 = drawn at target, width across, 0 = not ours to draw, -1 = leave the picture that is there.
+ * dcb = 0 draws in a list of our own, and the picture is only complete a little later. */
+int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target, uint32_t width);
+/* Drawing thread: TV_IMAGES images for a game that gave none, and their width. 0 = not yet, or no room. */
+uint64_t tv_images(uint32_t *width);
+void tv_find_images(uint64_t now); /* video thread, once the encoder has its memory */
 void tv_update(uint64_t now, uint32_t fps, uint32_t kbits); /* video thread, as often as it likes */
 int tv_busy(void); /* the GPU still has a picture to draw */
 void tv_release(void);

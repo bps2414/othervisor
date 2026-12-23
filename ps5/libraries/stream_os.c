@@ -157,6 +157,25 @@ static int lent_get(os_memory *memory)
     return 0;
 }
 
+int os_memory_borrow(os_memory *memory, size_t size)
+{
+    *memory = (os_memory){.size = (size + PAGE_64K - 1) & ~(PAGE_64K - 1), .physical = -1};
+    if (lent_get(memory)) {
+        memset(memory->address, 0, memory->size);
+        return 0;
+    }
+    *memory = (os_memory){.physical = -1};
+    return -1;
+}
+
+size_t os_memory_left(void)
+{
+    int64_t where;
+    size_t largest = 0;
+    return sceKernelAvailableDirectMemorySize(0, (int64_t)sceKernelGetDirectMemorySize(), PAGE_64K, &where, &largest)
+               ? 0 : largest;
+}
+
 int os_memory_get(os_memory *memory, size_t size)
 {
     *memory = (os_memory){.size = (size + PAGE_64K - 1) & ~(PAGE_64K - 1), .physical = -1};

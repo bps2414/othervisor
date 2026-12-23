@@ -58,6 +58,10 @@ MODULES = {
                 "sceResourceArbitratorChangeState", "sceResourceArbitratorClearCallback",
                 "sceResourceArbitratorSetCallback",
             },
+            "libSceVideoOut": {
+                "sceVideoOutIsFlipPending", "sceVideoOutOpen", "sceVideoOutRegisterBuffers2",
+                "sceVideoOutSubmitFlip", "sceVideoOutUnregisterBuffers",
+            },
             "libSceVenc": {
                 "sceVencCreateEncoder", "sceVencDeleteEncoder", "sceVencGetCoded",
                 "sceVencGetConfig", "sceVencMapMemory", "sceVencQueryHeader",

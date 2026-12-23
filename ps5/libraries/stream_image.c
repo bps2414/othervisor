@@ -74,6 +74,13 @@ static uint32_t place_line(const image_layout *layout, uint32_t y)
     return (y >> 7) * layout->columns << 16 | swizzle_line(y & 127);
 }
 
+uint32_t image_pixel(const image_layout *layout, uint64_t base, uint32_t x, uint32_t y)
+{
+    uint32_t column = place_column(layout, x), line = place_line(layout, y);
+    uint64_t block = (uint64_t)(column >> 16) + (line >> 16);
+    return *(const uint32_t *)(base + (block << 16) + ((column ^ line) & 0xFFFFu));
+}
+
 static float image_lens(const float *lens, float at)
 {
     if (!lens)
@@ -169,7 +176,7 @@ static void tv_axis(const image_layout *layout, const image_layout *tv, uint32_t
 }
 
 /* What the left eye sees around the middle of its lens. The far corners stay out: the game leaves them
- * black, because no headset shows them. */
+ * black, because no headset shows them, and so does what goes past the view of the headset in use. */
 typedef struct {
     float left, top, across, down;
 } tv_part;
@@ -177,13 +184,15 @@ typedef struct {
 static tv_part tv_part_of(const image_layout *layout, uint32_t width, uint32_t height)
 {
     const image_view *view = &layout->view[0];
-    float across = 0.86f, down = across * layout->aspect * (float)height / (float)width;
+    int cut = view->part[0] > 0.0f;
+    float from = cut ? view->from[0] : 0.0f, all = cut ? view->part[0] : 1.0f;
+    float across = 0.86f * all, down = across * layout->aspect * (float)height / (float)width;
     if (down > 0.86f) {
         across *= 0.86f / down;
         down = 0.86f;
     }
     float left = view->middle_x - across / 2, top = view->middle_y - down / 2;
-    left = left < 0.0f ? 0.0f : left > 1.0f - across ? 1.0f - across : left;
+    left = left < from ? from : left > from + all - across ? from + all - across : left;
     top = top < 0.0f ? 0.0f : top > 1.0f - down ? 1.0f - down : top;
     return (tv_part){left, top, across, down};
 }

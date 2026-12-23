@@ -34,7 +34,7 @@ void vr_hooks_finish(void);
 void vr_hooks_remove(void);
 void vr_set_period(uint32_t microseconds);
 void vr_set_pace(uint32_t microseconds, int32_t slower); /* stream_api.pace */
-void vr_tv_memory(uint64_t address);
+void vr_tv_memory(uint64_t address, uint32_t width); /* of TV_IMAGES images, and how wide they fit */
 void vr_tv_stop(void);
 
 /* Unused fields where the fake libSceVrTracker2 tells our hooks which coordinate system is in use;

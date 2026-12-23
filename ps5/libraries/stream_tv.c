@@ -19,10 +19,12 @@ typedef uint8_t uchar;
 #define SHEETS 2u     /* one on the TV, one being drawn */
 #define SHEET_PIXELS (1700u * 112u)
 #define REFRESH_US 1000000u
+#define PLENTY ((size_t)1 << 30)
 
 typedef struct {
     gpu_marks marks;
     uint8_t reserved[256 - sizeof(gpu_marks)];
+    uint32_t list[IN_FLIGHT][256] __attribute__((aligned(256))); /* commands of our own, when the CPU flips */
     struct {
         tv_args args;
         uint8_t reserved[256 - sizeof(tv_args)];
@@ -42,6 +44,11 @@ static uint32_t g_table, g_table_used[TABLES], g_sheet_used[SHEETS];
 static tv_panel g_panels[SHEETS][TV_PANELS];
 static uint32_t g_sheet;
 static int g_lost; /* the GPU never gave it back: the memory stays */
+static os_memory g_images;   /* TV_IMAGES of them, for a game that gave none */
+static uint32_t g_images_width;
+static uint32_t g_across; /* of the pictures being drawn */
+static uint64_t g_images_at; /* 0 = none yet */
+static int g_images_wanted;
 
 /* ---- panels ---- */
 
@@ -210,6 +217,22 @@ uint32_t tv_panels(int info, const tv_facts *facts, uint32_t *pixels, uint32_t c
     return total;
 }
 
+/* The same panels for a picture of half the size. */
+static void halve(tv_panel *panel)
+{
+    uint32_t *pixels = (uint32_t *)panel->pixels, width = panel->width / 2, height = panel->height / 2;
+    for (uint32_t y = 0; y < height; y++)
+        for (uint32_t x = 0; x < width; x++) {
+            const uint32_t *from = pixels + (y * panel->width + x) * 2;
+            uint32_t out = 0;
+            for (uint32_t shift = 0; shift < 32; shift += 8)
+                out |= ((from[0] >> shift & 255) + (from[1] >> shift & 255) + (from[panel->width] >> shift & 255) +
+                        (from[panel->width + 1] >> shift & 255) + 2) / 4 << shift;
+            pixels[y * width + x] = out;
+        }
+    *panel = (tv_panel){panel->x / 2, panel->y / 2, width, height, panel->pixels};
+}
+
 /* ---- video thread ---- */
 
 /* 0 = the blocks as the game drew them; otherwise 1 + what goes over the picture. */
@@ -271,10 +294,32 @@ void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
     memset(g_panels[next], 0, sizeof(g_panels[next]));
     if (mode > 1)
         tv_panels(mode - 1, &facts, shared->sheet[next], SHEET_PIXELS, g_panels[next]);
+    for (int i = 0; i < TV_PANELS && __atomic_load_n(&g_across, __ATOMIC_RELAXED) == TV_SMALL; i++)
+        halve(&g_panels[next][i]);
     __atomic_store_n(&g_sheet, next, __ATOMIC_RELEASE);
     __atomic_store_n(&g_on, 1, __ATOMIC_RELEASE);
     shown = mode;
     last = now;
+}
+
+void tv_find_images(uint64_t now)
+{
+    static uint64_t refused;
+    if (g_images.address || g_lost || !__atomic_load_n(&g_on, __ATOMIC_ACQUIRE) ||
+        !__atomic_load_n(&g_images_wanted, __ATOMIC_ACQUIRE) || (refused && now - refused < 10000000))
+        return;
+    size_t left = os_memory_left();
+    uint32_t width = left >= PLENTY ? TV_WIDTH : TV_SMALL;
+    /* With little left, only what the game already gave the headset: it may need the rest itself. */
+    int result = width == TV_WIDTH ? os_memory_get(&g_images, TV_BYTES(TV_WIDTH) * TV_IMAGES)
+                                   : os_memory_borrow(&g_images, TV_BYTES(TV_SMALL) * TV_IMAGES);
+    vr_log("  TV: the game gave no images; ours, %u across, with %u MB left -> 0x%x\n", width, (uint32_t)(left >> 20),
+           (uint32_t)result);
+    refused = now;
+    if (result)
+        return;
+    g_images_width = width;
+    __atomic_store_n(&g_images_at, (uint64_t)g_images.address, __ATOMIC_RELEASE);
 }
 
 int tv_busy(void)
@@ -296,14 +341,31 @@ void tv_release(void)
         return;
     }
     os_memory_free(&g_memory);
+    __atomic_store_n(&g_images_at, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_images_wanted, 0, __ATOMIC_RELEASE);
+    g_images_width = 0;
+    os_memory_free(&g_images); /* hooks.c already took them off the TV */
 }
 
 /* ---- the game's drawing thread ---- */
 
-int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target)
+uint64_t tv_images(uint32_t *width)
 {
-    if (!dcb || !__atomic_load_n(&g_on, __ATOMIC_ACQUIRE))
+    __atomic_store_n(&g_images_wanted, 1, __ATOMIC_RELEASE);
+    uint64_t at = __atomic_load_n(&g_images_at, __ATOMIC_ACQUIRE);
+    *width = g_images_width;
+    return at;
+}
+
+int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target, uint32_t width)
+{
+    static gpu_submit submit;
+    if (!__atomic_load_n(&g_on, __ATOMIC_ACQUIRE))
         return 0;
+    if (!dcb && !submit && !(submit = CONFIG->own_gpu ? (gpu_submit)g_api->find("sceAgcDriverSubmitDcb") : 0))
+        return 0;
+    uint32_t height = width / 16 * 9, across = width / 128;
+    __atomic_store_n(&g_across, width, __ATOMIC_RELAXED);
     /* Who plays sees the headset: the TV may miss pictures, and the GPU of the game gets that time back. */
     static uint64_t drawn;
     uint64_t now = vr_time_us();
@@ -328,11 +390,11 @@ int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t tar
             return -1;
         if (by_gpu) {
             void *lens = shared->job[sequence % IN_FLIGHT].lens;
-            uint32_t groups = image_tv_lens_args(&layout, TV_WIDTH, TV_HEIGHT, TV_COLUMNS,
+            uint32_t groups = image_tv_lens_args(&layout, width, height, across,
                                                  (uint64_t)shared->columns[next], (uint64_t)shared->rows[next], lens);
             work[count++] = (gpu_work){&g_lens, lens, 64, groups};
         } else {
-            image_tv_tables(&layout, TV_WIDTH, TV_HEIGHT, TV_COLUMNS, shared->columns[next], shared->rows[next]);
+            image_tv_tables(&layout, width, height, across, shared->columns[next], shared->rows[next]);
         }
         g_table = next;
         g_layout = layout;
@@ -342,11 +404,12 @@ int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t tar
     *args = (tv_args){
         .columns = (uint64_t)shared->columns[g_table], .rows = (uint64_t)shared->rows[g_table],
         .source = image->base, .target = target, .red = format.red, .green = format.green,
-        .blue = format.blue, .mask = format.mask, .width = TV_WIDTH, .height = TV_HEIGHT,
+        .blue = format.blue, .mask = format.mask, .width = width, .height = height,
     };
     memcpy(args->panel, g_panels[sheet], sizeof(args->panel));
-    work[count++] = (gpu_work){&g_program, args, TV_WIDTH / 8, TV_HEIGHT / 8};
-    if (!gpu_run(dcb, &shared->marks, sequence, work, count))
+    work[count++] = (gpu_work){&g_program, args, width / 8, height / 8};
+    if (!(dcb ? gpu_run(dcb, &shared->marks, sequence, work, count)
+              : gpu_run_alone(submit, shared->list[sequence % IN_FLIGHT], 256, &shared->marks, sequence, work, count)))
         return -1;
     drawn = now;
     g_table_used[g_table] = sequence;

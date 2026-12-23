@@ -638,6 +638,53 @@ static void encoder_failed(void)
     __atomic_store_n(&g_ready, 0, __ATOMIC_RELEASE); /* the thread reopens the encoder */
 }
 
+/* Some games cover what a PS VR2 does not show with a mask of a fixed shape: told of a narrower view, they squeeze
+ * it, and the player sees through an egg. A game that paints its picture to the corners has no such mask, and only
+ * those are told of the view of the headset (vr_link_view), from the next time they open. */
+#define CORNERS_US 500000u
+#define PAINTED 40  /* pictures with something in every corner */
+#define COVERED 240 /* and with nothing in any, never one of the others */
+static void watch_corners(const slot *s, uint64_t now)
+{
+    static uint64_t last;
+    static uint32_t painted, covered;
+    static int told;
+    if (CONFIG->view != 2 || told || s->layout != AVR_STEREO || now - last < CORNERS_US || !readable(s))
+        return;
+    last = now;
+    uint32_t lit = 0, middle = 0, first = 0, differ = 0;
+    for (uint32_t i = 0; i < 10; i++) {
+        const image_view *view = &s->tables_of.view[i & 1];
+        uint32_t corner = i >> 1, side = view->width / 50, edge = view->height / 50;
+        uint32_t x = corner == 4 ? view->width / 2 : corner & 1 ? view->width - 1 - side : side;
+        uint32_t y = corner == 4 ? view->height / 2 : corner & 2 ? view->height - 1 - edge : edge;
+        uint32_t v = image_pixel(&s->tables_of, s->job.source, view->x + x, view->y + y), mask = s->job.mask;
+        int on = (v >> s->job.red & mask) > mask / 32 || (v >> s->job.green & mask) > mask / 32 ||
+                 (v >> s->job.blue & mask) > mask / 32;
+        first = i ? first : v;
+        differ |= v != first; /* a fade to one color says nothing */
+        if (corner == 4)
+            middle += on;
+        else
+            lit += on;
+    }
+    painted += lit == 8 && differ;
+    covered += !lit && middle;
+    if (painted < PAINTED && (painted || covered < COVERED))
+        return;
+    char path[96];
+    told = 1;
+    vr_text(path, sizeof(path), STREAM_PAINTS, g_api->title);
+    int file = sceKernelOpen(path, OS_WRITE_NEW, 0666);
+    if (file >= 0) {
+        sceKernelWrite(file, painted ? "1" : "0", 1);
+        sceKernelClose(file);
+    }
+    vr_log("  video: the game %s -> 0x%x\n", painted ? "paints to the corners: next time it draws just what the headset shows"
+                                                     : "covers its corners: it keeps the view of a PS VR2",
+           (uint32_t)file);
+}
+
 static void start_encoding(uint32_t index)
 {
     slot *s = &g_slots[index];
@@ -645,6 +692,7 @@ static void start_encoding(uint32_t index)
     if (s->layout == AVR_STEREO)
         check_lens(s, (gpu_slot *)g_shared.address + index);
     uint64_t start = vr_time_us();
+    watch_corners(s, start);
     uint32_t convert_us;
     if (g_mode == BY_GPU) {
         convert_us = gpu_time_us(&((gpu_slot *)g_shared.address + index)->marks, start);
@@ -964,6 +1012,8 @@ static void *video_thread(void *arg)
         if (g_slot_count || (!wanted && __atomic_load_n(&g_image_bytes, __ATOMIC_ACQUIRE))) {
             take_offer();
             tv_update(now, g_last_drawn, g_last_kbits);
+            if (g_slot_count)
+                tv_find_images(now);
         }
         if (!wanted || !__atomic_load_n(&g_image_bytes, __ATOMIC_ACQUIRE)) {
             /* Nobody watching: give the encoder and the memory back, the PS5 screen may need them. */
@@ -1059,6 +1109,17 @@ static void stream_stop(void)
     net_stop();
 }
 
+int sceVideoOutOpen(int, int, int, const void *);
+int sceVideoOutRegisterBuffers2(int, int, int, const void *, int, const void *, int, void *);
+int sceVideoOutUnregisterBuffers(int, int);
+int sceVideoOutSubmitFlip(int, int, uint32_t, int64_t);
+int sceVideoOutIsFlipPending(int);
+static void *const g_video_out[TV_FUNCTIONS] = {
+    [TV_OPEN] = sceVideoOutOpen, [TV_REGISTER] = sceVideoOutRegisterBuffers2,
+    [TV_UNREGISTER] = sceVideoOutUnregisterBuffers, [TV_SUBMIT] = sceVideoOutSubmitFlip,
+    [TV_PENDING] = sceVideoOutIsFlipPending,
+};
+
 int module_start(size_t args, const void *argp)
 {
     stream_api *api = argp && args == sizeof(void *) ? *(stream_api *const *)argp : 0;
@@ -1083,6 +1144,8 @@ int module_start(size_t args, const void *argp)
             return 0;
         }
         api->tv = tv_draw;
+        api->tv_images = tv_images;
+        api->video_out = g_video_out;
         api->flip = stream_flip;
         api->layer = stream_layer;
         api->lend = stream_lend;

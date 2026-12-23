@@ -102,6 +102,8 @@ void os_memory_unlend(void);
 
 /* Direct memory both the CPU and the GPU see: the lent one first, then the system's. 0 = ok. */
 int os_memory_get(os_memory *memory, size_t size);
+int os_memory_borrow(os_memory *memory, size_t size); /* only from what the game lent */
+size_t os_memory_left(void); /* the largest piece the system still has */
 void os_memory_free(os_memory *memory);
 /* 1 = the CPU can read the whole range; asks for the permission if it is missing. */
 int os_memory_readable(const void *address, size_t size);

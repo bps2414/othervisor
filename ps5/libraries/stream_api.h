@@ -8,16 +8,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STREAM_API_VERSION 9
+#define STREAM_API_VERSION 10
 #define TV_WIDTH 3840u
 #define TV_HEIGHT 2160u
 #define TV_COLUMNS (TV_WIDTH / 128u) /* blocks of 128x128 */
+enum { TV_OPEN, TV_REGISTER, TV_UNREGISTER, TV_SUBMIT, TV_PENDING, TV_FUNCTIONS };
+#define TV_IMAGES 3
+#define TV_SMALL 1920u /* across, where the game leaves little memory */
+#define TV_BYTES(width) (((width) / 128u) * (((width) / 16u * 9u + 127u) / 128u) << 16) /* of one, 16:9 */
 #define STREAM_4K_MEMORY 32 /* MiB: with less, 4K only fits one encoder input */
 #define STREAM_10_BITS_MEMORY 80 /* MB; seen to be enough up to 3840x2160; with 32 not even 2560x1440 fit */
 #define LAYER_WORDS 72 /* of the registered layer */
 #ifndef STREAM_FOLDER /* the tests on the PC use another folder */
 #define STREAM_FOLDER "/data/othervisor"
 #endif
+#define STREAM_PAINTS STREAM_FOLDER "/paints_%s" /* title: 1 = its picture reaches the corners */
 
 enum { SOUND_TV, SOUND_HEADSET, SOUND_BOTH };
 enum { CODEC_H264 = 1, CODEC_HEVC = 2 };
@@ -55,7 +60,7 @@ typedef struct {
     int tv;          /* 0 = the left eye as the game drew it, 1 = 16:9 and straight */
     int tv_info;     /* what goes over it: 0 nothing, 1 two corners, 2 a bar */
     int tv_fps;      /* how often it is drawn with a headset in use; 0 = every picture */
-    int view;        /* what the headset does not show: 0 sent as before, 1 cut, 2 not even drawn by the game */
+    int view;        /* what the headset does not show: 0 sent as before, 1 cut, 2 not even drawn by a game without a mask of its own */
     int depth;       /* bits a colour in H.265, 8 or 10 */
     int follow;      /* 1 = the pace of the game follows the display of the headset */
     int hand_ahead;  /* ms a hand is predicted at most, with hand_steady */
@@ -110,7 +115,9 @@ typedef struct {
     void (*lend)(void *address, size_t size);
     void (*give_back)(void);
     /* The picture for the TV, at target: as tv_draw in stream.h. */
-    int (*tv)(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target);
+    int (*tv)(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target, uint32_t width);
+    uint64_t (*tv_images)(uint32_t *width); /* as in stream.h */
+    void *const *video_out; /* TV_FUNCTIONS of the system: a game that never opens the TV does not have them all */
     void (*quiet)(void); /* waits for the reading of the images to end: they are about to go away */
     void (*stop)(void);
 } stream_api;
@@ -133,7 +140,9 @@ void vr_link_lend(void *address, size_t size);
 void vr_link_give_back(void);
 void vr_link_quiet(void);
 void vr_link_flip(void *dcb, int index, int64_t flip_arg);
-int vr_link_tv(void *dcb, int index, int64_t flip_arg, uint64_t target);
+int vr_link_tv(void *dcb, int index, int64_t flip_arg, uint64_t target, uint32_t width);
+uint64_t vr_link_tv_images(uint32_t *width);
+void *vr_link_video_out(int function); /* TV_*, 0 = streaming is off */
 void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer);
 /* The two below return 1 when the headset answered. hand: 0 left, 1 right, -1 other. */
 int vr_link_tracker(int hand, const int32_t *param, uint8_t *result);

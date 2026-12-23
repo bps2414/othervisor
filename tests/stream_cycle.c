@@ -168,14 +168,22 @@ void net_rumble(int hand, uint8_t strength) { (void)hand, (void)strength; }
 int net_take_key(void) { return 0; }
 uint32_t net_bitrate(void) { return 20000; }
 
-int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target)
+int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target, uint32_t width)
 {
-    (void)dcb, (void)image, (void)flip_arg, (void)target;
+    (void)dcb, (void)image, (void)flip_arg, (void)target, (void)width;
     return 0;
 }
 void tv_update(uint64_t now, uint32_t fps, uint32_t kbits) { (void)now, (void)fps, (void)kbits; }
 int tv_busy(void) { return 0; }
 void tv_release(void) {}
+uint32_t image_pixel(const image_layout *layout, uint64_t base, uint32_t x, uint32_t y) { return (void)layout, (void)base, x ^ y; }
+uint64_t tv_images(uint32_t *width) { return *width = 0, 0; }
+void tv_find_images(uint64_t now) { (void)now; }
+int sceVideoOutOpen(int a, int b, int c, const void *d) { return (void)a, (void)b, (void)c, (void)d, -1; }
+int sceVideoOutRegisterBuffers2(int a, int b, int c, const void *d, int e, const void *f, int g, void *h) { return (void)a, (void)b, (void)c, (void)d, (void)e, (void)f, (void)g, (void)h, -1; }
+int sceVideoOutIsFlipPending(int a) { return (void)a, 0; }
+int sceVideoOutUnregisterBuffers(int a, int b) { return (void)a, (void)b, -1; }
+int sceVideoOutSubmitFlip(int a, int b, uint32_t c, int64_t d) { return (void)a, (void)b, (void)c, (void)d, -1; }
 void sound_mix(uint32_t source, const float *stereo, uint32_t frames) { (void)source, (void)stereo, (void)frames; }
 int pose_tracker(int device, uint32_t system, uint8_t *result) { (void)device, (void)system, (void)result; return 0; }
 int pose_locate(uint32_t system, uint32_t current, float pose[8]) { (void)system, (void)current, (void)pose; return 0; }

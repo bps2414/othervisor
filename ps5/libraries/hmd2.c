@@ -58,7 +58,7 @@ typedef struct {
 } gaze_param;
 
 static int g_initialized;
-static int g_no_tv; /* no room for the images of the TV: it stays as the game leaves it */
+static uint32_t g_tv_across = TV_WIDTH; /* what the memory asked for the TV is enough for */
 static int g_open;
 static int g_reprojection;
 static uint32_t g_timing_us = DEFAULT_TIMING_US;
@@ -262,8 +262,10 @@ size_align impl_sceHmd2ReprojectionQuerySeeThroughBufferSizeAlign(void)
 
 size_align impl_sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign(void)
 {
-    g_no_tv = vr_link_tight("TV memory");
-    return (size_align){g_no_tv ? 0x10000 : 0x5FA0000, 0x10000};
+    /* Never more than for a PS VR2, which every game counts on. The encoder also lives on what is left. */
+    _Static_assert(TV_BYTES(TV_WIDTH) * TV_IMAGES == 0x5FA0000, "what a PS VR2 asks");
+    g_tv_across = vr_link_tight("TV memory") ? TV_SMALL : TV_WIDTH;
+    return (size_align){TV_BYTES(g_tv_across) * TV_IMAGES, 0x10000};
 }
 
 size_align impl_sceHmd2ReprojectionGetMirroringWorkMemorySizeAlign(void)
@@ -290,6 +292,7 @@ int32_t impl_sceHmd2ReprojectionTerminate(void)
 {
     if (!__atomic_exchange_n(&g_reprojection, 0, __ATOMIC_ACQ_REL))
         RET(ERR_REPROJECTION_NOT_INITIALIZED);
+    vr_tv_stop();
     vr_link_give_back(); /* the game is about to free the memory */
     RET(0);
 }
@@ -351,8 +354,8 @@ int32_t impl_sceHmd2ReprojectionGetPredictedDisplayTime(int64_t flip_arg, uint64
  * the game keeps flipping the TV picture by itself and hooks.c puts VR in it. */
 int32_t impl_sceHmd2ReprojectionEnableMirroring(const uint64_t param[2])
 {
-    if (param && !g_no_tv)
-        vr_tv_memory(param[1]); /* param[0] = work area, param[1] = TV images */
+    if (param)
+        vr_tv_memory(param[1], g_tv_across); /* param[0] = work area, param[1] = TV images */
     RET(ERR_PARAMETER_INVALID);
 }
 

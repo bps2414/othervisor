@@ -168,6 +168,14 @@ uint32_t vr_link_period(uint32_t asked)
     return g_config.hz || period > asked ? period : asked;
 }
 
+/* 1 = seen before painting its picture to the corners (watch_corners in stream_main.c). */
+static int paints_all(void)
+{
+    char path[96], text[4];
+    vr_text(path, sizeof(path), STREAM_PAINTS, vr_title());
+    return read_text(path, text, sizeof(text)) > 0 && *text == '1';
+}
+
 /* The service writes in view.txt what the last headset shows: "outer nose up down", in thousandths. Read once:
  * a game asks when it starts and does not expect another answer. Never more than a PS VR2 shows, and the same
  * up and down, as there: a game may count on both. */
@@ -181,6 +189,10 @@ void vr_link_view(float tangents[4])
         char text[64];
         int values[4] = {0}, count = 0;
         state = 1;
+        if (!paints_all()) {
+            vr_log("  view of a PS VR2: the game was not seen painting to the corners yet\n");
+            return;
+        }
         if (read_text(STREAM_FOLDER "/view.txt", text, sizeof(text)) > 0)
             for (const char *at = text; count < 4 && *at >= '0' && *at <= '9'; count++) {
                 while (*at >= '0' && *at <= '9' && values[count] < 100000)
@@ -223,11 +235,21 @@ void vr_link_flip(void *dcb, int index, int64_t flip_arg)
         g_api.flip(dcb, &g_images[index], flip_arg);
 }
 
-int vr_link_tv(void *dcb, int index, int64_t flip_arg, uint64_t target)
+int vr_link_tv(void *dcb, int index, int64_t flip_arg, uint64_t target, uint32_t width)
 {
     if (!g_api.tv || index < 0 || index >= 16 || !g_images[index].base)
         return 0;
-    return g_api.tv(dcb, &g_images[index], flip_arg, target);
+    return g_api.tv(dcb, &g_images[index], flip_arg, target, width);
+}
+
+uint64_t vr_link_tv_images(uint32_t *width)
+{
+    return g_api.tv_images ? g_api.tv_images(width) : 0;
+}
+
+void *vr_link_video_out(int function)
+{
+    return g_api.video_out ? g_api.video_out[function] : 0;
 }
 
 void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer)

@@ -15,12 +15,15 @@ static stream_api g_table_ = {.config = &g_config, .title = "TEST"};
 /* What stream_tv.c takes from the parts that are not here. */
 static int g_gpu_runs = 1, g_gpu_pending;
 static const tv_args *g_given;
+static int g_none, g_alone;
+static size_t g_left = (size_t)8 << 30;
+static uint32_t g_across = TV_WIDTH;
 size_t gpu_code_size(int shader) { return (void)shader, 256; }
 gpu_program gpu_place(int shader, void *address) { return (void)shader, (gpu_program){.code = (uint64_t)address}; }
 int gpu_run(void *dcb, gpu_marks *marks, uint32_t sequence, const gpu_work *work, uint32_t count)
 {
     (void)dcb;
-    CHECK(count == 1 && work->groups_x == 480 && work->groups_y == 270);
+    CHECK(count == 1 && work->groups_x == g_across / 8 && work->groups_y == g_across / 128 * 9);
     g_given = work->args;
     if (g_gpu_runs && !g_gpu_pending)
         marks->done = sequence;
@@ -31,6 +34,15 @@ int os_memory_get(os_memory *memory, size_t size)
     *memory = (os_memory){.address = aligned_alloc(0x10000, (size + 0xFFFF) & ~0xFFFFull), .size = size};
     memset(memory->address, 0, (size + 0xFFFF) & ~0xFFFFull);
     return 0;
+}
+int os_memory_borrow(os_memory *memory, size_t size) { return g_none ? -1 : os_memory_get(memory, size); }
+size_t os_memory_left(void) { return g_left; }
+int gpu_run_alone(gpu_submit submit, uint32_t *list, uint32_t capacity, gpu_marks *marks, uint32_t sequence,
+                  const gpu_work *work, uint32_t count)
+{
+    (void)submit, (void)capacity;
+    g_alone++;
+    return gpu_run(list, marks, sequence, work, count);
 }
 void os_memory_free(os_memory *memory) { free(memory->address), memory->address = 0; }
 static avr_device g_device = {.battery = 78};
@@ -100,9 +112,9 @@ static void straight(void)
                 (x < 2000 ? x * 1023 / 1999 : 0) << 20 | (y * 1023 / 2039) << 10;
     image.base = (uint64_t)data;
     g_config.tv = 1;
-    CHECK(tv_draw(&image, &image, 0, (uint64_t)target) == 0, "drew before it was ready");
+    CHECK(tv_draw(&image, &image, 0, (uint64_t)target, TV_WIDTH) == 0, "drew before it was ready");
     tv_update(2000000, 60, 30000);
-    CHECK(tv_draw(&image, &image, 0, (uint64_t)target) == 1);
+    CHECK(tv_draw(&image, &image, 0, (uint64_t)target, TV_WIDTH) == 1);
     show(out);
     /* 86% of the width, around 0.55 as far as the border allows; as high as 16:9 asks. */
     double part = 0.86 * (2000.0 / 2040) * 9 / 16;
@@ -118,24 +130,24 @@ static void straight(void)
 static void life(void)
 {
     stream_image image = picture((uint8_t *)0x100000);
-    g_config.tv = 0;
+    g_config.tv = 0, g_config.own_gpu = 0;
     tv_update(2000000, 60, 30000);
-    CHECK(!g_memory.address && tv_draw(&image, &image, 0, 0x10000) == 0);
+    CHECK(!g_memory.address && tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 0);
     g_device.tv = AVR_TV_DOCK; /* chosen in the headset, whatever the file says */
     tv_update(2100000, 60, 30000);
-    CHECK(tv_draw(&image, &image, 0, 0x10000) == 1 && g_given->panel[0].width && !g_given->panel[1].width);
-    CHECK(tv_draw(0, &image, 0, 0x10000) == 0); /* flip from the CPU: no list to write in */
+    CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 1 && g_given->panel[0].width && !g_given->panel[1].width);
+    CHECK(tv_draw(0, &image, 0, 0x10000, TV_WIDTH) == 0); /* flip from the CPU, without own_gpu */
     g_layout_kind = AVR_FLAT;
-    CHECK(tv_draw(&image, &image, 0, 0x10000) == 0);
+    CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 0);
     g_layout_kind = AVR_STEREO;
     g_device.tv = AVR_TV_CORNERS;
     tv_update(2200000, 60, 30000);
-    CHECK(tv_draw(&image, &image, 0, 0x10000) == 1 && g_given->panel[0].width && g_given->panel[1].width);
+    CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 1 && g_given->panel[0].width && g_given->panel[1].width);
     /* A GPU that is behind: nothing it may be reading changes, and the picture on the TV stays. */
     g_gpu_pending = 1;
     int drawn = 0;
     for (int i = 0; i < 10; i++)
-        drawn += tv_draw(&image, &image, 0, 0x10000) == 1;
+        drawn += tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 1;
     CHECK(drawn == (int)IN_FLIGHT, "%d", drawn);
     CHECK(tv_busy());
     tv_update(9000000, 60, 30000), tv_update(19000000, 60, 30000);
@@ -143,12 +155,49 @@ static void life(void)
     ((tv_shared *)g_memory.address)->marks.done = g_sequence;
     g_gpu_pending = 0;
     g_gpu_runs = 0; /* no room in the game's list */
-    CHECK(tv_draw(&image, &image, 0, 0x10000) == -1 && !tv_busy());
+    CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == -1 && !tv_busy());
     g_gpu_runs = 1;
     tv_release();
-    CHECK(!g_memory.address && tv_draw(&image, &image, 0, 0x10000) == 0);
+    CHECK(!g_memory.address && tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 0);
     tv_update(30000000, 60, 30000); /* and back, with new memory */
-    CHECK(tv_draw(&image, &image, 0, 0x10000) == 1);
+    CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 1);
+}
+
+static void *find(const char *name) { return (void)name, (void *)find; }
+
+/* A game that gave no images and flips from the CPU. */
+static void ours(void)
+{
+    uint32_t width = 9;
+    stream_image image = picture((uint8_t *)0x100000);
+    tv_release();
+    g_config.tv = 1, g_config.own_gpu = 1, g_device.tv = AVR_TV_DOCK, g_table_.find = find;
+    tv_find_images(40000000);
+    CHECK(!g_images.address, "nobody asked");
+    CHECK(!tv_images(&width));
+    tv_find_images(40000000);
+    CHECK(!g_images.address, "before the TV is on");
+    tv_update(40000000, 60, 30000);
+    g_left = 100 << 20, g_none = 1;
+    tv_find_images(41000000);
+    CHECK(!tv_images(&width), "took from a game with little left");
+    g_none = 0;
+    tv_find_images(42000000);
+    CHECK(!tv_images(&width), "asked again too soon");
+    tv_find_images(52000000);
+    CHECK(tv_images(&width) && width == TV_SMALL && g_images.size == 3 * 15 * 9 << 16);
+    g_across = TV_SMALL, g_alone = 0;
+    CHECK(tv_draw(0, &image, 0, 0x10000, TV_SMALL) == 1);
+    tv_update(52000000, 60, 30000), g_alone = 0;
+    CHECK(tv_draw(0, &image, 0, 0x10000, TV_SMALL) == 1 && g_alone == 1 && g_given->width == 1920 && g_given->height == 1080);
+    CHECK(g_given->panel[0].height == SHEET_HEIGHT / 2 && g_given->panel[0].x + g_given->panel[0].width <= TV_SMALL &&
+          g_given->panel[0].y + g_given->panel[0].height <= 1080);
+    tv_release();
+    CHECK(!g_images.address && !tv_images(&width));
+    g_left = (size_t)8 << 30, g_across = TV_WIDTH;
+    tv_update(70000000, 60, 30000), tv_find_images(70000000);
+    CHECK(tv_images(&width) && width == TV_WIDTH);
+    tv_release();
 }
 
 static void panels(void)
@@ -272,7 +321,7 @@ static int photo(char **args)
     image.base = (uint64_t)data;
     g_device.tv = (uint8_t)(AVR_TV_CLEAN + atoi(args[6]));
     tv_update(2000000, 60, 30000);
-    if (tv_draw(&image, &image, 0, (uint64_t)target) != 1)
+    if (tv_draw(&image, &image, 0, (uint64_t)target, TV_WIDTH) != 1)
         return puts("not drawn"), 1;
     show(out);
     f = fopen(args[5], "wb");
@@ -297,6 +346,7 @@ int main(int count, char **args)
         return photo(args);
     run_case("straight picture, cut to 16:9", straight);
     run_case("memory, options and a slow GPU", life);
+    run_case("images for a game that gave none", ours);
     run_case("panels", panels);
     run_case("lens tables by the GPU", lens);
     return finish("tv");

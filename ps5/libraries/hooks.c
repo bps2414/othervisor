@@ -72,6 +72,7 @@ static void trigger(int kind)
 }
 
 static void patch_late(void);
+static uint64_t g_next_vblank; /* 0 = the thread has not started */
 
 static void *vblank_thread(void *arg)
 {
@@ -90,6 +91,7 @@ static void *vblank_thread(void *arg)
             late_tries--;
             patch_late();
         }
+        __atomic_store_n(&g_next_vblank, next > now ? next : now, __ATOMIC_RELEASE);
         if (next > now)
             sceKernelUsleep((uint32_t)(next - now));
         else
@@ -197,22 +199,25 @@ static uint32_t *(*orig_sceAgcDcbDmaData)(void *, uint8_t, uint8_t, uint8_t, uin
  * The game leaves the TV black in VR, because the compositor of the system is the one that draws it. The
  * headset image has both eyes side by side in 4000x2040 and the TV only takes up to 3840x2160, so the GPU
  * copies the blocks of the left eye of each frame to the middle of three 4K images, in the memory the game
- * already reserved for the PS VR2 mirror. Source and target use the same swizzle in blocks of 64 KiB, which
+ * already reserved for the PS VR2 mirror. A game that reserved none, or that never opens the TV because it counts on
+ * the compositor, gets images of ours and we do the flips. Source and target use the same swizzle in blocks of 64 KiB, which
  * does not depend on where the block is, so copying whole blocks is enough. */
 
 #define TILE_SIDE 128u /* pixels, with 4 bytes each */
 #define TILE_BYTES 0x10000u
 #define TV_ROWS ((TV_HEIGHT + TILE_SIDE - 1) / TILE_SIDE)
-#define TV_IMAGE_BYTES (TV_COLUMNS * TV_ROWS * TILE_BYTES)
-#define TV_IMAGES 3
 #define TV_FIRST_IMAGE 8 /* the game uses the first images and set 0 */
 #define TV_SET 1
-_Static_assert(TV_IMAGE_BYTES * TV_IMAGES == 0x5FA0000, "size asked from the game in hmd2.c");
 
 static int g_tv = -1;
 static uint64_t g_tv_memory;
 static int g_tv_ready;
 static uint32_t g_tv_next;
+static uint32_t g_tv_width = TV_WIDTH;
+static uint64_t g_tv_format;
+static uint64_t g_tv_flipped; /* when the game last changed the picture of the TV */
+static uint64_t g_tv_images;  /* ours, for a game that gave none */
+static void *g_tv_thread;     /* opens the TV: that may take longer than a picture */
 static int g_tv_current = -1;
 static struct {
     uint64_t base;
@@ -221,11 +226,15 @@ static struct {
 } g_vr_images[16];
 
 static void *find_original(const char *name);
+static int (*orig_sceVideoOutOpen)(int, int, int, const void *);
+static uint32_t *(*orig_sceAgcDcbSetFlip)(void *, uint32_t, int, uint32_t, int64_t);
 
-void vr_tv_memory(uint64_t address)
+void vr_tv_memory(uint64_t address, uint32_t width)
 {
-    if (!g_tv_ready)
-        g_tv_memory = address;
+    if (g_tv_ready || g_tv_thread)
+        return;
+    g_tv_memory = address;
+    g_tv_width = width;
 }
 
 /* The image the TV should show in place of the one the game asked for. */
@@ -233,11 +242,13 @@ static int tv_image(int handle, int image)
 {
     int current = __atomic_load_n(&g_tv_current, __ATOMIC_ACQUIRE);
     g_tv = handle;
+    g_tv_flipped = vr_time_us();
     return current >= 0 && image >= 0 ? current : image;
 }
 
 static void tv_start(uint64_t format)
 {
+    g_tv_format = format;
     if (g_tv_ready || g_tv < 0 || !g_tv_memory || (g_tv_memory & (TILE_BYTES - 1))) {
         vr_log("  TV: ready=%d output=0x%x memory=%X\n", g_tv_ready, (uint32_t)g_tv, g_tv_memory);
         return;
@@ -246,16 +257,103 @@ static void tv_start(uint64_t format)
         orig_sceAgcDcbDmaData = find_original("sceAgcDcbDmaData");
     video_buffer images[TV_IMAGES];
     for (uint32_t i = 0; i < TV_IMAGES; i++)
-        images[i] = (video_buffer){(void *)(g_tv_memory + i * TV_IMAGE_BYTES), 0, {0, 0}};
-    video_attribute attribute = {.width = TV_WIDTH, .height = TV_HEIGHT, .format = format};
+        images[i] = (video_buffer){(void *)(g_tv_memory + i * TV_BYTES(g_tv_width)), 0, {0, 0}};
+    video_attribute attribute = {.width = g_tv_width, .height = g_tv_width / 16 * 9, .format = format};
     int result = orig_sceVideoOutRegisterBuffers2(g_tv, TV_SET, TV_FIRST_IMAGE, images, TV_IMAGES,
                                                   &attribute, 0, 0);
-    vr_log("  TV: three 4K images at %X -> 0x%x, copy=%d\n", g_tv_memory, (uint32_t)result,
+    vr_log("  TV: three images, %u across, at %X -> 0x%x, copy=%d\n", g_tv_width, g_tv_memory, (uint32_t)result,
            orig_sceAgcDcbDmaData != 0);
     g_tv_ready = result >= 0 && orig_sceAgcDcbDmaData;
 }
 
+#define TV_HANDLE 0x4E100100
+static void *tv_thread(void *arg)
+{
+    (void)arg;
+    if (!orig_sceVideoOutOpen)
+        orig_sceVideoOutOpen = vr_link_video_out(TV_OPEN);
+    if (!orig_sceVideoOutRegisterBuffers2)
+        orig_sceVideoOutRegisterBuffers2 = vr_link_video_out(TV_REGISTER);
+    if (!orig_sceVideoOutSubmitFlip)
+        orig_sceVideoOutSubmitFlip = vr_link_video_out(TV_SUBMIT);
+    if (!orig_sceVideoOutUnregisterBuffers)
+        orig_sceVideoOutUnregisterBuffers = vr_link_video_out(TV_UNREGISTER);
+    if (!orig_sceVideoOutIsFlipPending)
+        orig_sceVideoOutIsFlipPending = vr_link_video_out(TV_PENDING);
+    if (!orig_sceAgcDcbSetFlip)
+        orig_sceAgcDcbSetFlip = find_original("sceAgcDcbSetFlip");
+    if (!orig_sceVideoOutOpen || !orig_sceVideoOutRegisterBuffers2 || !orig_sceVideoOutSubmitFlip ||
+        !orig_sceVideoOutUnregisterBuffers) {
+        vr_log("  TV: a function of the system was not found\n");
+        return 0;
+    }
+    if (g_tv < 0) {
+        int handle = orig_sceVideoOutOpen(0xFF, 0, 0, 0);
+        vr_log("  TV: the game changes nothing on it; opened -> 0x%x\n", (uint32_t)handle);
+        /* Taken: the game opened it before we were here. The handle was the same in every game. */
+        if (handle < 0 && orig_sceVideoOutIsFlipPending) {
+            int pending = orig_sceVideoOutIsFlipPending(TV_HANDLE);
+            vr_log("  TV: 0x%x answers 0x%x\n", TV_HANDLE, (uint32_t)pending);
+            handle = pending >= 0 ? TV_HANDLE : -1;
+        }
+        if (handle < 0)
+            return 0;
+        g_tv = handle;
+    }
+    tv_start(g_tv_format);
+    return 0;
+}
+
+#define TV_IDLE_US 500000u
+/* On the drawing thread, at each picture until there is something to draw on. */
+static void tv_look(void)
+{
+    enum { PATIENCE = 120 }; /* pictures a game that gave the memory has to open the TV by itself */
+    static uint32_t looked;
+    if (g_tv_thread)
+        return;
+    if (!g_tv_memory) {
+        uint32_t width = 0;
+        if (vr_time_us() - g_tv_flipped < TV_IDLE_US)
+            return; /* it shows something of its own there */
+        g_tv_images = vr_link_tv_images(&width);
+        if (!g_tv_images)
+            return;
+        g_tv_width = width;
+        g_tv_memory = g_tv_images;
+    } else if (++looked < PATIENCE) {
+        return;
+    }
+    if (scePthreadCreate(&g_tv_thread, 0, tv_thread, 0, "othervisor-tv"))
+        g_tv_thread = 0;
+}
+
+/* The game does not change the picture of the TV: we do, with ours. */
+static void tv_flip(void *dcb, int image, int64_t arg)
+{
+    enum { AT_VBLANK = 1 };
+    if (vr_time_us() - g_tv_flipped < TV_IDLE_US)
+        return;
+    if (!dcb)
+        orig_sceVideoOutSubmitFlip(g_tv, image, AT_VBLANK, arg);
+    else if (orig_sceAgcDcbSetFlip)
+        orig_sceAgcDcbSetFlip(dcb, (uint32_t)g_tv, image, AT_VBLANK, arg);
+}
+
+static void tv_unregister(void);
 void vr_tv_stop(void)
+{
+    if (g_tv_thread)
+        scePthreadJoin(g_tv_thread, 0);
+    g_tv_thread = 0;
+    tv_unregister();
+    if (g_tv_images) {
+        g_tv_images = g_tv_memory = 0;
+        g_tv_width = TV_WIDTH;
+    }
+}
+
+static void tv_unregister(void)
 {
     if (!g_tv_ready)
         return;
@@ -305,17 +403,26 @@ static int gpu_copy(void *dcb, uint64_t to, uint64_t from, uint32_t tiles, int l
 
 static void copy_to_tv(void *dcb, int image, int64_t arg)
 {
+    static int waiting = -1; /* drawn in a list of ours: shown when the next one is asked for */
     if (!g_tv_ready || image < 0 || image >= 16 || !g_vr_images[image].base) {
         __atomic_store_n(&g_tv_current, -1, __ATOMIC_RELEASE);
+        waiting = -1;
+        if (!g_tv_ready)
+            tv_look();
         return;
     }
     uint32_t next = g_tv_next % TV_IMAGES;
-    int drawn = vr_link_tv(dcb, image, arg, g_tv_memory + next * TV_IMAGE_BYTES);
-    if (drawn < 0)
+    int drawn = vr_link_tv(dcb, image, arg, g_tv_memory + next * TV_BYTES(g_tv_width), g_tv_width);
+    if (drawn < 0 || (!drawn && (!dcb || g_tv_width != TV_WIDTH)))
         return;
     g_tv_next++;
     if (drawn) { /* the transmission library drew it, already in 16:9 */
-        __atomic_store_n(&g_tv_current, TV_FIRST_IMAGE + (int)next, __ATOMIC_RELEASE);
+        int ready = dcb ? TV_FIRST_IMAGE + (int)next : waiting;
+        waiting = dcb ? -1 : TV_FIRST_IMAGE + (int)next;
+        if (ready < 0)
+            return;
+        __atomic_store_n(&g_tv_current, ready, __ATOMIC_RELEASE);
+        tv_flip(dcb, ready, arg);
         return;
     }
     uint32_t stride = g_vr_images[image].columns, rows = g_vr_images[image].rows;
@@ -324,7 +431,7 @@ static void copy_to_tv(void *dcb, int image, int64_t arg)
     uint32_t margin = (TV_COLUMNS - columns) / 2;
     if (rows > TV_ROWS)
         rows = TV_ROWS;
-    uint64_t to = g_tv_memory + next * TV_IMAGE_BYTES;
+    uint64_t to = g_tv_memory + next * TV_BYTES(TV_WIDTH);
     uint32_t done = 0; /* TV blocks already filled, in order */
     int ok = 1;
     for (uint32_t row = 0; row < rows; row++) {
@@ -396,10 +503,9 @@ static uint32_t *hook_sceAgcDcbDmaData(void *dcb, uint8_t engine, uint8_t dst, u
                                  wait, confirm, block);
 }
 
-static int (*orig_sceVideoOutOpen)(int, int, int, const void *);
 static int hook_sceVideoOutOpen(int user, int bus, int index, const void *param)
 {
-    int handle = bus == VR_BUS ? VR_VIDEO_HANDLE : orig_sceVideoOutOpen(user, bus, index, param);
+    int handle = bus == VR_BUS ? VR_VIDEO_HANDLE : !bus && g_tv >= 0 ? g_tv : orig_sceVideoOutOpen(user, bus, index, param);
     vr_log("  sceVideoOutOpen(user=0x%x bus=%d) -> 0x%x\n", (uint32_t)user, bus,
            (uint32_t)handle);
     return handle;
@@ -412,6 +518,9 @@ static int hook_sceVideoOutClose(int handle)
     if (handle == VR_VIDEO_HANDLE) {
         vr_link_quiet();
         vr_tv_stop();
+    } else if (handle == g_tv) {
+        vr_tv_stop();
+        g_tv = -1;
     }
     return handle == VR_VIDEO_HANDLE ? 0 : orig_sceVideoOutClose(handle);
 }
@@ -504,6 +613,7 @@ static int hook_sceVideoOutSubmitFlip(int handle, int buffer, uint32_t mode, int
     if (buffer >= 0)
         take_photo(buffer);
     vr_link_flip(0, buffer, arg);
+    copy_to_tv(0, buffer, arg);
     flipped(buffer, arg);
     return 0;
 }
@@ -536,7 +646,14 @@ static int hook_sceVideoOutWaitVblank(int handle)
     if (handle != VR_VIDEO_HANDLE)
         return orig_sceVideoOutWaitVblank(handle);
     NOTE("VR video: waited for the vblank\n");
-    sceKernelUsleep(g_period_us);
+    /* Until the next one, not for a whole period: the time the game took to draw would come on top of it. */
+    uint64_t next = __atomic_load_n(&g_next_vblank, __ATOMIC_ACQUIRE), now = vr_time_us();
+    uint32_t period = __atomic_load_n(&g_period_us, __ATOMIC_RELAXED);
+    if (!next)
+        start_vblank();
+    if (next <= now)
+        next += period; /* that one just passed */
+    sceKernelUsleep(next > now && next - now < period ? (uint32_t)(next - now) : period);
     return 0;
 }
 
@@ -562,7 +679,6 @@ static int hook_sceVideoOutGetEventId(const void *event)
 /* With no command written, the return value is the current position of the list (never null). */
 #define DCB_CURSOR(dcb) (((uint32_t **)(dcb))[2])
 
-static uint32_t *(*orig_sceAgcDcbSetFlip)(void *, uint32_t, int, uint32_t, int64_t);
 static uint32_t *hook_sceAgcDcbSetFlip(void *dcb, uint32_t handle, int buffer, uint32_t mode,
                                        int64_t arg)
 {
