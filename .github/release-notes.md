@@ -1,17 +1,19 @@
 **Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2, with three games.
 
-### New in 0.3.3
+### New in 0.3.4
 
-Only the PS5 changed: the headset app stays at 0.3.2.
+Update the PS5 first, then the headset app.
 
-- **Horizon Call of the Mountain, whole view.** It showed the world through a narrow egg. Every game now starts with the
-  whole view of a PS VR2, and only one seen painting its whole picture is asked for less, which makes it sharper.
-- **Picture on the TV** for games that show nothing there during VR, such as Horizon.
-- **Steadier pace.** Games that wait for the display lost time at each picture: Horizon drew about 53 a second instead
-  of 60.
+- **Subtitles, tutorials and notices.** Games may draw them apart from the picture, and they never reached the headset:
+  Horizon Call of the Mountain seemed stuck while it waited for a button.
+- **No more leaving the game while it loads.** When it stops for some seconds the last picture stays, with a line saying that
+  it is loading.
+- **Numbers over the game**, off until turned on in the new Numbers tab of the panel, and a **Mark** button for when
+  something odd happens: the logs keep the last 30 seconds of numbers and a photo of the game.
 
-**What was tried.** On one PS5 and a Quest 2, a person played the whole VR tutorial of Resident Evil Village (0.3.2) and the
-start of Horizon with the new view and TV. Longer sessions, other firmware, headsets and games are unknown: reports help.
+**What was tried.** On one PS5, with a simulated headset: a notice of Horizon that did not show before, its loading without
+drops, and Resident Evil Village and Beat Saber opening as they did. The numbers were not seen inside a headset yet. Longer
+sessions, other firmware, headsets and games are unknown: reports help.
 
 Right after the update, close and open the game. All the changes are in the
 [changelog](https://github.com/bps2414/othervisor/blob/main/CHANGELOG.md).

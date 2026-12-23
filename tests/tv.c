@@ -67,7 +67,7 @@ void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *imag
 static stream_image picture(uint8_t *data)
 {
     stream_image image = {(uint64_t)data, g_width, g_height, (g_width + 127) / 128, (g_height + 127) / 128,
-                          g_slices, {0}, {0}};
+                          g_slices, {0}, {0}, {0}};
     image.words[1] = (g_slices == 2 ? 0x82u : 0x32u) << 20;
     image.words[3] = 0x1Bu << 20 | (g_slices == 2 ? 4u | 5u << 3 | 6u << 6 : 6u | 5u << 3 | 4u << 6);
     return image;

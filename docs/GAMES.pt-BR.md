@@ -2,13 +2,13 @@
 
 [English](GAMES.md)
 
-Testados num PS5 (firmware 13.60) com um Quest 2. Os três abrem, entram em VR e mandam a imagem com a 0.3.3.
+Testados num PS5 (firmware 13.60) com um Quest 2. Os três abrem, entram em VR e mandam a imagem com a 0.3.4.
 "Simulado" quer dizer um programa no PC no lugar do headset.
 
 | Jogo | Estilo | Visto | Não visto ou ainda ruim |
 |---|---|---|---|
 | Resident Evil Village (modo VR) | olhos lado a lado, híbrido | uma pessoa jogou o tutorial de VR inteiro na 0.3.2: cabeça, mãos e tiro; 60 imagens por segundo; imagem cheia na TV | sessões mais longas que isso; o texto dos menus não é muito nítido |
-| Horizon Call of the Mountain | olhos lado a lado | preto por uns 45 segundos enquanto carrega, depois dá para jogar: uma pessoa jogou na 0.3.3, com o campo de visão inteiro e a imagem na TV; 1440p e 8 bits porque deixa pouca memória | sessões longas |
+| Horizon Call of the Mountain | olhos lado a lado | preto por uns 45 segundos enquanto carrega, depois dá para jogar: uma pessoa jogou na 0.3.3, com o campo de visão inteiro e a imagem na TV; as legendas e avisos vêm numa camada própria, mostrada a partir da 0.3.4; 1440p e 8 bits porque deixa pouca memória | sessões longas |
 | Beat Saber | Unity, um olho por fatia | VR e sabres rastreados; uma pessoa começou uma música; pedindo 120, de 91 a 120 imagens por segundo nas primeiras telas; o próprio jogo desenha a imagem dele na TV | uma música inteira, vibração; uma abertura, simulada, ficou preta e abrir de novo resolveu |
 
 Outros jogos de PS VR2 são desconhecidos. Um jogo pode pedir algo que as bibliotecas falsas ainda não

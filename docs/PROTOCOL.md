@@ -47,6 +47,7 @@ Every packet starts with `magic, version, type, size, session`.
 | `VIEW` | headset → PS5 and service | tangents of what the headset shows, with room for turns: outer, nose, up, down |
 | `PACE` | headset → PS5 | how much later (or earlier, below 0) the pictures could leave and still be in time for the same refresh |
 | `STALL` | headset → PS5 | pictures that stayed too long on the display: how many because the next came late, how many because the game was slow, the longest |
+| `MARK` | headset → PS5 | the person marked the moment: the numbers of each half second of the last 30 seconds. Sent three times with the same number |
 
 ## Conventions
 
@@ -55,6 +56,6 @@ from the floor. View angles are tangents per eye: left, right, up, down, all pos
 point of the sent picture, the point of the eye image (center focus).
 
 The codec is 1 for H.264, 2 for H.265 and 3 for H.265 with 10 bits. `VIEW` and `PACE` came in 0.3.0: older versions
-ignore them, and one that never hears them works as before. So does `STALL`, from 0.3.1.
+ignore them, and one that never hears them works as before. So does `STALL`, from 0.3.1, and `MARK`, from 0.3.4.
 
 The stream is neither authenticated beyond the allowed list nor encrypted: see [SECURITY.md](../SECURITY.md).

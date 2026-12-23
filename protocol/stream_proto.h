@@ -51,6 +51,7 @@ enum {
     AVR_VIEW,
     AVR_PACE,
     AVR_STALL,
+    AVR_MARK,
 };
 
 #pragma pack(push, 1)
@@ -225,6 +226,27 @@ typedef struct {
     uint16_t game; /* because the game took long to draw it */
     uint32_t longest_us;
 } avr_stall;
+
+/* When the person marks a moment in the panel: the half seconds before it, oldest first, for the log of the PS5.
+ * Sent a few times with the same number, in case one is lost. */
+#define AVR_MOMENTS 60
+typedef struct {
+    uint8_t fps;      /* drawn by the game */
+    uint8_t hz;       /* of the display */
+    uint8_t late;     /* pictures shown too long because the next came late */
+    uint8_t slow;     /* because the game took long to draw it */
+    uint8_t extra;    /* pictures made by the headset */
+    uint8_t reserved;
+    uint16_t lost;    /* packets */
+    uint16_t delay_ms, trip_ms;
+    uint32_t kbits;
+} avr_moment;
+typedef struct {
+    avr_header header;
+    uint32_t number;
+    uint8_t count, battery, thermal, reserved; /* battery and thermal as in DEVICE */
+    avr_moment moment[AVR_MOMENTS];
+} avr_mark;
 
 /* DualSense buttons, in the bits of libScePad. Only in the session of the PS5 screen. */
 typedef struct {

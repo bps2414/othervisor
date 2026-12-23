@@ -11,7 +11,6 @@ stream_api *g_api;
 
 /* ---- layers the game described ---- */
 
-enum { LAYER_STEREO = 0x10 };
 typedef struct {
     uint32_t type, reserved0;
     uint32_t image_width, image_height;
@@ -31,39 +30,132 @@ _Static_assert(offsetof(game_layer, tangents) == 0x48, "tangents");
 _Static_assert(offsetof(game_layer, position) == 0x68, "position");
 _Static_assert(offsetof(game_layer, orientation) == 0x74, "orientation");
 _Static_assert(offsetof(game_layer, time) == 0x88, "time");
+_Static_assert(sizeof(game_layer) <= PICTURE_LAYER_STEP * 4, "game_layer");
 
 #define LAYERS 16
 static struct {
     int64_t flip_arg;
-    game_layer layer;
+    game_layer layer, over[OVERS]; /* type 0 = there is none */
 } g_layers[LAYERS];
 static uint32_t g_next_layer;
 
-static void stream_layer(uint32_t index, int64_t flip_arg, const void *layer)
+static void stream_layer(uint32_t index, int64_t flip_arg, const void *layer, uint32_t count)
 {
     (void)index;
     uint32_t slot = g_next_layer % LAYERS;
     g_layers[slot].flip_arg = 0;
     memcpy(&g_layers[slot].layer, layer, sizeof(game_layer));
+    for (uint32_t i = 0; i < OVERS; i++) {
+        g_layers[slot].over[i].type = 0;
+        if (i + 1 < count)
+            memcpy(&g_layers[slot].over[i], (const uint32_t *)layer + (i + 1) * PICTURE_LAYER_STEP, sizeof(game_layer));
+    }
     __atomic_store_n(&g_layers[slot].flip_arg, flip_arg, __ATOMIC_RELEASE);
     __atomic_store_n(&g_next_layer, g_next_layer + 1, __ATOMIC_RELEASE);
 }
 
+/* What the game lists. The first layer is the picture and the others go over it. Each new kind goes to the log once,
+ * and all of them when the person marks a moment. */
+enum { KINDS = 24 };
+static int g_mark_layers, g_mark_photo;
+
+void stream_mark(void)
+{
+    __atomic_store_n(&g_mark_layers, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_mark_photo, 1, __ATOMIC_RELEASE);
+}
+
+static int stream_marked(void)
+{
+    return __atomic_exchange_n(&g_mark_photo, 0, __ATOMIC_ACQ_REL);
+}
+
+static void write_layer(const char *from, uint32_t i, const uint64_t *layer, uint32_t bytes)
+{
+    vr_log("  layer %u of %s: type=0x%x\n", i, from, (uint32_t)layer[0]);
+    for (uint32_t at = 0; at < bytes / 8; at += 2) {
+        uint64_t next = at + 1 < bytes / 8 ? layer[at + 1] : 0;
+        if (layer[at] || next)
+            vr_log("    +0x%x: %X %X\n", at * 8, layer[at], next);
+    }
+}
+
+/* Writing takes longer than a picture: the game leaves a copy and helper_thread writes it. */
+static struct {
+    int ready;
+    uint32_t count, which; /* a bit for each to write */
+    uint64_t layer[LISTED][PICTURE_LAYER_STEP / 2];
+} g_listed;
+
+static void write_layers(void)
+{
+    if (!__atomic_load_n(&g_listed.ready, __ATOMIC_ACQUIRE))
+        return;
+    vr_log("  layers of the picture: %u\n", g_listed.count);
+    for (uint32_t i = 0; i < g_listed.count; i++)
+        if (g_listed.which >> i & 1)
+            write_layer("the picture", i, g_listed.layer[i], sizeof(g_listed.layer[i]));
+    __atomic_store_n(&g_listed.ready, 0, __ATOMIC_RELEASE);
+}
+
+/* list: where the layers are, one after the other, and how many. registered: before there is any picture. */
+static void stream_layers(const void *list, int registered)
+{
+    static uint32_t calls, seen[KINDS], known;
+    if (__atomic_load_n(&g_listed.ready, __ATOMIC_ACQUIRE))
+        return;
+    int all = !registered && __atomic_exchange_n(&g_mark_layers, 0, __ATOMIC_ACQ_REL);
+    if ((!registered && !all && ++calls % 16) || !os_memory_peek(list, 16))
+        return;
+    uint64_t first = ((const uint64_t *)list)[0], count = ((const uint32_t *)list)[2];
+    uint32_t bytes = (registered ? LAYER_STEP : PICTURE_LAYER_STEP) * 4, which = 0;
+    if (first & 7 || !count || count > LISTED || !os_memory_peek((const void *)first, count * bytes))
+        return;
+    for (uint32_t i = 0; i < count; i++) {
+        const uint64_t *layer = (const uint64_t *)(first + i * bytes);
+        uint32_t kind = i << 16 | (uint32_t)(layer[0] & 0xFFFF), k = 0;
+        if (registered) {
+            write_layer("a registered image", i, layer, bytes);
+            continue;
+        }
+        while (k < known && seen[k] != kind)
+            k++;
+        if (all || (i && k == known && known < KINDS))
+            which |= 1u << i;
+        if (i && k == known && known < KINDS)
+            seen[known++] = kind;
+        memcpy(g_listed.layer[i], layer, sizeof(g_listed.layer[i]));
+    }
+    if (!which)
+        return;
+    g_listed.count = (uint32_t)count;
+    g_listed.which = which;
+    __atomic_store_n(&g_listed.ready, 1, __ATOMIC_RELEASE);
+}
+
 enum { LAYER_NONE, LAYER_FOUND, LAYER_OTHER /* not the one of this flip: the newest */ };
-static int find_layer(int64_t flip_arg, game_layer *out)
+static int find_layers(int64_t flip_arg, game_layer *out, int n, game_layer *over)
 {
     uint32_t next = __atomic_load_n(&g_next_layer, __ATOMIC_ACQUIRE);
     for (uint32_t i = 0; i < LAYERS && i < next; i++) {
         uint32_t slot = (next - 1 - i) % LAYERS;
         if (g_layers[slot].flip_arg == flip_arg) {
             *out = g_layers[slot].layer;
+            *over = g_layers[slot].over[n];
             return LAYER_FOUND;
         }
     }
     if (!next)
         return LAYER_NONE;
     *out = g_layers[(next - 1) % LAYERS].layer;
+    *over = g_layers[(next - 1) % LAYERS].over[n];
     return LAYER_OTHER;
+}
+
+static int find_layer(int64_t flip_arg, game_layer *out)
+{
+    game_layer over;
+    return find_layers(flip_arg, out, 0, &over);
 }
 
 /* ---- pictures being worked on ---- */
@@ -78,6 +170,8 @@ typedef struct {
     uint32_t drawn; /* g_drawn at that moment */
     int layout;
     image_layout tables_of; /* columns = 0: no tables yet */
+    image_layout over_tables_of[OVERS];
+    int over_of[OVERS]; /* which layer of the game each of the picture is */
     image_job job;
     uint32_t source_width, source_bytes;
     os_memory raw; /* only in BY_COPY */
@@ -95,6 +189,10 @@ typedef struct {
     uint8_t lens[LENS_ARGS];
     uint32_t columns[VIDEO_MAX_WIDTH * IMAGE_STEP];
     uint32_t rows[VIDEO_MAX_HEIGHT * IMAGE_STEP];
+    uint32_t seen[OVERS]; /* written by the GPU: the layer had something */
+    image_over over[OVERS]; /* the layers over the picture, and their tables */
+    uint32_t over_columns[OVERS][VIDEO_MAX_WIDTH * IMAGE_STEP];
+    uint32_t over_rows[OVERS][VIDEO_MAX_HEIGHT * IMAGE_STEP];
     uint32_t list[256] __attribute__((aligned(256))); /* commands of our own, when the CPU flips */
 } gpu_slot;
 
@@ -124,6 +222,8 @@ static uint32_t g_sequence;
 static uint64_t g_next_take;
 static uint32_t g_drawn; /* pictures the game drew, sent or not */
 static uint64_t g_last_flip; /* 0 = the game has not drawn in VR yet */
+static uint32_t g_over_seen[OVERS]; /* g_drawn when each layer over the picture last had something */
+static int g_left;           /* the game turned VR off after that */
 static int g_gave_up;        /* no video until the game closes */
 static int g_asleep;         /* the headset is on, but on nobody's head: no pictures */
 static uint32_t g_fps;       /* asked for in config.ini, or 60 when the game could not */
@@ -158,6 +258,8 @@ static struct {
     uint64_t bytes;
 } g_now, g_recorded;
 static uint32_t g_last_fps, g_last_drawn /* by the game */, g_last_kbits, g_last_convert, g_last_encode, g_last_dropped;
+
+enum { OVER_RESTS = 30, OVER_LOOKS = 6 }; /* pictures */
 
 /* ---- render thread ---- */
 
@@ -293,6 +395,76 @@ void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *imag
     fill_lens(out, image->layer);
 }
 
+/* A flat layer, in front of the person. */
+typedef struct {
+    uint32_t type, order;
+    uint32_t image_width, image_height;
+    uint32_t reserved[8];
+    uint32_t space;
+    float width, height; /* meters */
+    float position[3];
+    float orientation[4];
+} game_panel;
+_Static_assert(offsetof(game_panel, space) == 0x30, "space");
+
+#define HALF_EYES 0.032f /* meters from the middle of the head to each eye */
+static int over_axis(const game_layer *below, const game_layer *layer, int eye, int down, float *start, float *size)
+{
+    const float *b = &below->tangents[eye][down * 2];
+    if (!(b[0] > 0.1f && b[1] > 0.1f))
+        return 0;
+    float all = b[0] + b[1];
+    if (layer->type == LAYER_STEREO) {
+        const float *t = &layer->tangents[eye][down * 2];
+        if (!(t[0] > 0.1f && t[1] > 0.1f))
+            return 0;
+        *start = (t[0] - b[0]) / (t[0] + t[1]);
+        *size = all / (t[0] + t[1]);
+        return 1;
+    }
+    const game_panel *panel = (const game_panel *)layer;
+    float far = -panel->position[2], wide = down ? panel->height : panel->width;
+    if (!(far > 0.05f) || !(wide > 0.01f))
+        return 0;
+    /* where the first line of the view of this eye falls on the panel, 0 to 1 */
+    float middle = down ? -panel->position[1] : panel->position[0] - (eye ? HALF_EYES : -HALF_EYES);
+    *start = (-b[0] * far - middle) / wide + 0.5f;
+    *size = all * far / wide;
+    return 1;
+}
+
+int stream_over_layout(image_layout *out, const image_layout *under, int64_t flip_arg, const stream_image *image, int n)
+{
+    game_layer below, layer;
+    const layer_over *over = &image->over[n];
+    if (!over->type || under->layout != AVR_STEREO || !find_layers(flip_arg, &below, n, &layer) || layer.type != over->type)
+        return 0;
+    memset(out, 0, sizeof(*out));
+    out->layout = AVR_STEREO;
+    out->center = under->center;
+    out->columns = (over->width + 127) / 128;
+    out->rows = (over->height + 127) / 128;
+    out->slices = 1;
+    for (int i = 0; i < 2; i++) {
+        image_view *view = &out->view[i];
+        *view = (image_view){0, 0, over->width, over->height, 0.5f, 0.5f, 0, {{0}}, {0}, {0}};
+        if (layer.type == LAYER_STEREO && layer.eye[i].width >= 16 && layer.eye[i].height >= 16 &&
+            layer.eye[i].x + layer.eye[i].width <= over->width && layer.eye[i].y + layer.eye[i].height <= over->height)
+            view->x = layer.eye[i].x, view->y = layer.eye[i].y, view->width = layer.eye[i].width, view->height = layer.eye[i].height;
+        for (int down = 0; down < 2; down++) {
+            const image_view *main = &under->view[i];
+            int cut = main->part[down] > 0.0f;
+            float start, size;
+            if (!over_axis(&below, &layer, i, down, &start, &size))
+                return 0;
+            view->from[down] = start + (cut ? main->from[down] : 0.0f) * size;
+            view->part[down] = (cut ? main->part[down] : 1.0f) * size;
+            *(down ? &view->middle_y : &view->middle_x) = start + (down ? main->middle_y : main->middle_x) * size;
+        }
+    }
+    return 1;
+}
+
 /* From the tangents of what the game drew to the ones of what goes in the video. */
 static void cut_tangents(const image_layout *layout, float tangents[2][4])
 {
@@ -371,6 +543,7 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
     uint32_t bytes = image->columns * image->rows * image->slices << 16;
     uint32_t drawn = ++g_drawn;
     __atomic_store_n(&g_last_flip, vr_time_us(), __ATOMIC_RELEASE);
+    __atomic_store_n(&g_left, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_through_gpu, dcb != 0, __ATOMIC_RELEASE);
     if (bytes > g_image_bytes)
         __atomic_store_n(&g_image_bytes, bytes, __ATOMIC_RELEASE);
@@ -429,6 +602,38 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
         s->tables_of = layout;
     }
     memcpy(s->tables_of.table, layout.table, sizeof(layout.table));
+    /* The layers are there all the time and nearly always empty, and looking takes time from the game: a layer with
+     * nothing lately is only looked at once every few pictures. */
+    for (uint32_t i = 0; i < s->job.overs; i++)
+        if (shared->seen[i])
+            g_over_seen[s->over_of[i]] = drawn;
+    memset(shared->seen, 0, sizeof(shared->seen));
+    s->job.overs = 0;
+    s->job.over = (uint64_t)shared->over;
+    s->job.seen = (uint64_t)shared->seen;
+    for (int n = 0; g_mode == BY_GPU && n < OVERS; n++) {
+        if (drawn - g_over_seen[n] > OVER_RESTS && (drawn + (uint32_t)n) % OVER_LOOKS)
+            continue;
+        static uint32_t refused;
+        image_layout over;
+        uint32_t at = s->job.overs;
+        if (!stream_over_layout(&over, &layout, flip_arg, image, n))
+            continue;
+        if (!image_over_format(&image->over[n], &shared->over[at])) {
+            if (vr_should_log(&refused))
+                vr_log("  video: unknown format over the picture %x %x %x %x\n", image->over[n].words[0],
+                       image->over[n].words[1], image->over[n].words[2], image->over[n].words[3]);
+            continue;
+        }
+        if (memcmp(&over, &s->over_tables_of[at], LAYOUT_BYTES)) {
+            image_over_tables(&over, g_width, g_height, shared->over_columns[at], shared->over_rows[at]);
+            s->over_tables_of[at] = over;
+        }
+        shared->over[at].columns = (uint64_t)shared->over_columns[at];
+        shared->over[at].rows = (uint64_t)shared->over_rows[at];
+        s->over_of[at] = n;
+        s->job.overs++;
+    }
     uint8_t *luma, *chroma;
     venc_input(index, &luma, &chroma, &s->job.pitch);
     s->job.columns = (uint64_t)shared->columns;
@@ -506,6 +711,7 @@ static void *helper_thread(void *arg)
     (void)arg;
     while (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE)) {
         uint32_t timeout = 100000;
+        write_layers();
         if (sceKernelWaitSema(g_work, 1, &timeout))
             continue;
         convert_lines(g_work_slot, 0, g_work_slot->job.height / 4 * 2);
@@ -817,6 +1023,8 @@ static void teardown(void)
         os_memory_free(&g_slots[i].raw);
         g_slots[i].state = SLOT_FREE;
         g_slots[i].tables_of.columns = 0;
+        for (int n = 0; n < OVERS; n++)
+            g_slots[i].over_tables_of[n].columns = 0;
     }
     os_memory_free(&g_shared);
     g_slot_count = 0;
@@ -946,15 +1154,24 @@ static void report(uint64_t elapsed_us)
     memset(&g_now, 0, sizeof(g_now));
 }
 
-/* With no new drawing, the service shows the PS5 screen instead: a menu, a notice, a loading screen. */
+/* With no new drawing, the service shows the PS5 screen instead: a menu, a notice. But games also stop for some
+ * seconds to load, and trading places there and back takes longer than the stop: whoever is in the session stays,
+ * unless the game turned VR off. Longer than HOLD_US it is probably waiting for the person on the PS5 screen. */
 #define STILL_US 3000000u
+#define HOLD_US 20000000u
+static void stream_left(void)
+{
+    __atomic_store_n(&g_left, 1, __ATOMIC_RELEASE);
+}
+
 int net_may_call(void)
 {
     uint64_t last = __atomic_load_n(&g_last_flip, __ATOMIC_ACQUIRE);
     if (!CONFIG->daemon || !CONFIG->video)
         return 1;
+    uint32_t limit = net_connected() && !__atomic_load_n(&g_left, __ATOMIC_ACQUIRE) ? HOLD_US : STILL_US;
     return last && !__atomic_load_n(&g_gave_up, __ATOMIC_ACQUIRE) &&
-           (int64_t)(vr_time_us() - last) < (int64_t)STILL_US;
+           (int64_t)(vr_time_us() - last) < (int64_t)limit;
 }
 
 #define IDLE_US 1500000u
@@ -1075,6 +1292,7 @@ static void stream_lend(void *address, size_t size)
 
 static void stream_give_back(void)
 {
+    stream_left();
     __atomic_store_n(&g_suspended, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < 2000 && __atomic_load_n(&g_running, __ATOMIC_ACQUIRE); i++) {
         if (__atomic_load_n(&g_suspended, __ATOMIC_ACQUIRE) != 1)
@@ -1151,6 +1369,9 @@ int module_start(size_t args, const void *argp)
         api->lend = stream_lend;
         api->give_back = stream_give_back;
         api->quiet = stream_quiet;
+        api->left = stream_left;
+        api->layers = stream_layers;
+        api->marked = stream_marked;
     }
     api->connected = net_connected;
     api->tracker = pose_tracker;

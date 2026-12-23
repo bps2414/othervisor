@@ -24,6 +24,9 @@ struct Settings {
     int tv = 0;                                     // AVR_TV_*
     int smooth = 0;                                 // 1 = makes the pictures between the ones of the game
 
+    int numbers = 0;                                // over the game: 0 = none, 1 = three of them, 2 = all
+    int corner = 0;                                 // where: 0 and 1 = above, 2 and 3 = below, left and right; 4 = below, middle
+
     static constexpr float MIN_WIDTH = 1.6f, MAX_WIDTH = 6, MIN_DISTANCE = 1.2f, MAX_DISTANCE = 6;
 
     bool operator==(const Settings &) const = default;
@@ -90,7 +93,8 @@ private:
         {"guide_seen", &Settings::guide_seen, 1}, {"around", &Settings::around, 4},
         {"frame", &Settings::frame, 2}, {"power", &Settings::power, 2},
         {"sharp", &Settings::sharp, 2}, {"tv", &Settings::tv, 3},
-        {"smooth", &Settings::smooth, 1}};
+        {"smooth", &Settings::smooth, 1}, {"numbers", &Settings::numbers, 2},
+        {"corner", &Settings::corner, 4}};
 
     static void number(const char *text, float low, float high, float &out)
     {

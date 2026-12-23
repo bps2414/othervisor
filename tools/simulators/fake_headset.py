@@ -353,6 +353,13 @@ class Headset:
                   pressed, touched, *([0.0] * 4 if still else (math.cos(t * 3), math.sin(t * 3), math.sin(t * 3), math.cos(t * 3))),
                   *triggers, *grips)
 
+    def mark(self, second):
+        """What the panel sends when the person marks a moment: the PS5 keeps the picture and lists the layers."""
+        number = local_us() // 1000 & 0xFFFFFFFF
+        for _ in range(3):
+            self.send(proto.MARK, number, 0, self.options.battery, 0, 0, *([0] * 10 * 60))
+        print(f"marked at {second:.0f} s", flush=True)
+
     def report(self):
         c, late, f = self.count, sorted(self.latencies), self.frames
         self.clear()
@@ -378,6 +385,8 @@ class Headset:
                 due = max(due + 1 / 72, time.perf_counter() - 0.1)
                 time.sleep(max(0.0, due - time.perf_counter()))
                 self.send_state()
+                if self.options.mark and time.perf_counter() - self.start >= self.options.mark[0]:
+                    self.mark(self.options.mark.pop(0))
                 if time.perf_counter() - shown >= 1:
                     shown += 1
                     self.report()
@@ -416,6 +425,8 @@ def main():
                    help="tangents of what this headset shows of each eye: the PS5 leaves the rest out")
     p.add_argument("--depth", type=int, default=8, choices=(8, 10), help="bits a colour it says it decodes")
     p.add_argument("--hz", type=int, default=0, help="display to keep the pictures in step with; 0 = none")
+    p.add_argument("--mark", type=float, action="append", default=[], metavar="S",
+                   help="marks the moment at that second, may be repeated, in order")
     p.add_argument("--battery", type=int, default=78, help="battery reported, in percent")
     p.add_argument("--seconds", type=float, default=0, help="stops by itself; 0 = until Ctrl+C")
     return Headset(p.parse_args()).run()

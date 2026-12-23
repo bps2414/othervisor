@@ -30,7 +30,7 @@ PORT_HEADSET, PORT_SERVICE = 9777, 9778
 CHUNK, MAX_CHUNKS, SOUND_FRAMES = 1360, 1536, 240
 HELLO, SESSION, VIDEO, SOUND, RUMBLE, CLOCK = range(1, 7)
 JOIN, STATE, LOST, KEY, ASK_CLOCK, STATS, BYE, ANNOUNCE = range(32, 40)
-HUB, DEVICE, VIEW, PACE = 40, 43, 44, 45
+HUB, DEVICE, VIEW, PACE, MARK = 40, 43, 44, 45, 47
 
 HEADER = struct.Struct("<IBBHI")
 BODY = {
@@ -49,6 +49,7 @@ BODY = {
     HUB: struct.Struct("<Q2IB3x"),
     VIEW: struct.Struct("<4f"),
     PACE: struct.Struct("<i"),
+    MARK: struct.Struct("<I4B" + "6B3HI" * 60),
 }
 BODY[ASK_CLOCK], BODY[ANNOUNCE] = BODY[CLOCK], BODY[JOIN]
 CHUNK_HEAD = struct.Struct("<IHHIQ")        # avr_video, without the header

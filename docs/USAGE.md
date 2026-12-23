@@ -40,6 +40,9 @@ In the panel you can make the left stick a D-pad and swap A with B, trigger with
 - **Picture**: quality level, display rate, sharpness, headset performance, and what the TV shows during VR.
 - **Connection**: network state and **Test and set up**, which checks the Wi-Fi, the console and the network
   and picks a quality level. The version and its updates are here too: see [INSTALL.md](INSTALL.md#update).
+- **Numbers**: how the game is going, over it, in the corner you choose or low in the middle. **Simple** shows pictures per second, delay and
+  battery; **Everything** adds the display, the network and the heat. **Mark** is for when something odd happens: the logs of
+  the PS5 and of the headset keep the last 30 seconds of numbers, and the PS5 keeps a photo of the game.
 
 ## The web page
 

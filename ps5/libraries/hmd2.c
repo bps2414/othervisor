@@ -329,8 +329,10 @@ int32_t impl_sceHmd2ReprojectionSetParam(uint32_t index, uint64_t flip_arg, cons
     /* The real format of the image of each eye, for the streaming. */
     static uint32_t logged;
     const uint64_t *layer = *(const uint64_t *const *)param;
+    uint32_t count = ((const uint32_t *)param)[2];
     if (layer)
-        vr_link_layer(index, (int64_t)flip_arg, layer);
+        vr_link_layer(index, (int64_t)flip_arg, layer, count <= LISTED ? count : 1);
+    vr_link_layers(param, 0);
     if (layer && vr_should_log(&logged)) {
         vr_log("  layer: image=%u frame=%X type=0x%x\n", index, flip_arg, (uint32_t)layer[0]);
         for (int i = 0; i < LAYER_SIZE / 8; i += 2)
@@ -362,6 +364,7 @@ int32_t impl_sceHmd2ReprojectionEnableMirroring(const uint64_t param[2])
 int32_t impl_sceHmd2ReprojectionDisableVrMode(void)
 {
     vr_tv_stop();
+    vr_link_left();
     RET(g_reprojection ? 0 : ERR_REPROJECTION_NOT_INITIALIZED);
 }
 

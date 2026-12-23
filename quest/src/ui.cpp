@@ -159,6 +159,11 @@ float shape(Icon icon, float x, float y)
         float ring = stroke(std::hypot(x, y + 0.32f) - 0.52f), handle = stroke(round_box(x, y - 0.56f, 0.2f, 0.36f, 0.18f));
         return std::min({ring, handle, std::hypot(x, y + 0.32f) - 0.16f});
     }
+    case Icon::Chart: {
+        float line = std::min({segment(x, y, -0.5f, 0.24f, -0.16f, -0.14f), segment(x, y, -0.16f, -0.14f, 0.12f, 0.12f),
+                               segment(x, y, 0.12f, 0.12f, 0.52f, -0.3f)}) - LINE;
+        return std::min(stroke(round_box(x, y, 0.84f, 0.66f, 0.18f)), line);
+    }
     case Icon::Count:
         break;
     }
@@ -273,6 +278,20 @@ float Ui::text(float x, float y, const std::string &words, float size, int weigh
     // Whole points: a line of text drawn between two rows goes soft.
     commands_.push_back({{std::round(x) - 2, std::round(y - made.baseline), made.width, made.height}, 0, 0, color, color, {}, made.texture});
     return width;
+}
+
+float Ui::digits(float right, float y, const std::string &words, float size, int weight, const Tint &color)
+{
+    float wide = measure("0", size, weight), x = right; // figures of the same width do not dance
+    for (size_t i = words.size(); i--;) {
+        std::string letter(1, words[i]);
+        bool figure = letter[0] >= '0' && letter[0] <= '9';
+        float each = figure ? wide : letter[0] == ' ' ? wide * 0.45f : measure(letter, size, weight);
+        x -= each;
+        if (letter[0] != ' ')
+            text(x + (figure ? (wide - measure(letter, size, weight)) / 2 : 0), y, letter, size, weight, color);
+    }
+    return right - x;
 }
 
 float Ui::paragraph(float x, float y, float room, const std::string &words, float size, int weight,

@@ -223,6 +223,7 @@ static struct {
     uint64_t base;
     uint32_t columns, rows;
     uint32_t slices; /* 1 = eyes side by side; 2 = one eye per slice */
+    layer_over over[OVERS];
 } g_vr_images[16];
 
 static void *find_original(const char *name);
@@ -371,12 +372,39 @@ static void tv_unregister(void)
 }
 
 /* Keeps where each VR image is: registration -> list of layers -> type and descriptor (T#). */
+/* A list may go on, with what the game puts over the picture. */
+static void remember_overs(int index, const uint32_t *const *list)
+{
+    uint32_t count = ((const uint32_t *)list)[2];
+    layer_over *over = g_vr_images[index].over;
+    for (int n = 0; n < OVERS; n++)
+        over[n].type = 0;
+    for (uint32_t n = 0; count <= LISTED && n + 1 < count && n < OVERS; n++) {
+        const uint32_t *layer = *list + (n + 1) * LAYER_STEP, *eye = layer + 1;
+        if (layer[0] != LAYER_STEREO && layer[0] != LAYER_PANEL)
+            continue;
+        over[n].type = layer[0];
+        over[n].width = ((eye[1] >> 30) | (eye[2] & 0xFFF) << 2) + 1;
+        over[n].height = (eye[2] >> 14 & 0x3FFF) + 1;
+        for (int i = 0; i < 4; i++)
+            over[n].words[i] = eye[i];
+        for (int i = 0; i < 2; i++) {
+            const uint32_t *from = eye + (layer[0] == LAYER_STEREO ? i * 8 : 0);
+            over[n].base[i] = ((uint64_t)from[0] | (uint64_t)(from[1] & 0xFF) << 32) << 8;
+        }
+        vr_log("    image %d, over it: type=0x%x %X and %X %ux%u T#=%x %x %x %x\n", index, over[n].type, over[n].base[0],
+               over[n].base[1], over[n].width, over[n].height, eye[0], eye[1], eye[2], eye[3]);
+    }
+    vr_link_overs(index, over);
+}
+
 static void remember_images(int start, const video_buffer *buffers, int count)
 {
     for (int i = 0; buffers && i < count && start + i < 16; i++) {
         const uint32_t *layer = buffers[i].data ? *(const uint32_t *const *)buffers[i].data : 0;
         if (start < 0 || !layer)
             return;
+        vr_link_layers(buffers[i].data, 1);
         const uint32_t *eye = layer + 1;
         uint32_t width = ((eye[1] >> 30) | (eye[2] & 0xFFF) << 2) + 1;
         uint32_t height = (eye[2] >> 14 & 0x3FFF) + 1;
@@ -389,6 +417,7 @@ static void remember_images(int start, const video_buffer *buffers, int count)
         g_vr_images[start + i].rows = (height + TILE_SIDE - 1) / TILE_SIDE;
         g_vr_images[start + i].slices = (eye[8 + 4] & 0x1FFF) == 1 && eye[8] == eye[0] ? 2 : 1;
         vr_link_image(start + i, base, width, height, g_vr_images[start + i].slices, eye);
+        remember_overs(start + i, (const uint32_t *const *)buffers[i].data);
     }
 }
 
@@ -453,44 +482,72 @@ static void copy_to_tv(void *dcb, int image, int64_t arg)
 /* Photos of what the game drew, to look at on the PC (tools/console/photo.py), with photos=1 in config.ini.
  * If the CPU cannot read the memory, write() returns an error instead of taking the game down. */
 static int g_photo_image;
+static int g_photo_busy;
 
-static void *photo_thread(void *arg)
+static long save(const char *path, uint64_t from, uint64_t size, int more)
 {
-    const char *path = arg;
-    int image = g_photo_image;
-    uint64_t size = (uint64_t)g_vr_images[image].columns * g_vr_images[image].rows *
-                    g_vr_images[image].slices * TILE_BYTES;
-    int fd = sceKernelOpen(path, 0x0601, 0666); /* WRONLY | CREAT | TRUNC */
+    int fd = sceKernelOpen(path, more ? 0x0209 : 0x0601, 0666); /* WRONLY | CREAT, and APPEND or TRUNC */
     long result = fd;
     for (uint64_t at = 0; fd >= 0 && at < size; at += TILE_BYTES * 16) {
-        result = sceKernelWrite(fd, (const void *)(g_vr_images[image].base + at), TILE_BYTES * 16);
+        uint64_t left = size - at;
+        result = sceKernelWrite(fd, (const void *)(from + at), left < TILE_BYTES * 16 ? left : TILE_BYTES * 16);
         if (result < 0)
             break;
     }
     if (fd >= 0)
         sceKernelClose(fd);
+    return result;
+}
+
+static void *photo_thread(void *arg)
+{
+    const char *path = arg;
+    int image = g_photo_image;
+    long result = save(path, g_vr_images[image].base, (uint64_t)g_vr_images[image].columns * g_vr_images[image].rows *
+                                                          g_vr_images[image].slices * TILE_BYTES, 0);
     vr_log("  photo %s: image=%d blocks=%ux%u slices=%u -> 0x%x\n", path, image,
            g_vr_images[image].columns, g_vr_images[image].rows, g_vr_images[image].slices,
            (uint32_t)result);
+    static const char *const names[OVERS] = {STREAM_FOLDER "/over1.bin", STREAM_FOLDER "/over2.bin",
+                                             STREAM_FOLDER "/over3.bin", STREAM_FOLDER "/over4.bin"};
+    for (int n = 0; n < OVERS; n++) {
+        const layer_over *over = &g_vr_images[image].over[n];
+        uint64_t size = (uint64_t)((over->width + TILE_SIDE - 1) / TILE_SIDE) * ((over->height + TILE_SIDE - 1) / TILE_SIDE) * TILE_BYTES;
+        if (!over->type)
+            continue;
+        result = save(names[n], over->base[0], size, 0);
+        if (result >= 0 && over->base[1] != over->base[0])
+            result = save(names[n], over->base[1], size, 1);
+        vr_log("  photo of a layer over it, %s: %ux%u -> 0x%x\n", names[n], over->width, over->height, (uint32_t)result);
+    }
+    __atomic_store_n(&g_photo_busy, 0, __ATOMIC_RELEASE);
     return 0;
 }
 
 static void take_photo(int image)
 {
-    static uint32_t frames;
-    if (!vr_link_photos())
-        return;
-    uint32_t frame = ++frames;
-    const char *path = frame == 600 ? STREAM_FOLDER "/photo1.bin"
-                     : frame == 2400 ? STREAM_FOLDER "/photo2.bin"
-                     : frame == 7200 ? STREAM_FOLDER "/photo3.bin" : 0;
+    static const char *const marks[] = {STREAM_FOLDER "/mark1.bin", STREAM_FOLDER "/mark2.bin",
+                                        STREAM_FOLDER "/mark3.bin"};
+    static uint32_t frames, marked;
+    const char *path = 0;
+    if (vr_link_photos()) {
+        uint32_t frame = ++frames;
+        path = frame == 600 ? STREAM_FOLDER "/photo1.bin"
+             : frame == 2400 ? STREAM_FOLDER "/photo2.bin"
+             : frame == 7200 ? STREAM_FOLDER "/photo3.bin" : 0;
+    }
+    if (vr_link_marked()) /* the oldest of three makes room */
+        path = marks[marked++ % 3];
     void *thread;
-    if (!path || image < 0 || image >= 16 || !g_vr_images[image].base)
+    if (!path || image < 0 || image >= 16 || !g_vr_images[image].base ||
+        __atomic_exchange_n(&g_photo_busy, 1, __ATOMIC_ACQ_REL))
         return;
     g_photo_image = image;
     int result = scePthreadCreate(&thread, 0, photo_thread, (void *)path, "othervisor-photo");
-    if (result)
+    if (result) {
+        __atomic_store_n(&g_photo_busy, 0, __ATOMIC_RELEASE);
         vr_log("  photo: thread 0x%x\n", (uint32_t)result);
+    }
 }
 
 /* Changes nothing: it is in the table so that we get the address of the original. */
@@ -516,6 +573,7 @@ static int hook_sceVideoOutClose(int handle)
 {
     vr_log("  sceVideoOutClose(0x%x)\n", (uint32_t)handle);
     if (handle == VR_VIDEO_HANDLE) {
+        vr_link_left();
         vr_link_quiet();
         vr_tv_stop();
     } else if (handle == g_tv) {

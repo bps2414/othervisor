@@ -15,7 +15,8 @@ undefined-behaviour sanitizers, and checks: poses and prediction, buttons, the s
 network thread and the game's threads, the video being turned on and off, the reading of a game's
 files, the fake headset library, configuration, the mix of the game's sound, memory, encoder
 setup, bitrate control, packets on both sides, the network and the fake devices talking to each other, picture
-pacing, TV picture, lens correction and the headset panel.
+pacing, TV picture, lens correction, the layers a game puts over its picture, the numbers over the game and the headset
+panel.
 
 - The update test runs the updater against a made-up server and loader: signed and tampered lists, broken
   downloads, a swap that fails half way and a new service that does not start. It needs `openssl`.

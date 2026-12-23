@@ -230,6 +230,22 @@ void os_memory_free(os_memory *memory)
     *memory = (os_memory){.physical = -1};
 }
 
+int os_memory_peek(const void *address, size_t size)
+{
+    uint64_t at = (uint64_t)address, end = at + size;
+    if (at < 0x10000 || end < at || at >> 47)
+        return 0;
+    while (at < end) {
+        os_mapping map;
+        memset(&map, 0, sizeof(map));
+        if (sceKernelVirtualQuery((const void *)at, 0, &map, sizeof(map)) || map.start > at || map.end <= at ||
+            !(map.protection & 1))
+            return 0;
+        at = map.end;
+    }
+    return 1;
+}
+
 int os_memory_readable(const void *address, size_t size)
 {
     uint64_t at = (uint64_t)address, end = at + size;

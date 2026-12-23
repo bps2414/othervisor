@@ -82,16 +82,27 @@ typedef struct {
     uint64_t columns, rows, luma, chroma, source;
     uint32_t pitch, red, green, blue, mask, scale, width, height;
     uint32_t deep; /* 1 = P010, 10 bits a colour in 16; only the GPU writes it */
+    uint32_t overs; /* the layers over it; only the GPU mixes them */
+    uint64_t over, seen;
 } image_job; /* the same as nv12_args in stream_nv12.h */
 
 /* 0 = a format the conversion does not know. */
 int image_format(const stream_image *image, image_job *job);
+/* The colours and the opacity of a layer over the image. 0 = none, or a format we cannot mix. */
+typedef struct {
+    uint64_t source[2], columns, rows;
+    uint32_t red, green, blue, alpha;
+} image_over; /* the same as nv12_layer in stream_nv12.h */
+int image_over_format(const layer_over *over, image_over *out);
 /* One pixel of the image of the game, as it is in memory; x and y as in image_view. */
 uint32_t image_pixel(const image_layout *layout, uint64_t base, uint32_t x, uint32_t y);
 /* NV12_STEP words per output column and line (stream_nv12.h). */
 #define IMAGE_STEP 5
 void image_tables(const image_layout *layout, uint32_t width, uint32_t height, uint32_t *columns,
                   uint32_t *rows);
+
+/* The same tables for a layer over the image, with no weight where it does not reach. */
+void image_over_tables(const image_layout *layout, uint32_t width, uint32_t height, uint32_t *columns, uint32_t *rows);
 
 /* 4 words per column and line of the TV picture (stream_tv.h). */
 void image_tv_tables(const image_layout *layout, uint32_t width, uint32_t height, uint32_t tv_columns,
@@ -166,10 +177,13 @@ int net_may_call(void);
 
 /* ---- stream_main.c ---- */
 
+void stream_mark(void); /* the person marked the moment; network thread */
 size_t stream_status(char *out, size_t size); /* lines for state.txt */
 uint32_t stream_fps(void); /* pictures a second wanted now */
 /* Where each eye is in the game's image, from the layer it described. */
 void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *image);
+/* The same for layer n over it, so that each point of the video is the same direction in both. 0 = none. */
+int stream_over_layout(image_layout *out, const image_layout *under, int64_t flip_arg, const stream_image *image, int n);
 
 /* ---- stream_tv.c ---- */
 

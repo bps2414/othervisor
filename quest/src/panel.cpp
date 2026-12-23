@@ -19,7 +19,7 @@ constexpr uint32_t PS = 1u << 16, CREATE = 1u << 0, OPTIONS = 1u << 3, TOUCHPAD 
 enum : uint32_t { // widget numbers; the same plus MOVING for a second animation of the widget
     TABS = 1, LANGUAGE = 10, CLOSE = 11, PADS = 20, SHOW = 30, STICK = 40, SIZE = 50, FAR, CURVE, CENTER, RESET,
     LEVELS = 60, HERTZ = 70, TEST = 80, BACK = 81, PROGRESS = 82, SWAPS = 100, AROUND = 110,
-    FRAME = 120, POWER = 130, SHARP = 140, SMOOTH = 145, TV = 150, UPDATE = 160, MOVING = 1000,
+    FRAME = 120, POWER = 130, SHARP = 140, SMOOTH = 145, TV = 150, UPDATE = 160, MARK = 161, NUMBERS = 170, CORNER = 180, MOVING = 1000,
 };
 
 std::string meters(float value, char comma)
@@ -181,7 +181,7 @@ void Panel::rail(bool notice)
         Icon icon;
         const char *text;
     } PAGES[] = {{Icon::Pad, "p.ps5"}, {Icon::Screen, "p.screen"}, {Icon::Picture, "p.picture"}, {Icon::Wifi, "p.connection"},
-                 {Icon::Hand, "p.controllers"}};
+                 {Icon::Hand, "p.controllers"}, {Icon::Chart, "p.numbers"}};
     float place = glow(TABS + MOVING, static_cast<float>(tab_));
     ui_.box({24, TOP + 84 * place, RAIL - 48, 72}, 20, ACCENT.fade(0.16f));
     ui_.box({24, TOP + 84 * place + 20, 5, 32}, 2.5f, ACCENT);
@@ -566,6 +566,25 @@ void Panel::page_connection(const PanelView &view)
     version(view, y);
 }
 
+// The numbers over the game, and the button for when something odd happens.
+void Panel::page_numbers(const PanelView &view)
+{
+    row(NUMBERS, TOP - 4, "p.numbers.show", {text_("p.numbers.0"), text_("p.numbers.1"), text_("p.numbers.2")}, settings_.numbers);
+    ui_.paragraph(LEFT, TOP + 96, WIDE, text_("p.numbers_d." + std::to_string(settings_.numbers)), 24, 450, SOFT);
+    ui_.text(LEFT, TOP + 210, text_("p.corner"), 28, 600, settings_.numbers ? TEXT : FAINT, Align::Left, 280);
+    int corner = choice(CORNER, {LEFT, TOP + 230, WIDE, 58},
+                        {text_("p.corner.0"), text_("p.corner.1"), text_("p.corner.2"), text_("p.corner.3"), text_("p.corner.4")},
+                        settings_.corner, settings_.numbers != 0);
+    if (corner >= 0)
+        settings_.corner = corner;
+    ui_.box({LEFT, TOP + 340, WIDE, 226}, 26, tint(0x2a2f33), tint(0x4a332c), ACCENT.fade(0.35f), 2);
+    ui_.text(LEFT + 32, TOP + 394, text_("p.mark_title"), 32, 680, TEXT, Align::Left, WIDE - 64);
+    ui_.paragraph(LEFT + 32, TOP + 434, WIDE - 390, text_("p.mark_d"), 24, 450, tint(0xd8dfe0));
+    if (button(MARK, {RIGHT - 316, TOP + 424, 284, 88}, text_(view.marked ? "p.marked" : "p.mark"), true,
+               view.linked && !view.marked))
+        ask_.mark = true;
+}
+
 void Panel::page_test(const PanelView &view)
 {
     float y = TOP + 6;
@@ -635,7 +654,7 @@ PanelAsk Panel::draw(const PanelView &view, const PanelPointer &pointer, float s
     ui_.box({RAIL, 40, 2, HEIGHT - 80}, 0, LINE.fade(0.7f));
     rail(offer(view) != Offer::None);
     static const char *const TITLES[] = {"p.ps5_title", "p.screen_title", "p.picture_title", "p.connection_title",
-                                         "p.controllers_title"};
+                                         "p.controllers_title", "p.numbers_title"};
     ui_.text(LEFT, 86, text_(test_page_ ? "p.test_title" : TITLES[tab_]), 42, 700, TEXT, Align::Left, WIDE - 90);
     Box close = {RIGHT - 60, 40, 60, 60};
     if (touch(CLOSE, close, true))
@@ -653,8 +672,10 @@ PanelAsk Panel::draw(const PanelView &view, const PanelPointer &pointer, float s
         page_picture(view);
     else if (tab_ == 3)
         page_connection(view);
-    else
+    else if (tab_ == 4)
         page_controls();
+    else
+        page_numbers(view);
     if (pointer_.on) {
         float size = pointer_.down ? 9 : 12;
         ui_.box({pointer_.x - size - 3, pointer_.y - size - 3, 2 * size + 6, 2 * size + 6}, size + 3, NIGHT.fade(0.55f));
@@ -664,4 +685,44 @@ PanelAsk Panel::draw(const PanelView &view, const PanelPointer &pointer, float s
     if (!pointer.down)
         active_ = 0;
     return ask_;
+}
+
+int draw_numbers(Ui &ui, const NumbersView &view, const std::function<std::string(const std::string &)> &text)
+{
+    const Numbers::Now &n = view.now;
+    const Tint warn = tint(COLOR_WARN);
+    const float right = NUMBERS_WIDTH - 18;
+    int rows = 0, tall = (view.all ? NUMBERS_ROWS : 3) * NUMBERS_ROW + 2 * NUMBERS_EDGE;
+    ui.begin();
+    ui.box({0, 0, NUMBERS_WIDTH, static_cast<float>(tall)}, 18, tint(COLOR_NIGHT, 0.72f));
+    auto next = [&] { return static_cast<float>(NUMBERS_EDGE + NUMBERS_ROW * rows++) + 24; };
+    auto row = [&](const char *name, const std::string &value, bool bad) {
+        float y = next(), wide = ui.digits(right, y, value, 24, 650, bad ? warn : TEXT);
+        ui.text(18, y, text(name), 22, 500, SOFT, Align::Left, right - 30 - wide);
+    };
+    row("n.fps", std::to_string(n.fps), view.game && n.fps < 45);
+    if (view.all) {
+        row("n.hz", std::to_string(n.hz) + " Hz", false);
+        row("n.extra", std::to_string(n.extra), false);
+        row("n.slow", std::to_string(n.slow), n.slow > 3);
+        row("n.late", std::to_string(n.late), n.late > 3);
+    }
+    row("n.delay", std::to_string(n.delay_ms) + " ms", n.delay_ms > 110);
+    if (view.all) {
+        char loss[16];
+        snprintf(loss, sizeof(loss), "%.1f%%", static_cast<double>(n.loss * 100));
+        std::replace(loss, loss + sizeof(loss), '.', text("p.comma")[0]);
+        row("n.trip", std::to_string(n.trip_ms) + " ms", n.trip_ms > 25);
+        row("n.data", std::to_string((n.kbits + 500) / 1000) + " Mbit/s", false);
+        row("n.lost", loss, n.loss > 0.01f);
+    }
+    row("n.battery", view.battery < 0 ? "-" : std::to_string(view.battery) + "%",
+        view.battery >= 0 && view.battery <= 15 && !view.charging);
+    if (view.all) {
+        float y = next();
+        ui.text(18, y, text("n.heat"), 22, 500, SOFT);
+        ui.text(right, y, text(view.heat >= 2 ? "n.heat.2" : view.heat ? "n.heat.1" : "n.heat.0"), 24, 650,
+                view.heat >= 2 ? warn : TEXT, Align::Right);
+    }
+    return tall;
 }

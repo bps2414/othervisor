@@ -106,4 +106,6 @@ int os_memory_borrow(os_memory *memory, size_t size); /* only from what the game
 size_t os_memory_left(void); /* the largest piece the system still has */
 void os_memory_free(os_memory *memory);
 /* 1 = the CPU can read the whole range; asks for the permission if it is missing. */
+/* 1 = mapped and readable as it is. Says and changes nothing: for addresses that may be anything. */
+int os_memory_peek(const void *address, size_t size);
 int os_memory_readable(const void *address, size_t size);

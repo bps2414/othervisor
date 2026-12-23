@@ -64,6 +64,8 @@ void venc_size(uint32_t *width, uint32_t *height, uint32_t *codec)
     *codec = CODEC_H264;
 }
 
+void stream_mark(void) {} /* only the numbers: the picture is of the PS5 */
+
 size_t stream_status(char *out, size_t size)
 {
     return vr_text(out, size, "fps=%u\nwidth=%u\nheight=%u\n", g_fps, g_width, g_height);

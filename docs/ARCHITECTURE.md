@@ -30,6 +30,15 @@ Without `/data/othervisor/config.ini`, `libOthervisorStream` is not loaded and n
 5. The app decodes it in hardware and draws it reprojected to the newest head pose, on two layers: one for the
    whole picture and a finer one over its middle, where the center focus put more points.
 
+**Layers.** A game may list more layers to go over its picture, with opacity: one picture per eye (type `0x10`; Horizon puts
+its notices, subtitles and tutorials there) or a flat panel at some place in front of the person (`0x11`; Village lists three,
+seen only empty so far). The same shader mixes up to four of them, each point in the same direction. They are nearly always
+empty, so one with nothing lately is only looked at every sixth picture. Panels are taken as fixed to the head and not turned.
+The CPU conversion and the picture of the TV show only the first layer.
+
+**Pauses.** Games stop drawing for some seconds to load. The headset stays in the session for up to 20 seconds, with the last
+picture, unless the game turned VR off or the person asks for the PS5 screen.
+
 **Field of view.** The app tells the service what its lenses show plus 5 degrees; the service keeps it in
 `view.txt` and the fake headset library answers the next game with the smaller of that and the one of a PS VR2.
 A game that obeys draws less; for one that does not, the rest is cut before encoding.
@@ -85,6 +94,8 @@ to Android's package installer, through the only Java class of the project. The 
 | Horizon opens the TV and shows nothing there, because the compositor of the PS VR2 would | when the game has not changed the picture of the TV for half a second, show ours |
 | Told of the narrower view of the headset, Horizon squeezed its own round mask and the player saw through an egg | look at the corners of the picture: only a game that paints them is told, from the next time it opens |
 | Horizon drew 52–54 pictures a second even on a black screen | its wait for the display slept a whole period, on top of the time taken to draw; now it ends with the period |
+| Horizon stopped at a notice nobody saw | it was in another layer, which was ignored: mix the layers over the first |
+| Trading the game for the PS5 screen after 3 seconds without a picture, and back, at every load | wait 20 seconds while a headset is in the session |
 | 4K needs more memory than the game leaves | take 32 MB at the game's start (`extra_memory`) |
 | Lens distortion of the game's picture | read the game's own correction table and undo it |
 | "Jelly" warping | the lens table changed after the processor read it; the graphics processor now reads it at the right time |

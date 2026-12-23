@@ -28,5 +28,7 @@ Comece por `othervisor.py status --host ENDERECO_DO_PS5` e pelo teste da aba de 
 - `othervisor.py log --host ENDERECO_DO_PS5` baixa para `logs/`.
 - `othervisor.py klog --host ENDERECO_DO_PS5` acompanha o log do kernel do console enquanto você repete o problema.
 - `adb logcat -s Othervisor` mostra o lado do headset.
+- **Marcar**, na aba Números do painel, escreve `MARK` e os últimos 30 segundos de números nos dois registros, e deixa fotos do
+  jogo em `/data/othervisor` (`mark1.bin` a `mark3.bin`, e `over1.bin` a `over4.bin` para as camadas com as legendas e avisos dele).
 
 Os outros logs podem ter endereços da sua rede: leia antes de publicar.

@@ -5,6 +5,24 @@
 O que mudou para quem joga, da mais nova para a mais antiga. Começa na 0.3.2; as versões anteriores estão descritas nas
 [releases](https://github.com/bps2414/othervisor/releases) (em inglês).
 
+## 0.3.4 (23/12/2026)
+
+Atualize primeiro o PS5, depois o app do headset.
+
+### Novo
+
+- **Números sobre o jogo**, desligados até você ligar na nova aba Números do painel: uma lista simples ou tudo, no canto que
+  você escolher.
+- **Marcar**, na mesma aba, para quando algo estranho acontecer: o registro guarda os últimos 30 segundos de números e uma
+  foto do jogo.
+
+### Corrigido
+
+- Legendas, tutoriais e avisos não apareciam nos jogos que os desenham separados da imagem, como o Horizon Call of the
+  Mountain, que parecia travado enquanto esperava um botão.
+- O headset saía do jogo e voltava quando ele parava alguns segundos para carregar. Agora a última imagem fica, com uma linha
+  dizendo que está carregando.
+
 ## 0.3.3 (23/12/2026)
 
 Só o PS5 mudou: o app do headset continua na 0.3.2.

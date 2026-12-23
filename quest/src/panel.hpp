@@ -5,6 +5,7 @@
 #pragma once
 
 #include "checkup.hpp"
+#include "numbers.hpp"
 #include "settings.hpp"
 #include "ui.hpp"
 
@@ -30,6 +31,7 @@ struct PanelView { // what there is to show
     bool cooling = false; // hot: the automatic performance took some speed away
     bool testing = false;
     float progress = 0;
+    bool marked = false; // a moment ago
     std::vector<Check> checks;
     const char *update = ""; // the text for what the update of the app is doing, "" = nothing
     bool update_busy = false;
@@ -46,11 +48,23 @@ inline bool newer(const std::string &a, const std::string &b)
 
 struct PanelAsk { // what the person did in this frame
     uint32_t buttons = 0; // DualSense, while held
-    bool close = false, recenter = false, test = false, tick = false; // tick = a short vibration
+    bool close = false, recenter = false, test = false, mark = false, tick = false; // tick = a short vibration
     bool update_ps5 = false, update_app = false;
     int screen = -1; // 1 = show the PS5 screen, 0 = back to automatic
     std::string level;
 };
+
+// The numbers over the game: a surface of their own, of which draw_numbers uses the first lines. Returns how many.
+constexpr int NUMBERS_WIDTH = 380, NUMBERS_ROW = 32, NUMBERS_ROWS = 11, NUMBERS_EDGE = 14;
+constexpr int NUMBERS_HEIGHT = NUMBERS_ROWS * NUMBERS_ROW + 2 * NUMBERS_EDGE;
+struct NumbersView {
+    Numbers::Now now;
+    bool all = false, game = false; // all = every number; game = the picture comes from the game
+    int battery = -1;
+    bool charging = false;
+    int heat = 0;
+};
+int draw_numbers(Ui &ui, const NumbersView &view, const std::function<std::string(const std::string &)> &text);
 
 class Panel {
 public:
@@ -99,6 +113,7 @@ private:
     void page_screen();
     void page_picture(const PanelView &view);
     void page_connection(const PanelView &view);
+    void page_numbers(const PanelView &view);
     void page_test(const PanelView &view);
 
     Ui &ui_;

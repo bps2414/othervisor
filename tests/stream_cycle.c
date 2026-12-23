@@ -6,6 +6,7 @@
 
 #include "case.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <semaphore.h>
 
@@ -41,12 +42,18 @@ void os_memory_free(os_memory *memory)
 }
 void os_memory_lend(void *address, size_t size) { (void)address, (void)size; }
 void os_memory_unlend(void) {}
+int os_memory_peek(const void *address, size_t size) { (void)size; return (uint64_t)address > 0x10000; }
 int os_memory_readable(const void *address, size_t size) { (void)address, (void)size; return 1; }
 
 /* a flip may be stopped half way, where the picture's format is read */
 static sem_t g_inside, g_resume;
 static int g_hold;
 
+int image_over_format(const layer_over *over, image_over *out) { (void)over, (void)out; return 1; }
+void image_over_tables(const image_layout *layout, uint32_t width, uint32_t height, uint32_t *columns, uint32_t *rows)
+{
+    (void)layout, (void)width, (void)height, (void)columns, (void)rows;
+}
 int image_format(const stream_image *image, image_job *job)
 {
     (void)image;
@@ -415,6 +422,95 @@ static void unloaded_while_drawing(void)
     pthread_join(game, 0);
 }
 
+/* A game that loads stops drawing for some seconds: whoever is in the session stays in it. */
+static void stops_to_load(void)
+{
+    static const struct { uint64_t still; int watching, left, stays; } cases[] = {
+        {1000000, 1, 0, 1}, {5000000, 1, 0, 1}, {15000000, 1, 0, 1}, {21000000, 1, 0, 0},
+        {5000000, 0, 0, 0}, /* nobody to keep: the PS5 screen is worth more */
+        {2000000, 1, 1, 1}, {4000000, 1, 1, 0}, /* turned VR off */
+    };
+    start();
+    g_config.daemon = 1;
+    CHECK(!net_may_call(), "before the first picture");
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        flip();
+        PUT(g_watching, cases[i].watching);
+        if (cases[i].left)
+            stream_left();
+        g_last_flip = vr_time_us() - cases[i].still;
+        CHECK(net_may_call() == cases[i].stays, "case %zu", i);
+    }
+    flip(); /* drawing again takes it back */
+    g_last_flip = vr_time_us() - 5000000;
+    CHECK(net_may_call());
+}
+
+/* Lists as a game may give them: with a count that cannot be, with a second layer. */
+static void other_layers(void)
+{
+    static uint64_t layers[PICTURE_LAYER_STEP] = {[0] = 0x10, [PICTURE_LAYER_STEP / 2] = 0x13};
+    const uint64_t lists[][2] = {{(uint64_t)layers, 1}, {(uint64_t)layers, 0xFFFFFFFF}, {(uint64_t)layers, 2}, {0, 0}};
+    start();
+    for (int i = 0; i < 400 && !g_listed.ready; i++)
+        stream_layers(lists[i / 16 % 4], 0);
+    CHECK(g_listed.ready && g_listed.count == 2 && g_listed.which == 2, "%x of %u", g_listed.which, g_listed.count);
+    write_layers();
+    for (int i = 0; i < 400; i++)
+        stream_layers(lists[i / 16 % 4], 0);
+    CHECK(!g_listed.ready, "the same kind twice");
+    stream_mark();
+    stream_layers(lists[2], 0);
+    CHECK(g_listed.ready && g_listed.which == 3, "%x", g_listed.which);
+    write_layers();
+    for (int i = 0; i < 4; i++)
+        stream_layers(lists[i], 1);
+    stream_layers(0, 1);
+    CHECK(stream_marked() && !stream_marked(), "one photo for each mark");
+}
+
+/* The layer over the picture may be of another size and see more or less: each point is still the same direction. */
+static void over_the_picture(void)
+{
+    static const stream_image image = {.width = 4000, .height = 2040, .columns = 32, .rows = 16, .slices = 1,
+                                       .over = {{.type = LAYER_STEREO, .width = 1000, .height = 1000},
+                                                {.type = LAYER_PANEL, .width = 1920, .height = 1080}}};
+    static uint32_t list[3 * PICTURE_LAYER_STEP];
+    game_layer below = {.type = LAYER_STEREO}, over = {.type = LAYER_STEREO};
+    game_panel panel = {.type = LAYER_PANEL, .width = 2, .height = 1, .position = {0, 0.5f, -2}, .orientation = {0, 0, 0, 1}};
+    image_layout under, out;
+    for (int i = 0; i < 2; i++) {
+        below.eye[i].width = 2000, below.eye[i].height = 2040, below.eye[i].x = (uint32_t)i * 2000;
+        over.eye[i].width = over.eye[i].height = 1000;
+        for (int k = 0; k < 4; k++)
+            below.tangents[i][k] = 1.0f + 0.2f * (float)k, over.tangents[i][k] = 2.0f;
+    }
+    memcpy(list, &below, sizeof(below));
+    memcpy(list + PICTURE_LAYER_STEP, &over, sizeof(over));
+    memcpy(list + 2 * PICTURE_LAYER_STEP, &panel, sizeof(panel));
+    start();
+    stream_layer(0, 77, list, 1);
+    stream_layout(&under, 77, &image);
+    CHECK(!stream_over_layout(&out, &under, 77, &image, 0), "no second layer");
+    stream_layer(0, 78, list, 3);
+    stream_layout(&under, 78, &image);
+    CHECK(stream_over_layout(&out, &under, 78, &image, 0) && out.columns == 8 && out.view[1].width == 1000);
+    /* from 1 of 2 to the left of the middle to 1.2 of 2 to the right */
+    CHECK(fabsf(out.view[0].from[0] - 0.25f) < 1e-4f && fabsf(out.view[0].part[0] - 0.55f) < 1e-4f, "%f %f",
+          (double)out.view[0].from[0], (double)out.view[0].part[0]);
+    CHECK(fabsf(out.view[0].middle_x - 0.5f) < 1e-4f);
+    /* 2 m away, 2 m wide: a tangent of 1 to the left is 2 m, and the left eye is already 3.2 cm to that side */
+    CHECK(stream_over_layout(&out, &under, 78, &image, 1) && out.columns == 15);
+    CHECK(fabsf(out.view[0].from[0] - (-0.516f)) < 1e-4f && fabsf(out.view[1].from[0] - (-0.484f)) < 1e-4f, "%f %f",
+          (double)out.view[0].from[0], (double)out.view[1].from[0]);
+    CHECK(fabsf(out.view[0].part[0] - 2.2f) < 1e-4f && fabsf(out.view[0].middle_x - 0.484f) < 1e-4f, "%f %f",
+          (double)out.view[0].part[0], (double)out.view[0].middle_x);
+    CHECK(fabsf(out.view[0].middle_y - 1.0f) < 1e-4f, "half a metre up: %f", (double)out.view[0].middle_y);
+    CHECK(!stream_over_layout(&out, &under, 78, &image, 2));
+    under.layout = AVR_FLAT;
+    CHECK(!stream_over_layout(&out, &under, 78, &image, 0));
+}
+
 static void wrong_version(void)
 {
     start();
@@ -433,6 +529,9 @@ int main(void)
     run_case("an encoder the system takes back", encoder_taken_back);
     run_case("an encoder that does not open", encoder_that_does_not_open);
     run_case("unloaded while the game draws", unloaded_while_drawing);
+    run_case("a game that stops to load keeps its session", stops_to_load);
+    run_case("lists with other layers", other_layers);
+    run_case("a layer over the picture", over_the_picture);
     run_case("another version of the library turns nothing on", wrong_version);
     return finish("stream_cycle");
 }

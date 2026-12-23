@@ -252,10 +252,17 @@ void *vr_link_video_out(int function)
     return g_api.video_out ? g_api.video_out[function] : 0;
 }
 
-void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer)
+/* After vr_link_image of the same index. */
+void vr_link_overs(int index, const layer_over over[OVERS])
+{
+    for (int i = 0; index >= 0 && index < 16 && i < OVERS; i++)
+        g_images[index].over[i] = over[i];
+}
+
+void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer, uint32_t count)
 {
     if (g_api.layer)
-        g_api.layer(index, flip_arg, layer);
+        g_api.layer(index, flip_arg, layer, count);
 }
 
 /* Some games take all the memory when they start and leave a counted piece for the headset, from which everything
@@ -301,6 +308,23 @@ void vr_link_quiet(void)
 {
     if (g_api.quiet)
         g_api.quiet();
+}
+
+void vr_link_left(void)
+{
+    if (g_api.left)
+        g_api.left();
+}
+
+void vr_link_layers(const void *list, int registered)
+{
+    if (g_api.layers)
+        g_api.layers(list, registered);
+}
+
+int vr_link_marked(void)
+{
+    return g_api.marked && g_api.marked();
 }
 
 /* ---- head, hands and vibration ---- */

@@ -137,10 +137,16 @@ constexpr uint64_t SLOW_US = 12000000; // still searching after this: say what t
 constexpr uint64_t HINT_US = 7000000;
 constexpr uint64_t PLAIN_US = 5000000;      // black for this long: say that the game is loading
 constexpr uint64_t PLAIN_LONG_US = 90000000; // and this long: say what to do
+constexpr uint64_t FROZEN_US = 1500000;     // no new picture from a game still there: it is loading too
+constexpr uint64_t FROZEN_LONG_US = 10000000; // it may be waiting for something on the PS5 screen
+constexpr uint64_t HOLD_US = 25000000;      // the last picture stays this long; the PS5 gives up on the game before
+constexpr uint64_t MARKED_US = 3000000;     // the panel says that the moment was marked
 constexpr uint64_t UPDATE_US = 150000000; // the PS5 gives up on a download before this
 constexpr float PANEL_WIDE = 1.2f, PANEL_FAR = 1.3f; // meters
 constexpr float PANEL_POINT = PANEL_WIDE / Panel::WIDTH;
 constexpr int HINT_WIDTH = 860, HINT_HEIGHT = 84;
+constexpr float NUMBERS_FAR = 1.4f, NUMBERS_SIDE = 0.92f, NUMBERS_UP = 0.76f; // meters: how far the corners go
+constexpr float NUMBERS_POINT = 0.0014f; // of each point: read at a glance, while looking at the game
 constexpr int BEAM_WIDTH = 8, BEAM_HEIGHT = 128;
 
 uint8_t stick_byte(float value)
@@ -296,6 +302,9 @@ private:
     void watch_update(PanelView &view);
     void recenter_here(XrTime now);
     void show_hint(const char *key);
+    void draw_numbers();
+    void mark();
+    bool waiting(); // the game is there, but may have stopped drawing
     void watch();
     void play_rumble();
     void take_picture(XrTime display);
@@ -397,7 +406,7 @@ private:
     float latency_ = 0, video_latency_ = 0; // us
 
     // ---- panel ----
-    Ui ui_, hint_ui_;
+    Ui ui_, hint_ui_, numbers_ui_;
     Settings settings_, saved_;
     std::string settings_path_;
     uint64_t settings_at_ = 0; // when they changed: saved a moment later, not on every step of a slider
@@ -405,7 +414,12 @@ private:
     Console console_;
     Checkup checkup_;
     std::atomic<bool> awake_{false};
-    Screen panel_screen_, hint_, beam_;
+    Screen panel_screen_, hint_, beam_, numbers_screen_;
+    Numbers numbers_;
+    int numbers_tall_ = 0; // of what was drawn, 0 = nothing yet
+    avr_mark mark_{};
+    int mark_left_ = 0; // times still to send it
+    uint64_t marked_at_ = 0;
     bool panel_open_ = false, curves_ = false;
     XrPosef panel_pose_ = IDENTITY;
     uint64_t update_asked_ = 0; // when the update of the app was asked for
@@ -577,6 +591,7 @@ bool App::create()
     wire_.create(session_, WIRE_WIDTH, WIRE_HEIGHT);
     panel_screen_.create(session_, Panel::WIDTH, Panel::HEIGHT);
     hint_.create(session_, HINT_WIDTH, HINT_HEIGHT);
+    numbers_screen_.create(session_, NUMBERS_WIDTH, NUMBERS_HEIGHT);
     frame_.create(session_, FRAME_WIDTH, FRAME_HEIGHT);
     if (beam_.create(session_, BEAM_WIDTH, BEAM_HEIGHT)) { // fades towards the tip
         std::vector<uint32_t> pixels(BEAM_WIDTH * BEAM_HEIGHT);
@@ -590,7 +605,7 @@ bool App::create()
             return true;
         });
     }
-    if (!ui_.start(java_) || !hint_ui_.start(java_))
+    if (!ui_.start(java_) || !hint_ui_.start(java_) || !numbers_ui_.start(java_))
         LOG("panel: the drawing did not start");
     if (around)
         sky_.create(session_, 4096, 2048);
@@ -694,6 +709,7 @@ void App::destroy()
     wire_.destroy();
     panel_screen_.destroy();
     hint_.destroy();
+    numbers_screen_.destroy();
     beam_.destroy();
     sky_.destroy();
     frame_.destroy();
@@ -1210,6 +1226,7 @@ void App::draw_panel(XrTime display)
     view.facts = facts_;
     view.rate = rate_;
     view.cooling = saving_ && settings_.power == 0;
+    view.marked = marked_at_ && now - marked_at_ < MARKED_US;
     view.testing = checkup_.running();
     view.progress = checkup_.progress();
     view.checks = checkup_.results();
@@ -1250,6 +1267,8 @@ void App::draw_panel(XrTime display)
     }
     if (ask.test)
         checkup_.start(client_, console_, facts_);
+    if (ask.mark)
+        mark();
     if (ask.close) {
         open_panel(false);
         wait_release_ = true;
@@ -1271,6 +1290,57 @@ void App::watch_update(PanelView &view)
     view.update_busy = (update_asked_ && error.empty()) || state == Java::Update::Getting;
     view.update = view.update_busy ? "p.update_getting" : state == Java::Update::Confirm ? "p.update_confirm"
                   : state == Java::Update::Failed ? "p.update_failed" : "";
+}
+
+// Something odd just happened: the last half minute goes to both logs, and the PS5 keeps the picture of the game.
+void App::mark()
+{
+    marked_at_ = local_us();
+    mark_ = {};
+    mark_.number = static_cast<uint32_t>(marked_at_ / 1000);
+    mark_.battery = static_cast<uint8_t>(facts_.battery < 0 ? 255 : facts_.battery);
+    mark_.thermal = static_cast<uint8_t>(heat_now_);
+    numbers_.fill(mark_);
+    mark_left_ = 3;
+    LOG("MARK %u: battery %u, heat %u, saving %d; each half second before it, oldest first:", mark_.number, mark_.battery,
+        mark_.thermal, saving_);
+    for (int i = 0; i < mark_.count; i++) {
+        const avr_moment &m = mark_.moment[i];
+        LOG("  %u fps on %u Hz, %u late, %u slow, %u extra, %u ms, network %u ms, %u kbit/s, %u lost", m.fps, m.hz, m.late,
+            m.slow, m.extra, m.delay_ms, m.trip_ms, m.kbits, m.lost);
+    }
+}
+
+// Twice a second: what is behind the numbers, and the numbers themselves if they are on.
+void App::draw_numbers()
+{
+    uint64_t now = local_us();
+    Traffic traffic = client_.traffic();
+    if (mark_left_ && now - marked_at_ > static_cast<uint64_t>(3 - mark_left_) * 100000) {
+        client_.send_mark(mark_);
+        mark_left_--;
+    }
+    bool fresh = numbers_.tick(now, rate_, static_cast<uint32_t>(video_latency_), client_.round_trip_us(), traffic.kbits,
+                               traffic.lost_packets);
+    if (!settings_.numbers) {
+        numbers_tall_ = 0;
+        return;
+    }
+    if (panel_open_ || (!fresh && numbers_tall_))
+        return;
+    NumbersView view{numbers_.shown(), settings_.numbers == 2, client_.session().source == AVR_FROM_GAME,
+                     facts_.battery, facts_.charging, heat_now_};
+    numbers_tall_ = ::draw_numbers(numbers_ui_, view, [this](const std::string &key) { return std::string(text(key)); });
+    if (numbers_ui_.changed())
+        numbers_screen_.paint([&](GLuint target) {
+            numbers_ui_.paint(target, NUMBERS_WIDTH, NUMBERS_HEIGHT);
+            return true;
+        });
+}
+
+bool App::waiting()
+{
+    return has_picture_ && client_.link() == Link::Connected && client_.session().source == AVR_FROM_GAME;
 }
 
 // One line under the picture: how to open the panel, or why there is nothing to see.
@@ -1495,8 +1565,10 @@ void App::fill_gap()
     if (!gaps_ || !has_picture_ || shown_.layout != AVR_STEREO || !fps || rate_ < fps * 1.4f)
         return;
     gap_ += static_cast<float>(fps) / rate_;
-    if (gap_ <= 1.01f) // longer than one picture: something was lost, and guessing on would tear it apart
+    if (gap_ <= 1.01f) { // longer than one picture: something was lost, and guessing on would tear it apart
         paint_picture(gap_ * static_cast<float>(smooth_));
+        numbers_.extra();
+    }
 }
 
 // What this headset shows, for the PS5 to leave the rest out.
@@ -1557,6 +1629,10 @@ void App::take_picture(XrTime display)
         Judder::Kind kind = judder_.add(at, info.render_time, client_.session().fps);
         if (kind != Judder::Fine)
             client_.stalled(kind == Judder::Game, judder_.wait_us);
+        if (kind == Judder::Game)
+            numbers_.slow();
+        else if (kind == Judder::Late)
+            numbers_.late();
     }
     bool search = smoothing() && info.layout == AVR_STEREO && !judder_.rough(at);
     if (!plan(info)) {
@@ -1594,6 +1670,7 @@ void App::take_picture(XrTime display)
     gap_ = 0;
     if (info.layout == AVR_FLAT && (!has_picture_ || shown_.layout != AVR_FLAT))
         cinema_placed_ = false;
+    numbers_.drew(info.drawn ? info.drawn : info.frame); // the PS5 screen has no count of its own
     shown_ = info;
     has_picture_ = had_picture_ = true;
     picture_at_ = local_us();
@@ -1873,12 +1950,15 @@ void App::frame()
         take_picture(display);
         tell_pace();
     }
-    bool alive = has_picture_ && local_us() - picture_at_ < SWAP_US;
+    // A game that loads may stop for some seconds: its last picture stays, and a line says why.
+    uint64_t frozen = waiting() ? local_us() - picture_at_ : 0;
+    bool alive = has_picture_ && local_us() - picture_at_ < (frozen ? HOLD_US : SWAP_US);
     if (alive)
         card_placed_ = false;
     else if (state.shouldRender)
         show_lobby(display);
 
+    draw_numbers();
     if (alive && !settings_.guide_seen && !panel_open_) {
         open_panel(true);
         panel_.show_guide();
@@ -1900,7 +1980,7 @@ void App::frame()
     XrCompositionLayerQuad cinema{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerCylinderKHR round{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
     XrCompositionLayerQuad panel{XR_TYPE_COMPOSITION_LAYER_QUAD}, beam{XR_TYPE_COMPOSITION_LAYER_QUAD};
-    XrCompositionLayerQuad hint{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerQuad hint{XR_TYPE_COMPOSITION_LAYER_QUAD}, numbers{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerEquirect2KHR sky{XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR};
     XrCompositionLayerQuad card{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerQuad wire{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -2056,7 +2136,7 @@ void App::frame()
     XrCompositionLayerSettingsFB smooth{XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB};
     smooth.layerFlags = XR_COMPOSITION_LAYER_SETTINGS_NORMAL_SUPER_SAMPLING_BIT_FB; // small text
     uint64_t plain = in_game && alive ? client_.plain_us() : 0;
-    bool loading = plain > PLAIN_US;
+    bool loading = plain > PLAIN_US || (frozen > FROZEN_US && alive);
     if (loading != loading_) {
         loading_ = loading;
         loading_at_ = now;
@@ -2064,7 +2144,7 @@ void App::frame()
     }
     uint64_t hint_at = loading ? loading_at_ : hint_at_;
     if (state.shouldRender && hint_at > 1 && (loading || now - hint_at < HINT_US) && !panel_open_ && alive) {
-        show_hint(!loading ? "hint" : plain > PLAIN_LONG_US ? "loading_long" : "loading");
+        show_hint(!loading ? "hint" : frozen > FROZEN_LONG_US ? "frozen" : plain > PLAIN_LONG_US ? "loading_long" : "loading");
         if (!hint_placed_)
             hint_pose_ = front(display, 1.4f);
         hint_placed_ = true;
@@ -2082,6 +2162,19 @@ void App::frame()
         float size = std::clamp(std::min(age, left) / 0.18f, 0.01f, 1.0f);
         hint.size = {HINT_WIDTH * PANEL_POINT * size, HINT_HEIGHT * PANEL_POINT * size};
         layers.push_back(as_layer(hint));
+    }
+    if (state.shouldRender && settings_.numbers && numbers_tall_ && alive && !panel_open_) {
+        float wide = NUMBERS_WIDTH * NUMBERS_POINT, tall = static_cast<float>(numbers_tall_) * NUMBERS_POINT;
+        numbers.space = view_; // goes with the head
+        numbers.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        numbers.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        numbers.next = sharpen_ ? &smooth : nullptr;
+        numbers.subImage = {numbers_screen_.chain, {{0, 0}, {NUMBERS_WIDTH, numbers_tall_}}, 0};
+        numbers.pose = IDENTITY;
+        numbers.pose.position = {settings_.corner == 4 ? 0 : (NUMBERS_SIDE - wide / 2) * (settings_.corner & 1 ? 1.0f : -1.0f),
+                                 (NUMBERS_UP - tall / 2) * (settings_.corner >= 2 ? -1.0f : 1.0f), -NUMBERS_FAR};
+        numbers.size = {wide, tall};
+        layers.push_back(as_layer(numbers));
     }
     if (state.shouldRender && panel_open_ && panel_at_) {
         float age = std::min(static_cast<float>(now - panel_at_) / 0.22e6f, 1.0f);

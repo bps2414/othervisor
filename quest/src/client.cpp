@@ -172,6 +172,14 @@ void Client::send_pace(int32_t later_us)
         send(&pace, sizeof(pace));
 }
 
+void Client::send_mark(avr_mark &mark)
+{
+    if (link_ != Link::Connected)
+        return;
+    mark.header = header(AVR_MARK, sizeof(mark));
+    send(&mark, sizeof(mark));
+}
+
 void Client::only_8_bits()
 {
     refused_10_ = true;

@@ -28,5 +28,7 @@ Start with `othervisor.py status --host PS5_ADDRESS` and **Test and set up** in 
 - `othervisor.py log --host PS5_ADDRESS` downloads them into `logs/`.
 - `othervisor.py klog --host PS5_ADDRESS` follows the console's kernel log while you reproduce the problem.
 - `adb logcat -s Othervisor` shows the headset side.
+- **Mark**, in the Numbers tab of the panel, writes `MARK` and the last 30 seconds of numbers in both logs, and leaves photos of
+  the game in `/data/othervisor` (`mark1.bin` to `mark3.bin`, and `over1.bin` to `over4.bin` for the layers with its subtitles and notices).
 
 The other logs can contain your network addresses: read them before posting.

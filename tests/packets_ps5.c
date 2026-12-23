@@ -60,7 +60,7 @@ static void enter(uint64_t device)
 static void sizes(void)
 {
     static const uint8_t kinds[] = {AVR_JOIN, AVR_STATE, AVR_LOST, AVR_KEY, AVR_ASK_CLOCK, AVR_STATS,
-                                    AVR_BYE, AVR_ANNOUNCE, AVR_VIDEO, AVR_STALL, 0, 255};
+                                    AVR_BYE, AVR_ANNOUNCE, AVR_VIDEO, AVR_STALL, AVR_MARK, 0, 255};
     uint8_t data[2048] = {0};
     enter(1);
     CHECK(strlen(g_name) == 32, "name of %zu", strlen(g_name));
@@ -166,6 +166,25 @@ static void strangers(void)
     CHECK(!net_connected());
 }
 
+extern int host_marks;
+static void marks(void)
+{
+    avr_mark mark = PACKET(avr_mark, AVR_MARK);
+    enter(1);
+    mark.header.session = g_session;
+    mark.number = 7, mark.count = AVR_MOMENTS;
+    for (int i = 0; i < 3; i++)
+        DELIVER(mark);
+    CHECK(host_marks == 1, "%d marks out of one sent three times", host_marks);
+    write_mark();
+    mark.number = 8, mark.count = AVR_MOMENTS + 1;
+    DELIVER(mark);
+    CHECK(host_marks == 1, "took more moments than there are");
+    mark.count = 0;
+    DELIVER(mark);
+    CHECK(host_marks == 2);
+}
+
 static void random_packets(void)
 {
     static const struct { uint8_t type; uint16_t size; } kinds[] = {
@@ -242,6 +261,7 @@ int main(void)
     run_case("picture sizes", frame_sizes);
     run_case("another session, address and version", strangers);
     run_case("crooked headset lists", lists);
+    run_case("marked moments", marks);
     run_case("200 thousand random packets", random_packets);
     return finish("packets on the PS5");
 }

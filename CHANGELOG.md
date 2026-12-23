@@ -5,6 +5,24 @@
 What changed for who plays, newest first. It starts at 0.3.2; earlier versions are described in their
 [releases](https://github.com/bps2414/othervisor/releases).
 
+## 0.3.4 (2026-12-23)
+
+Update the PS5 first, then the headset app.
+
+### Added
+
+- **Numbers over the game**, off until turned on in the new Numbers tab of the panel: a simple list or everything, in the
+  corner you choose.
+- **Mark**, in the same tab, for when something odd happens: the logs keep the last 30 seconds of numbers and a photo of
+  the game.
+
+### Fixed
+
+- Subtitles, tutorials and notices were missing in games that draw them apart from the picture, such as Horizon Call of
+  the Mountain, which seemed stuck while it waited for a button.
+- The headset left the game and came back when it stopped for some seconds to load. The last picture now stays, with a line
+  saying that it is loading.
+
 ## 0.3.3 (2026-12-23)
 
 Only the PS5 changed: the headset app stays at 0.3.2.

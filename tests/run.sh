@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests on the PC (Linux/WSL, clang 18), with ASan and UBSan:  tests/run.sh [test...]
 # With no name, all of them: pose buttons handoff cycle hooks hmd2 config sound memory encoder bitrate packets network
-# simulators jitter tv image lens menu web update. SANITIZE=thread looks for data races instead.
+# simulators jitter tv image lens menu numbers over web update. SANITIZE=thread looks for data races instead.
 # TIMES=n repeats the network one; PHOTOS=folder says where the converter's photos are (default: logs).
 cd "$(dirname "$0")/.." || exit 2
 # A network of our own: the protocol ports are free and the broadcast does not leave this machine.
@@ -33,7 +33,7 @@ CHECKS="-g -O1 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=al
 [ "$SANITIZE" != thread ] || CHECKS="-g -O1 -fsanitize=thread"
 FLAGS="$CHECKS -mavx2 -Wall -Wextra -Ips5/libraries -Iprotocol -DOTHERVISOR_HOST -DOTHERVISOR_BUILD=\"test\" -DSTREAM_FOLDER=\"$OUT/data\""
 LIBKERNEL="-Wno-incompatible-library-redeclaration"
-ALL="pose buttons handoff cycle hooks hmd2 config sound memory encoder bitrate packets network simulators jitter tv image lens menu web update"
+ALL="pose buttons handoff cycle hooks hmd2 config sound memory encoder bitrate packets network simulators jitter tv image lens menu numbers over web update"
 FAILED=""
 
 c() { # object source [options]
@@ -66,7 +66,7 @@ test_handoff() {
 }
 test_cycle() { # stream_cycle.c includes stream_main.c, which has its own of what host.c stands in for
     c host_cycle tests/host.c $LIBKERNEL -Dvenc_size=host_venc_size -Dstream_status=host_status -Dstream_fps=host_fps \
-        -Dnet_may_call=host_may_call &&
+        -Dnet_may_call=host_may_call -Dstream_mark=host_mark &&
         c t_cycle tests/stream_cycle.c $LIBKERNEL && c stream_config ps5/libraries/stream_config.c &&
         link cycle t_cycle stream_config common host_cycle && "$OUT/cycle"
 }
@@ -175,6 +175,13 @@ print(f"-I{include}", *objects)' "$keys") || return 1
 }
 test_menu() {
     cpp t_menu tests/menu.cpp && link menu t_menu && "$OUT/menu"
+}
+
+test_over() {
+    c t_over tests/over.c && c image ps5/libraries/stream_image.c && link over t_over image common host && "$OUT/over"
+}
+test_numbers() {
+    cpp t_numbers tests/numbers.cpp && link numbers t_numbers && "$OUT/numbers"
 }
 
 modules || exit 1

@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STREAM_API_VERSION 10
+#define STREAM_API_VERSION 11
 #define TV_WIDTH 3840u
 #define TV_HEIGHT 2160u
 #define TV_COLUMNS (TV_WIDTH / 128u) /* blocks of 128x128 */
@@ -19,6 +19,10 @@ enum { TV_OPEN, TV_REGISTER, TV_UNREGISTER, TV_SUBMIT, TV_PENDING, TV_FUNCTIONS 
 #define STREAM_4K_MEMORY 32 /* MiB: with less, 4K only fits one encoder input */
 #define STREAM_10_BITS_MEMORY 80 /* MB; seen to be enough up to 3840x2160; with 32 not even 2560x1440 fit */
 #define LAYER_WORDS 72 /* of the registered layer */
+/* Words from one layer of a list to the next: when the images are registered, and for each picture. */
+#define LAYER_STEP 76
+#define PICTURE_LAYER_STEP 82
+#define LISTED 8 /* a longer list is not one: rubbish */
 #ifndef STREAM_FOLDER /* the tests on the PC use another folder */
 #define STREAM_FOLDER "/data/othervisor"
 #endif
@@ -72,12 +76,23 @@ typedef struct {
     uint32_t headset; /* headset_ip, in network order; 0 = look for one */
 } stream_config;
 
+/* A layer that goes over the picture: subtitles, notices, hints. */
+enum { LAYER_STEREO = 0x10, LAYER_PANEL = 0x11 /* flat, somewhere in front of the person */ };
+#define OVERS 4
+typedef struct {
+    uint32_t type; /* 0 = none, or one we do not know */
+    uint32_t width, height;
+    uint64_t base[2]; /* of the picture of each eye; a panel has the same for both */
+    uint32_t words[4];
+} layer_over;
+
 typedef struct {
     uint64_t base;
     uint32_t width, height; /* of one slice */
     uint32_t columns, rows; /* blocks of 128x128 of one slice */
     uint32_t slices;        /* 1 = eyes side by side; 2 = one eye per slice */
     uint32_t words[4]; /* start of the descriptor (T#) */
+    layer_over over[OVERS]; /* in the order of the list */
     uint32_t layer[LAYER_WORDS]; /* a copy: the game may reuse the memory after registering it */
 } stream_image;
 
@@ -103,7 +118,8 @@ typedef struct {
     int (*connected)(void);
     /* On the drawing thread: never waits. dcb = 0 when the flip does not come through the GPU. */
     void (*flip)(void *dcb, const stream_image *image, int64_t flip_arg);
-    void (*layer)(uint32_t index, int64_t flip_arg, const void *layer);
+    void (*layer)(uint32_t index, int64_t flip_arg, const void *layer, uint32_t count);
+    /* count: how many layers are listed from there on, one after the other */
     /* device: 0 head, 1 right hand, 2 left hand. 1 = the result was replaced. */
     int (*tracker)(int device, uint32_t system, uint8_t *result);
     int (*locate)(uint32_t system, uint32_t current, float pose[8]);
@@ -118,6 +134,10 @@ typedef struct {
     int (*tv)(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target, uint32_t width);
     uint64_t (*tv_images)(uint32_t *width); /* as in stream.h */
     void *const *video_out; /* TV_FUNCTIONS of the system: a game that never opens the TV does not have them all */
+    void (*left)(void); /* the game turned VR off by itself; drawing again takes it back */
+    /* What the game listed, for the log: where the layers are and how many. registered = with the images. */
+    void (*layers)(const void *list, int registered);
+    int (*marked)(void); /* 1, once, after the person marked the moment on the headset */
     void (*quiet)(void); /* waits for the reading of the images to end: they are about to go away */
     void (*stop)(void);
 } stream_api;
@@ -139,11 +159,15 @@ size_t vr_link_extra_memory(void);
 void vr_link_lend(void *address, size_t size);
 void vr_link_give_back(void);
 void vr_link_quiet(void);
+void vr_link_left(void);
+void vr_link_layers(const void *list, int registered);
+int vr_link_marked(void);
 void vr_link_flip(void *dcb, int index, int64_t flip_arg);
 int vr_link_tv(void *dcb, int index, int64_t flip_arg, uint64_t target, uint32_t width);
 uint64_t vr_link_tv_images(uint32_t *width);
 void *vr_link_video_out(int function); /* TV_*, 0 = streaming is off */
-void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer);
+void vr_link_overs(int index, const layer_over over[OVERS]);
+void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer, uint32_t count);
 /* The two below return 1 when the headset answered. hand: 0 left, 1 right, -1 other. */
 int vr_link_tracker(int hand, const int32_t *param, uint8_t *result);
 int vr_link_hand(int hand, stream_hand *out);

@@ -16,6 +16,9 @@ _Static_assert(sizeof(lens_args) <= LENS_ARGS, "lens_args");
 _Static_assert(sizeof(nv12_args) == sizeof(image_job), "image_job");
 _Static_assert(offsetof(nv12_args, pitch) == offsetof(image_job, pitch), "pitch");
 _Static_assert(offsetof(nv12_args, deep) == offsetof(image_job, deep), "deep");
+_Static_assert(offsetof(nv12_args, over) == offsetof(image_job, over), "over");
+_Static_assert(sizeof(nv12_layer) == sizeof(image_over), "image_over");
+_Static_assert(offsetof(nv12_layer, red) == offsetof(image_over, red), "red");
 
 enum { FORMAT_2_10_10_10 = 0x32, FORMAT_8_8_8_8 = 0x38, FORMAT_8_8_8_8_SRGB = 0x82 };
 enum { SWIZZLE_64KB_R_X = 0x1B };
@@ -41,6 +44,22 @@ int image_format(const stream_image *image, image_job *job)
     job->blue = (blue - 4) * bits;
     job->mask = (1u << bits) - 1;
     job->scale = bits == 10 ? 1 : 4;
+    return 1;
+}
+
+int image_over_format(const layer_over *over, image_over *out)
+{
+    stream_image image = {.words = {over->words[0], over->words[1], over->words[2], over->words[3]}};
+    image_job format;
+    uint32_t alpha = over->words[3] >> 9 & 7;
+    if (!over->type || !over->base[0] || !over->base[1] || !image_format(&image, &format) || format.mask != 255 || alpha < 4)
+        return 0;
+    out->source[0] = over->base[0];
+    out->source[1] = over->base[1];
+    out->red = format.red;
+    out->green = format.green;
+    out->blue = format.blue;
+    out->alpha = (alpha - 4) * 8;
     return 1;
 }
 
@@ -156,6 +175,24 @@ void image_tables(const image_layout *layout, uint32_t width, uint32_t height, u
     sample_axis(layout, rows, height, layout->view[0].y, layout->view[0].height,
                 cut_of(&layout->view[0], 1), layout->view[0].curved ? layout->view[0].lens[1] : 0,
                 place_line);
+}
+
+static void leave_out(uint32_t *out, uint32_t count, view_cut cut, float center)
+{
+    for (uint32_t i = 0; i < count; i++, out += NV12_STEP) {
+        float at = source_of(&cut, 0, ((float)i + 0.5f) / (float)count, center);
+        if (at < 0.0f || at > 1.0f)
+            out[4] = 0;
+    }
+}
+
+void image_over_tables(const image_layout *layout, uint32_t width, uint32_t height, uint32_t *columns, uint32_t *rows)
+{
+    float center = (float)layout->center / 100.0f;
+    image_tables(layout, width, height, columns, rows);
+    for (uint32_t i = 0; i < 2; i++)
+        leave_out(columns + i * (width / 2) * NV12_STEP, width / 2, cut_of(&layout->view[i], 0), center);
+    leave_out(rows, height, cut_of(&layout->view[0], 1), center);
 }
 
 /* One axis of the TV picture (stream_tv.h): the part of the eye that starts at "start" and takes "part"

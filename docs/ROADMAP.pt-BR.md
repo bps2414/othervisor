@@ -6,18 +6,6 @@ Não há datas prometidas.
 
 ## A seguir
 
-- Números dentro do headset. Hoje eles só aparecem na TV. Uma sobreposição por cima do jogo, desligada por padrão e
-  ligada no painel, para notar algo estranho sem tirar o headset nem ler registros:
-  - quadros por segundo que o jogo desenha, e a taxa da tela do headset (60 para 120, por exemplo);
-  - se quadros extras estão sendo criados, e quantas imagens foram repetidas ou atrasaram;
-  - atraso do movimento até a imagem, e o tempo de ida e volta da rede;
-  - dados por segundo, e pacotes perdidos;
-  - bateria e temperatura do headset.
-- Um botão no painel para marcar um momento. Quando algo estranho acontecer, é só apertar e continuar jogando: o registro
-  guarda os segundos antes de o painel ser aberto, com todos os números acima, para achar depois.
-
-Os dois ficam no painel, sem combinação nova nos controles: eles têm poucos botões e o jogo precisa deles.
-
 ### A bancada: achar, corrigir e testar muito mais rápido
 
 A maior parte do tempo de uma correção vai em abrir jogos num console de verdade, várias vezes, em ter um headset
@@ -105,6 +93,10 @@ A sensação da imagem em movimento, o conforto e o som continuam precisando de 
 
 ## Não conferido em aparelho
 
+- Os números sobre o jogo, o botão Marcar e a última imagem que fica enquanto o jogo carrega, dentro de um headset: o desenho
+  foi visto num PC, e o lado do console foi testado com o headset simulado.
+- Legendas e tutoriais do Horizon durante o jogo: o que se viu voltar foi um aviso do menu.
+- As camadas do Resident Evil Village com algo dentro, e o lugar dos painéis planos dele.
 - Como os quadros extras ficam em movimento, e os passos contra o calor.
 - O Horizon Call of the Mountain por mais tempo que o começo dele.
 - A imagem na TV em outro firmware, quando o jogo abriu a TV antes de nós.
@@ -119,6 +111,8 @@ A sensação da imagem em movimento, o conforto e o som continuam precisando de 
 
 ## Limites conhecidos
 
+- Legendas e avisos que o jogo desenha numa camada própria não aparecem na TV, nem quando é o processador, e não o chip
+  gráfico, que converte o vídeo.
 - Um só firmware testado (13.60) e um só headset (Quest 2).
 - Beat Saber: em 120 ele desenha de 91 a 120 imagens por segundo. Uma abertura ficou
   preta até o jogo ser aberto de novo, e o motivo não é conhecido.

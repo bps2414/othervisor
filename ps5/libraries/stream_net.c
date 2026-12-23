@@ -40,6 +40,8 @@ static avr_view g_view;       /* what it shows; the same */
 static uint8_t g_depth;      /* bits a colour it decodes */
 static uint64_t g_paced;     /* when it last said how late the pictures may come; 0 = nothing to undo */
 static avr_device g_headset; /* what the headset said about itself; header.session = whose it is */
+static avr_mark g_mark;      /* the last moment marked, for notes_thread to write */
+static int g_mark_new;
 static void *g_notes; /* thread that writes state.txt: the disk may take long, and poses cannot wait */
 static uint32_t g_refused; /* sends in a row the system did not take */
 static uint64_t g_rest_until; /* with the network gone, no point in trying each packet */
@@ -569,6 +571,32 @@ static void join(const avr_join *join_, const os_address *from, uint64_t now)
     send_session(from, AVR_ACCEPTED);
 }
 
+/* It comes more than once. The disk may take long: another thread writes it. */
+static void keep_mark(const avr_mark *mark)
+{
+    static uint32_t last;
+    if (mark->number == last || mark->count > AVR_MOMENTS || __atomic_load_n(&g_mark_new, __ATOMIC_ACQUIRE))
+        return;
+    last = mark->number;
+    g_mark = *mark;
+    __atomic_store_n(&g_mark_new, 1, __ATOMIC_RELEASE);
+    stream_mark();
+}
+
+static void write_mark(void)
+{
+    if (!__atomic_load_n(&g_mark_new, __ATOMIC_ACQUIRE))
+        return;
+    vr_log("  MARK %u: battery %u, heat %u; each half second before it, oldest first:\n", g_mark.number,
+           g_mark.battery, g_mark.thermal);
+    for (int i = 0; i < g_mark.count; i++) {
+        const avr_moment *m = &g_mark.moment[i];
+        vr_log("    %u fps on %u Hz, %u late, %u slow, %u extra, %u ms, network %u ms, %u kbit/s, %u lost\n", m->fps,
+               m->hz, m->late, m->slow, m->extra, m->delay_ms, m->trip_ms, m->kbits, m->lost);
+    }
+    __atomic_store_n(&g_mark_new, 0, __ATOMIC_RELEASE);
+}
+
 /* The game draws at the beat of our vblank. Shifting it until the pictures arrive just before the display
  * needs them takes out the time they would wait there. Half of the way a second, at most 0.5%: nobody sees. */
 static void pace(int32_t later_us, uint64_t now)
@@ -636,6 +664,8 @@ static void receive(const uint8_t *data, int64_t size, const os_address *from, u
         if (vr_should_log(&logged))
             vr_log("  headset: %u pictures late, %u the game was slow with, the longest wait %u us; delay %u us, "
                    "%u kbit/s\n", stall->late, stall->game, stall->longest_us, g_stats.latency_us, g_kbits);
+    } else if (IS(AVR_MARK, avr_mark)) {
+        keep_mark((const avr_mark *)data);
     } else if (IS(AVR_BYE, avr_header)) {
         leave("the app closed");
     }
@@ -668,6 +698,7 @@ static void *notes_thread(void *arg)
             write_status(now - last);
             last = now;
         }
+        write_mark();
         sceKernelUsleep(20000);
     }
     return 0;

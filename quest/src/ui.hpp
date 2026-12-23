@@ -30,7 +30,7 @@ struct Box {
     bool has(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
 };
 
-enum class Icon { Pad, Screen, Picture, Wifi, Close, Good, Warn, Cross, Circle, Square, Triangle, Globe, Hand, Count };
+enum class Icon { Pad, Screen, Picture, Wifi, Close, Good, Warn, Cross, Circle, Square, Triangle, Globe, Hand, Chart, Count };
 enum class Align { Left, Center, Right };
 
 class Ui {
@@ -45,6 +45,8 @@ public:
     // Breaks lines at room. Returns the baseline of the line after the last one.
     float paragraph(float x, float y, float room, const std::string &words, float size, int weight,
                     const Tint &color, float line_height = 1.35f);
+    // For what changes all the time: each letter is drawn once and used again. Returns the width.
+    float digits(float right, float y, const std::string &words, float size, int weight, const Tint &color);
     void icon(Icon which, float x, float y, float size, const Tint &color); // x, y = middle
     float measure(const std::string &words, float size, int weight);
 

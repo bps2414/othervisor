@@ -42,6 +42,9 @@ analógicos.
 - **Imagem**: nível de qualidade, taxa da tela, nitidez, desempenho do headset e o que a TV mostra durante o VR.
 - **Conexão**: estado da rede e o teste que confere o Wi-Fi, o console e a rede e escolhe a qualidade. A versão e as
   atualizações também ficam aqui: veja [INSTALL.pt-BR.md](INSTALL.pt-BR.md#atualizar).
+- **Números**: como o jogo está indo, por cima dele, no canto que você escolher ou embaixo, no meio. **Simples** mostra quadros por segundo,
+  atraso e bateria; **Tudo** junta a tela, a rede e a temperatura. **Marcar** é para quando algo estranho acontecer: os
+  registros do PS5 e do headset guardam os últimos 30 segundos de números, e o PS5 guarda uma foto do jogo.
 
 ## A página
 

@@ -61,6 +61,7 @@ public:
     void send_device(avr_device &device); // battery and the like, for the TV
     void send_view(const float tangents[4]); // see avr_view; also to the service, for the next game
     void send_pace(int32_t later_us);
+    void send_mark(avr_mark &mark); // fills in the header
     void only_8_bits(); // the decoder refused the other: starts the session again without it
     void report(uint32_t latency_us, uint32_t decode_us);
     void stalled(bool game, uint32_t wait_us); // a picture stayed too long, by the game or by coming late
