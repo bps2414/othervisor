@@ -22,7 +22,8 @@ a change of profile. The new app ran on a Quest 2 that nobody was wearing. The s
 simulated bad network: 2.5–3.5% of the packets lost instead of 6.9%. **Nobody has played a long session with it yet**, and
 other firmware, headsets and games are unknown: reports help.
 
-Right after the update, close and open the game.
+Right after the update, close and open the game. All the changes are in the
+[changelog](https://github.com/bps2414/othervisor/blob/main/CHANGELOG.md).
 
 ### Install on Windows
 

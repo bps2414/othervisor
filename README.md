@@ -126,6 +126,7 @@ signed with your own key.
 | [Settings](docs/SETTINGS.md) | [Português](docs/SETTINGS.pt-BR.md) |
 | [Games](docs/GAMES.md) | [Português](docs/GAMES.pt-BR.md) |
 | [Troubleshooting](docs/TROUBLESHOOTING.md) | [Português](docs/TROUBLESHOOTING.pt-BR.md) |
+| [Changelog](CHANGELOG.md) | [Português](CHANGELOG.pt-BR.md) |
 | [History](docs/HISTORY.md) | [Português](docs/HISTORY.pt-BR.md) |
 | [Roadmap and limits](docs/ROADMAP.md) | [Português](docs/ROADMAP.pt-BR.md) |
 

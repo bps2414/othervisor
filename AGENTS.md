@@ -22,6 +22,8 @@ It was called AnyVR before its first publication.
   documentation.
 - The guides for people are published in English and Brazilian Portuguese. English is the primary version; the
   Portuguese one sits next to it as `<NAME>.pt-BR.md`. Change both together.
+- Every version gets an entry in `CHANGELOG.md` and `CHANGELOG.pt-BR.md` before its tag, in words for who plays;
+  `.github/release-notes.md` tells the same.
 - User-facing text never goes in the code: it lives in `locales/*.json` (`en`, `pt-BR`, `es`). Add every key
   to all of them. `app.*` goes only to the headset app; `level.*` and `test.*` go to the app and the page; `setup.*` only to
   the installer window.

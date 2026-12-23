@@ -115,7 +115,7 @@ assinado com a sua própria chave.
 
 [Instalação](docs/INSTALL.pt-BR.md) · [Uso e controles](docs/USAGE.pt-BR.md) ·
 [Ajustes](docs/SETTINGS.pt-BR.md) · [Jogos](docs/GAMES.pt-BR.md) ·
-[Problemas](docs/TROUBLESHOOTING.pt-BR.md) · [História](docs/HISTORY.pt-BR.md) ·
+[Problemas](docs/TROUBLESHOOTING.pt-BR.md) · [Mudanças](CHANGELOG.pt-BR.md) · [História](docs/HISTORY.pt-BR.md) ·
 [Próximos passos e limites](docs/ROADMAP.pt-BR.md) · [Contribuir](CONTRIBUTING.pt-BR.md) ·
 [Segurança](SECURITY.pt-BR.md)
 

@@ -1,0 +1,33 @@
+# Changelog
+
+[Português](CHANGELOG.pt-BR.md)
+
+What changed for who plays, newest first. It starts at 0.3.2; earlier versions are described in their
+[releases](https://github.com/bps2414/othervisor/releases).
+
+## 0.3.2 (2026-12-23)
+
+Update the PS5 first, then the headset app.
+
+### Added
+
+- **Copy report**, on the page: what a request for help needs, without network addresses or headset names.
+- The headset says that a game is loading while its picture is black, and what to do if it takes too long.
+- The page and the headset say in one line whether the network or the game is behind a problem.
+- In the headset, the Picture tab explains the option you point at.
+- The log names each function a game asked for that has only a default answer.
+
+### Changed
+
+- The page shows only what you need to play; the rest is under **Advanced**, in groups.
+- Clearer texts in English, Portuguese and Spanish.
+- Every quality level lowers the bitrate when the network worsens, not only Maximum.
+
+### Fixed
+
+- The controller stopped working after changing the PS5 profile.
+- Functions that a copy of a game skips are put back whatever that copy wrote over them. This is what kept the triggers
+  of Resident Evil Village from shooting; it is the only real game with the problem that was tried.
+- Plugins of a game are found in any folder, and large ones are read too.
+- Video packets are spaced more while the network loses them.
+- The video could stay slow when another program held the video encoder as the game opened. Only tested on a computer.
