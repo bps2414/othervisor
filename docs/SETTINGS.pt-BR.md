@@ -14,9 +14,10 @@ Desinstale para ter os jogos exatamente como antes.
 |---|---|---|---|
 | Economia | 1920×1080, 15 Mbit/s | menor | Wi-Fi fraco |
 | Recomendado | 2560×1440, 30 Mbit/s | 1440p | o que o `install` grava |
-| Máximo | 3840×2160, até 80 Mbit/s | 2160p | baixa o bitrate quando a rede piora; tira 32 MB a mais de memória do jogo; alguns jogos podem não abrir |
+| Máximo | 3840×2160, até 80 Mbit/s | 2160p | tira 32 MB a mais de memória do jogo; alguns jogos podem não abrir |
 
-Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica e foco no centro 40.
+Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica, foco no centro 40 e um
+bitrate que baixa quando a rede piora.
 
 ## Chaves
 
@@ -57,7 +58,7 @@ Para quem desenvolve: `exact_pose`, `follow` (acompanhar a tela do headset), `pr
 
 ## Por jogo
 
-Escolha um jogo em "vale para" na página: só o que for diferente é guardado, em
+Escolha um jogo em **Valem para** na página: só o que for diferente é guardado, em
 `/data/othervisor/profiles/<título>.ini`. Os perfis só contam quando existe o `config.ini`.
 
 ## Ajustes do lado do headset

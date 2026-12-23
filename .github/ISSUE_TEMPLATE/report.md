@@ -10,5 +10,6 @@ about: What happened with a game, a headset or a firmware
 - What you saw:
 - What you expected:
 
-Attach the logs (`othervisor.py log`) after reading them: they can contain addresses of your network.
+On the Othervisor page, choose **Copy report** right after it happens and paste it here. It leaves out network addresses
+and headset names.
 Do not attach game files, executables, memory dumps or captures of games.

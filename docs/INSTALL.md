@@ -52,7 +52,7 @@ What it does, in order:
 2. copies the four libraries to `/data/shadowmount/fakelib` and reads them back to check them;
 3. copies the service to `/data/pldmgr/payloads/local/othervisor`, adds it to `autoload.txt` (keeping a copy
    of the original in `/data/othervisor`) and starts it;
-4. creates the **Othervisor** shortcut on the home screen;
+4. creates the **Othervisor** shortcut in the Media tab of the home screen;
 5. writes `/data/othervisor/config.ini` with the recommended quality, if there is none;
 6. installs the app on the Quest and says what to do next.
 

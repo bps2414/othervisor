@@ -9,10 +9,11 @@ dos dois olhos são comprimidas pelo codificador de vídeo do próprio PS5 e env
 a cabeça, as mãos e os botões voltam para o jogo. Sem PS VR2 e sem PC no meio.
 
 > [!IMPORTANT]
-> **Experimental.** Foi testado com um console (firmware 13.60), um headset (Quest 2) e três jogos.
-> A maior parte do que foi jogado foi com a versão anterior à mudança de nome do projeto. As versões de depois dela
-> desenharam os três jogos em VR, mas quase não foram jogadas: veja [o que não foi conferido](docs/ROADMAP.pt-BR.md).
-> As releases anteriores à 1.0 são marcadas como pré-release.
+> **Experimental.** Foi testado com um console (firmware 13.60), um headset (Quest 2) e três jogos, e os
+> três abrem e desenham em VR: [Resident Evil Village, Horizon Call of the Mountain e Beat Saber](docs/GAMES.pt-BR.md).
+> Ainda não houve uma sessão longa com a versão atual: veja [o que não foi conferido](docs/ROADMAP.pt-BR.md). Outros
+> firmwares, headsets e jogos são desconhecidos, e [relatos](docs/GAMES.pt-BR.md#relatar-um-jogo) ajudam. As releases
+> anteriores à 1.0 são marcadas como pré-release.
 
 ## Por quê
 
@@ -93,7 +94,7 @@ disponível (Android platform-tools):
 uv run --no-project python othervisor.py install --host ENDERECO_DO_PS5
 ```
 
-Ele copia as bibliotecas e o serviço, põe o serviço no carregamento automático, cria um atalho na tela inicial e
+Ele copia as bibliotecas e o serviço, põe o serviço no carregamento automático, cria um atalho na aba Mídia da tela inicial e
 instala o app. Depois abra o **Othervisor** no headset e inicie um jogo de PS VR2 do zero. `uninstall` devolve
 o console como era. Passo a passo em [docs/INSTALL.pt-BR.md](docs/INSTALL.pt-BR.md).
 

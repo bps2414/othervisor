@@ -43,9 +43,9 @@ In the panel you can make the left stick a D-pad and swap A with B, trigger with
 
 ## The web page
 
-`http://PS5_ADDRESS:9780`, or the shortcut on the PS5 home screen. It shows what is playing, delay, frames and
-losses, accepts or forgets headsets, changes every setting (for all games or for one game only) and shows the
-logs. It has no password: see [SECURITY.md](../SECURITY.md).
+`http://PS5_ADDRESS:9780`, or the shortcut in the Media tab of the PS5. It shows what is playing, delay, frames and
+losses, accepts or forgets headsets, changes every setting (for all games or for one game only; what you
+do not need to play is under **Advanced**), copies a report for a request for help and shows the logs. It has no password: see [SECURITY.md](../SECURITY.md).
 
 ## Comfort and delay
 

@@ -45,9 +45,9 @@ analógicos.
 
 ## A página
 
-`http://ENDERECO_DO_PS5:9780`, ou o atalho na tela inicial do PS5. Mostra o que está rodando, atraso, quadros e
-perdas, aceita ou esquece headsets, muda todos os ajustes (para todos os jogos ou só um) e mostra os logs. Não
-tem senha: veja [SECURITY.pt-BR.md](../SECURITY.pt-BR.md).
+`http://ENDERECO_DO_PS5:9780`, ou o atalho na aba Mídia do PS5. Mostra o que está rodando, atraso, quadros e
+perdas, aceita ou esquece headsets, muda todos os ajustes (para todos os jogos ou só um; o que você não
+precisa para jogar fica em **Avançado**), copia um relatório para pedir ajuda e mostra os logs. Não tem senha: veja [SECURITY.pt-BR.md](../SECURITY.pt-BR.md).
 
 ## Conforto e atraso
 

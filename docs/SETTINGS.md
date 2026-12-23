@@ -15,9 +15,10 @@ Uninstall to get games exactly as before.
 |---|---|---|---|
 | Economy | 1920×1080, 15 Mbit/s | lower | weak Wi-Fi |
 | Recommended | 2560×1440, 30 Mbit/s | 1440p | what `install` writes |
-| Maximum | 3840×2160, up to 80 Mbit/s | 2160p | lowers the bitrate when the network worsens; takes 32 MB more memory from the game; some games may not open |
+| Maximum | 3840×2160, up to 80 Mbit/s | 2160p | takes 32 MB more memory from the game; some games may not open |
 
-All three use H.265, 60 frames per second, the graphics processor for conversion and center focus 40.
+All three use H.265, 60 frames per second, the graphics processor for conversion, center focus 40 and a bitrate that goes down
+when the network worsens.
 
 ## Keys
 
@@ -58,7 +59,7 @@ For developers: `exact_pose`, `follow` (keep step with the display of the headse
 
 ## Per game
 
-Choose a game under **Applies to** on the page: only what differs is kept, in
+Choose a game next to **Settings** on the page: only what differs is kept, in
 `/data/othervisor/profiles/<title>.ini`. Profiles count only when `config.ini` exists.
 
 ## Headset-side settings

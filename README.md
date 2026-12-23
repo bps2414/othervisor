@@ -15,10 +15,11 @@ for both eyes are compressed by the PS5's own video encoder and sent over your n
 your head, hands and buttons go back to the game. No PS VR2 and no PC in between.
 
 > [!IMPORTANT]
-> **Experimental.** It was tried with one console (firmware 13.60), one headset (Quest 2) and three games.
-> Most of the play was with the build before the project was renamed. The builds since then drew all three games in
-> VR, but were hardly played: see [what was not checked](docs/ROADMAP.md). Releases before 1.0 are marked as
-> pre-releases.
+> **Experimental.** It was tried with one console (firmware 13.60), one headset (Quest 2) and three games,
+> which all start and draw in VR: [Resident Evil Village, Horizon Call of the Mountain and Beat Saber](docs/GAMES.md).
+> No long session was played with the current version yet: see [what was not checked](docs/ROADMAP.md). Other firmware,
+> headsets and games are unknown, and [reports](docs/GAMES.md#reporting-a-game) help. Releases before 1.0 are marked
+> as pre-releases.
 
 ## Why
 
@@ -99,7 +100,7 @@ By hand, on any system: with the console on and homebrew running, the Quest on U
 uv run --no-project python othervisor.py install --host PS5_ADDRESS
 ```
 
-It copies the libraries and the service, adds the service to the autoload, creates a shortcut on the home
+It copies the libraries and the service, adds the service to the autoload, creates a shortcut in the Media tab of the home
 screen and installs the app. Then open **Othervisor** on the headset, and start a PS VR2 game from scratch.
 `uninstall` puts the console back. Step by step in [docs/INSTALL.md](docs/INSTALL.md).
 

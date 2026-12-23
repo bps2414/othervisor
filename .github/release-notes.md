@@ -1,26 +1,26 @@
-**Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2. Most of the play was with the build from
-before the rename to Othervisor; the builds since then drew three games in VR but were hardly played.
+**Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2, with three games.
 
-### New in 0.3.1
+### New in 0.3.2
 
 Both sides changed: update the PS5 first, then the headset app.
 
-- **Horizon Call of the Mountain starts.** It closed at launch: its file has another header, and it leaves little
-  memory for the headset. A game that does so is now asked for less and gets 1440p in 8 bits, whatever was chosen,
-  with nothing to set. The TV shows no picture of the game then.
-- **Triggers that did nothing.** In Resident Evil Village the finger could move and nothing was shot, because the
-  functions that tell the game a trigger was pulled were skipped. They are put back in memory; no file of the game is
-  changed.
-- **Sound.** Games that send sound from all around (Resident Evil Village) lost what came from some sides. Each sound
-  now comes from its side, and one that stopped no longer keeps playing.
-- **Extra frames** wobble less: they leave out the shake the game adds to its picture and movements too small to trust,
-  and rest for ten seconds when pictures keep coming late.
-- **Stutter.** The headset tells the PS5 about pictures that came late: the bitrate goes down sooner, and the log tells
-  the network from a slow game.
+- **More games should work.** The fix for the triggers of Resident Evil Village no longer depends on how that copy was
+  made: whatever a copy wrote over the functions it skips, they are put back, in memory only. Village is the only real
+  game with this problem that was tried. Plugins are found in any folder of the game,
+  large ones are read too, and the log names what a game asked for and nobody answered.
+- **Changing the PS5 profile** no longer takes the controller away.
+- **Black screen while loading.** Horizon Call of the Mountain is black for about 45 seconds. The headset now says that
+  the game is loading, and what to do if it takes too long.
+- **Stutter.** The PS5 spaces the video more when the network loses packets, every quality level lowers the bitrate when
+  it must, and the video no longer stays slow when another program held the encoder as the game opened.
+- **Easier to use.** The page shows only what you need to play, with the rest under Advanced. Both the page and the
+  headset say in one line whether the network or the game is behind a problem. Clearer words in the three languages.
+- **Copy report**, on the page, puts together what a request for help needs, without network addresses or headset names.
 
-**What was tried.** On one PS5: Horizon Call of the Mountain draws in VR at 60 pictures a second, and Resident Evil
-Village enters VR and reads the triggers. **Nobody has played with it yet**: the shot, the sound and the extra frames were
-not judged by a person, and the new headset app was only built and tested on a computer.
+**What was tried.** On the console: the three games start and draw in VR, both hands are seen, and the controller survives
+a change of profile. The new app ran on a Quest 2 that nobody was wearing. The spacing of the video was measured with a
+simulated bad network: 2.5–3.5% of the packets lost instead of 6.9%. **Nobody has played a long session with it yet**, and
+other firmware, headsets and games are unknown: reports help.
 
 Right after the update, close and open the game.
 
@@ -39,8 +39,8 @@ On Linux or macOS, with uv and `adb`:
    uv run --no-project python othervisor.py install --host PS5_ADDRESS
    ```
 
-   It copies the four libraries and the service (`othervisor.elf`) to the console, starts it, creates the home
-   screen shortcut and installs `Othervisor.apk` on the headset.
+   It copies the four libraries and the service (`othervisor.elf`) to the console, starts it, creates the
+   shortcut in the Media tab and installs `Othervisor.apk` on the headset.
 
 The other files are the same ones, one by one. Read `docs/INSTALL.md` (or `docs/INSTALL.pt-BR.md`) first.
 

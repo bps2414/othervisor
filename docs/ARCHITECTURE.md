@@ -71,7 +71,11 @@ to Android's package installer, through the only Java class of the project. The 
 | Problem | Solution |
 |---|---|
 | The console's FTP server decrypts signed modules when reading them, so a copy never matched | toggle that off while checking |
-| Some copies of a game skip functions that older systems do not have (in Village, the one that says the trigger fired: no shot) | put the jump back for the functions replaced here |
+| Some copies of a game skip functions that older systems do not have (in Village, the one that says the trigger fired: no shot) | put the jump back, in memory, for the functions replaced here, whatever the copy wrote over it |
+| A game keeps its plugins in a folder of its own, has large symbol tables, or keeps the address of a function instead of calling it through a jump | look for each plugin in the whole game, read the tables in pieces, replace the kept addresses too |
+| Another user signed in on the console and the virtual controller stopped working | follow the user in front and sign the controller in again |
+| Another program held the good place of the video encoder when the game opened, and the video stayed at a fifth of the speed | try for it four times, and again after 5, 20 and 80 seconds |
+| A burst of packets did not fit the queue of a weak Wi-Fi | space the bursts more while packets are lost (200 to 800 µs) |
 | Village sends part of its sound as ambisonics, a port for each of 36 channels, and adding them up cancelled what came from some sides | use the first two channels as what they are, and the position of each other sound |
 | Some games call the headset through import tables of their own plugins, or load the tracker late | hook the import tables of loaded modules, again when new ones appear |
 | Unity draws one eye per texture slice and checks the Sense controllers in other places | handle both layouts; report the controllers connected |
@@ -118,6 +122,13 @@ Measured in 0.3.0 on the same PS5 with the fake headset on a PC, wired, in Resid
 | Beat Saber, first screen, 120 asked, 10 bits | 91–119 pictures per second, conversion 2.8 ms on the graphics processor, encoding 5 ms, 10–12 ms to the PC |
 | 3200×1800 | refused by the encoder |
 | Smaller field of view | the game obeys: it draws with the outer angle of the headset |
+
+Measured in 0.3.2 with Beat Saber and a simulated Wi-Fi whose queue is too short (20 KB, 110 Mbit/s), 44 seconds each, bitrate fixed:
+
+| What | Packets lost | Pictures lost |
+|---|---|---|
+| Bursts 200 µs apart, as before | 6.9% | 12 |
+| Spacing that follows the loss, two runs | 2.5% and 3.5% | 2 and 7 |
 
 On a Quest 2 over 5 GHz Wi-Fi, lying still, display at 120 Hz:
 

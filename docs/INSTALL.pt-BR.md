@@ -52,7 +52,7 @@ O que ele faz, em ordem:
 2. copia as quatro bibliotecas para `/data/shadowmount/fakelib` e as lê de volta para conferir;
 3. copia o serviço para `/data/pldmgr/payloads/local/othervisor`, acrescenta ao `autoload.txt` (guardando uma
    cópia do original em `/data/othervisor`) e o inicia;
-4. cria o atalho **Othervisor** na tela inicial;
+4. cria o atalho **Othervisor** na aba Mídia da tela inicial;
 5. grava `/data/othervisor/config.ini` com a qualidade recomendada, se não existir;
 6. instala o app no Quest e diz o próximo passo.
 
