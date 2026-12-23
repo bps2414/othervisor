@@ -6,15 +6,17 @@ Não há datas prometidas.
 
 ## A seguir
 
-- Números dentro do headset. Hoje eles só aparecem na TV. Uma sobreposição que dá para ligar por cima do jogo, desligada
-  por padrão, para notar algo estranho sem tirar o headset nem ler registros:
+- Números dentro do headset. Hoje eles só aparecem na TV. Uma sobreposição por cima do jogo, desligada por padrão e
+  ligada no painel, para notar algo estranho sem tirar o headset nem ler registros:
   - quadros por segundo que o jogo desenha, e a taxa da tela do headset (60 para 120, por exemplo);
   - se quadros extras estão sendo criados, e quantas imagens foram repetidas ou atrasaram;
   - atraso do movimento até a imagem, e o tempo de ida e volta da rede;
   - dados por segundo, e pacotes perdidos;
   - bateria e temperatura do headset.
-- Um botão para marcar um momento. Quando algo estranho acontecer, é só apertar e continuar jogando: o registro guarda
-  aquele instante com todos os números acima, para achar depois.
+- Um botão no painel para marcar um momento. Quando algo estranho acontecer, é só apertar e continuar jogando: o registro
+  guarda os segundos antes de o painel ser aberto, com todos os números acima, para achar depois.
+
+Os dois ficam no painel, sem combinação nova nos controles: eles têm poucos botões e o jogo precisa deles.
 
 ## Antes da 1.0
 

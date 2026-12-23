@@ -6,15 +6,17 @@ No dates are promised.
 
 ## Next
 
-- Numbers inside the headset. Today they are only on the TV. An overlay that can be turned on over the game, off by
-  default, to notice something odd without taking the headset off or reading logs:
+- Numbers inside the headset. Today they are only on the TV. An overlay over the game, off by default and turned
+  on in the panel, to notice something odd without taking the headset off or reading logs:
   - frames per second the game draws, and the rate of the headset's screen (60 to 120, for example);
   - whether extra frames are being made, and how many pictures were repeated or late;
   - delay from the movement to the picture, and the round trip of the network;
   - data per second, and packets lost;
   - battery and heat of the headset.
-- A button to mark a moment. When something odd happens, press it and keep playing: the log keeps that instant with all
-  the numbers above, so it can be found later.
+- A button in the panel to mark a moment. When something odd happens, press it and keep playing: the log keeps the
+  seconds before the panel was opened, with all the numbers above, so it can be found later.
+
+Both stay in the panel, without a new combination on the controllers: they have few buttons and the game needs them.
 
 ## Before 1.0
 
