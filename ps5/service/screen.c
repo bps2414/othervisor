@@ -367,6 +367,12 @@ static void *pad_thread(void *arg)
             sceKernelUsleep(20000);
             continue;
         }
+        if (control_follow() < 0) {
+            control_close();
+            g_pad_ready = 0;
+            retry = 0;
+            continue;
+        }
         /* Whoever opened the page on the PS5 only wanted to connect: holding PS goes back to the home screen. */
         if (connected && !was_connected && recent(&g_page_seen, PAGE_US))
             home = now + 500000;

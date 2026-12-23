@@ -49,5 +49,6 @@ int control_send(const control_state *state)
     (void)state;
     return -1;
 }
+int control_follow(void) { return 0; }
 void control_alone(void) {}
 void control_close(void) {}

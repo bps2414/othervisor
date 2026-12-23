@@ -40,6 +40,9 @@ int control_asking(void);
 /* Takes up to 6 s. 0 = ready; negative = failed, with the reason in the log. Never leaves a second one behind:
  * while the number of the first is unknown, it keeps looking for it. */
 int control_open(void (*log)(const char *line));
+/* Call it often: gives the device to the profile now in use. Negative = the system refused; close it and open
+ * another. */
+int control_follow(void);
 /* 0 = the system accepted it. */
 int control_send(const control_state *state);
 /* Turns off the other controllers of the user, so that games read this one. The PS button turns them back on. */

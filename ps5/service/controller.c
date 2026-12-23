@@ -277,9 +277,9 @@ static int user_ready(void)
 }
 
 /* Binding the device to the user does not close the "Who is using this controller?" window. */
-static void close_question(void)
+static void close_question(int tenths)
 {
-    for (int i = 0; i < 25 && !read_bus() && !g_bus.asking; i++) /* it may take 2.5 s to show up */
+    for (int i = 0; i < tenths && !read_bus() && !g_bus.asking; i++)
         usleep(100000);
     for (int attempt = 1; g_bus.asking && attempt <= 4; attempt++) {
         control_state state = {.stick = {128, 128, 128, 128}};
@@ -384,7 +384,7 @@ int control_open(void (*log)(const char *line))
         control_close();
         return -1;
     }
-    close_question();
+    close_question(25); /* it may take 2.5 s to show up */
     return 0;
 }
 
@@ -413,9 +413,44 @@ int control_send(const control_state *state)
     return result;
 }
 
+/* Another profile was chosen on the console: the device still belongs to the one before, and the system throws
+ * away all it sends. With nobody logged in (the screen that asks who is playing) it stays as it is, so that it
+ * can answer. */
+#define FOLLOW_MS 250
+#define FOLLOW_SETTLED_MS 1000
+int control_follow(void)
+{
+    static uint64_t checked, since;
+    static int32_t seen;
+    uint64_t now = now_ms();
+    if (!g_device || now - checked < FOLLOW_MS)
+        return 0;
+    checked = now;
+    int32_t user = 0;
+    if (sceUserServiceGetForegroundUser(&user) || user <= 0)
+        user = 0;
+    if (user != seen) {
+        seen = user;
+        since = now;
+    }
+    if (now - since < FOLLOW_SETTLED_MS || user == g_user)
+        return 0;
+    g_user = user; /* 0 too: whoever comes back, even the same one, gets the device again */
+    if (!user)
+        return 0;
+    control_state rest = {.stick = {128, 128, 128, 128}};
+    control_send(&rest); /* nothing stays pressed for the new owner */
+    int bound = g_bind ? g_bind(g_device, user) : -1;
+    say("controller: the profile changed, owner 0x%llx, answer 0x%llx", (uint32_t)user, (uint32_t)bound);
+    if (bound)
+        return -1;
+    close_question(10);
+    return 0;
+}
+
 void control_alone(void)
 {
-    if (read_bus())
+    if (!g_user || read_bus())
         return;
     for (int i = 0; i < 4 && g_unplug; i++)
         if (g_bus.others[i])
