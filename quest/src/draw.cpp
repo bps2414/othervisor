@@ -81,19 +81,22 @@ precision highp float;
 uniform sampler2D before;
 uniform vec4 sides;    // tangents: left, right, up, down
 uniform mat3 turn;
+uniform vec4 shake;    // what the game moved each picture for its antialiasing: this one, the one before
 uniform vec4 eye;
 in vec2 point;
 out vec4 color;
 void main() {
     vec2 all = vec2(sides.x + sides.y, sides.z + sides.w);
-    vec3 way = turn * vec3(point.x * all.x - sides.x, sides.z - point.y * all.y, -1.0);
-    vec2 at = way.xy / max(-way.z, 0.1);
+    vec3 way = turn * vec3(vec2(point.x * all.x - sides.x, sides.z - point.y * all.y) - shake.xy, -1.0);
+    vec2 at = way.xy / max(-way.z, 0.1) + shake.zw;
     at = clamp(vec2(at.x + sides.x, sides.z - at.y) / all, 0.002, 0.998);
     color = vec4(texture(before, vec2((at.x + eye.x) * 0.5, at.y)).rrr, 1.0);
 }
 )";
 
 // The search is wrong here and there: each block takes the middle value of itself and the four around it.
+// Where those do not agree there is no movement to trust, and one of about a point is the step of the search itself:
+// following either makes still things wobble like jelly.
 const char CALM[] = R"(#version 300 es
 precision highp float;
 uniform sampler2D motion;
@@ -109,6 +112,8 @@ void main() {
     vec2 low = max(min(b, c), min(d, e)), high = min(max(b, c), max(d, e));
     vec2 v = max(min(low, high), min(max(low, high), a));
     v *= 1.0 - smoothstep(8.0, 12.0, length(v)); // farther than that it is another scene
+    v *= 1.0 - smoothstep(1.5, 4.0, length(high - low));
+    v *= smoothstep(0.75, 2.0, length(v));
     color = vec4(v, 0.0, 1.0);
 }
 )";
@@ -408,7 +413,7 @@ bool Draw::video(GLuint target, int width, int height, const Area area[2], bool 
     return !error;
 }
 
-bool Draw::search(const float turn[9], bool follows)
+bool Draw::search(const float turn[9], const float shake[4], bool follows)
 {
     if (!estimate_ || image_ == EGL_NO_IMAGE_KHR || info_.layout != AVR_STEREO)
         return false;
@@ -419,8 +424,10 @@ bool Draw::search(const float turn[9], bool follows)
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, target, 0);
         for (int eye = 0; eye < 2; eye++) {
             use(with, eye, WHOLE, -1);
-            if (with == turned_)
+            if (with == turned_) {
                 glUniformMatrix3fv(glGetUniformLocation(with, "turn"), 1, GL_FALSE, turn);
+                glUniform4fv(glGetUniformLocation(with, "shake"), 1, shake);
+            }
             glViewport(eye * GRAY_WIDTH / 2, 0, GRAY_WIDTH / 2, GRAY_HEIGHT);
             eye_mesh(eye);
         }

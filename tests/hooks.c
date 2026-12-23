@@ -156,6 +156,43 @@ static void signed_file(void)
     patched_as_they_should();
 }
 
+static void signed_as_ps4(void)
+{
+    make(1);
+    put32(0, 0x1D3D154F);
+    CHECK(install_made(g_length));
+    patched_as_they_should();
+}
+
+/* The short jump of the first import goes to other code; the one of the second is as the linker wrote it. */
+static void skipped_function(void)
+{
+    static uint8_t memory[SIZE] __attribute__((aligned(PAGE)));
+    enum { JUMP = 0x540, SLOT = 0x500 };
+    make(0);
+    for (int i = 0; i < 2; i++) {
+        size_t jump = JUMP + (size_t)i * 16, slot = SLOT + (size_t)i * 8;
+        put64(RELOCS + (size_t)i * 24, slot);
+        put64(slot, jump + 6);
+        g_file[jump] = i ? 0xFF : 0xE9;
+        g_file[jump + 1] = i ? 0x25 : 0x77;
+        put32(jump + 2, i ? (uint32_t)(slot - jump - 6) : 0x90000000);
+        g_file[jump + 6] = 0x68;
+    }
+    memcpy(memory, g_file, SIZE);
+    *(uint64_t *)(memory + SLOT) = 0x1000;
+    *(uint64_t *)(memory + SLOT + 8) = 0x1100;
+    char path[] = "/tmp/othervisor-hooks-XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0 && write(fd, g_file, g_length) == (long)g_length);
+    close(fd);
+    CHECK(install_file(path, (uint64_t)memory));
+    unlink(path);
+    CHECK(memory[JUMP] == 0xFF && memory[JUMP + 1] == 0x25 && memory[JUMP + 6] == 0x68);
+    CHECK(*(int32_t *)(memory + JUMP + 2) == SLOT - JUMP - 6, "%d", *(int32_t *)(memory + JUMP + 2));
+    CHECK(!memcmp(memory + JUMP + 16, g_file + JUMP + 16, 16), "one that was right changed");
+}
+
 static void protected_segment(void)
 {
     make(1);
@@ -229,6 +266,8 @@ int main(void)
 {
     run_case("a plain executable", plain);
     run_case("a signed executable", signed_file);
+    run_case("signed with the header of a PS4", signed_as_ps4);
+    run_case("a function this copy skips", skipped_function);
     run_case("a protected segment is left alone", protected_segment);
     run_case("an import resolved later", not_resolved_yet);
     run_case("files cut short", cut_short);

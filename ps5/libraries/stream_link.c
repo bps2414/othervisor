@@ -8,6 +8,8 @@
 int sceKernelOpen(const char *path, int flags, int mode);
 int sceKernelClose(int fd);
 long sceKernelRead(int fd, void *data, size_t size);
+size_t sceKernelGetDirectMemorySize(void);
+int sceKernelAvailableDirectMemorySize(int64_t start, int64_t end, size_t align, int64_t *physical, size_t *size);
 int sceKernelGettimeofday(int64_t now[2]);
 int sceKernelLoadStartModule(const char *path, size_t args, const void *argp, uint32_t flags,
                              void *option, int *result);
@@ -234,8 +236,30 @@ void vr_link_layer(uint32_t index, int64_t flip_arg, const void *layer)
         g_api.layer(index, flip_arg, layer);
 }
 
+/* Some games take all the memory when they start and leave a counted piece for the headset, from which everything
+ * asked in its name comes, and close when it ends. How much is left tells them from the others, which give it from
+ * memory of their own (then nothing, or next to nothing, is left) or have plenty. */
+#define TIGHT_FROM ((size_t)32 << 20)
+#define TIGHT_TO ((size_t)512 << 20)
+int vr_link_tight(const char *what)
+{
+    int64_t where = 0;
+    size_t left = 0;
+    int result = sceKernelAvailableDirectMemorySize(0, (int64_t)sceKernelGetDirectMemorySize(), 0x10000, &where, &left);
+    int tight = !result && left >= TIGHT_FROM && left < TIGHT_TO;
+    vr_log("  %s: the system has %u MB left (0x%x)%s\n", what, (uint32_t)(left >> 20), (uint32_t)result,
+           tight ? ", asking for little" : "");
+    return tight;
+}
+
 size_t vr_link_extra_memory(void)
 {
+    if (g_active && g_config.video && vr_link_tight("picture memory")) {
+        g_config.extra_memory = 0; /* and what needs it */
+        g_config.depth = 8;
+        if (g_config.width > 2560)
+            g_config.width = 2560, g_config.height = 1440;
+    }
     return g_active && (g_config.record || g_config.video) ? (size_t)g_config.extra_memory << 20 : 0;
 }
 
@@ -322,6 +346,7 @@ enum { PORT_VIBRATION = 6, PORT_OBJECT = 0x100 };
 #define PORTS 256
 #define CONTEXTS 8
 #define MAX_GRAIN 2048
+#define MIDDLE 0.707f /* of one channel, to each ear */
 
 /* 0 is a valid handle (the main port and context of Village): used tells whether it counts. */
 enum { FREE, FILLING, USED };
@@ -331,7 +356,8 @@ static struct {
     uint32_t type, channels;
     const float *samples;
     float gain[8];
-    int fresh;
+    float left, right; /* where a port of one channel sounds */
+    int fresh, stale, fills; /* filled since the last grain; grains since then; times, up to 2 */
 } g_ports[PORTS];
 static struct {
     int used;
@@ -367,6 +393,19 @@ int hook_sceAudioOut2ContextCreate(const uint32_t *param, void *memory, uint64_t
     return result;
 }
 
+/* Its ports go with it, asked for or not. */
+int (*orig_sceAudioOut2ContextDestroy)(uint64_t);
+int hook_sceAudioOut2ContextDestroy(uint64_t context)
+{
+    for (int i = 0; i < PORTS; i++)
+        if (__atomic_load_n(&g_ports[i].used, __ATOMIC_ACQUIRE) == USED && g_ports[i].context == context)
+            __atomic_store_n(&g_ports[i].used, FREE, __ATOMIC_RELEASE);
+    for (int i = 0; i < CONTEXTS; i++)
+        if (g_contexts[i].used && g_contexts[i].handle == context)
+            __atomic_store_n(&g_contexts[i].used, 0, __ATOMIC_RELEASE);
+    return orig_sceAudioOut2ContextDestroy(context);
+}
+
 int (*orig_sceAudioOut2PortCreate)(uint64_t, const uint32_t *, uint64_t *);
 int hook_sceAudioOut2PortCreate(uint64_t context, const uint32_t *param, uint64_t *port)
 {
@@ -380,6 +419,9 @@ int hook_sceAudioOut2PortCreate(uint64_t context, const uint32_t *param, uint64_
                param[2], param[3]);
     if ((format & 15) || !channels || channels > 8 || param[2] != 48000)
         return result; /* only float samples at 48 kHz */
+    int before = port_index(*port); /* one that left without notice had this handle */
+    if (before >= 0)
+        __atomic_store_n(&g_ports[before].used, FREE, __ATOMIC_RELEASE);
     for (int i = 0; i < PORTS; i++) {
         int empty = FREE;
         if (!__atomic_compare_exchange_n(&g_ports[i].used, &empty, FILLING, 0, __ATOMIC_ACQ_REL,
@@ -389,7 +431,8 @@ int hook_sceAudioOut2PortCreate(uint64_t context, const uint32_t *param, uint64_
         g_ports[i].type = type;
         g_ports[i].channels = channels;
         g_ports[i].samples = 0;
-        g_ports[i].fresh = 0;
+        g_ports[i].fresh = g_ports[i].stale = g_ports[i].fills = 0;
+        g_ports[i].left = g_ports[i].right = MIDDLE;
         for (int c = 0; c < 8; c++)
             g_ports[i].gain[c] = 1.0f;
         g_ports[i].handle = *port;
@@ -406,6 +449,37 @@ int hook_sceAudioOut2PortDestroy(uint64_t port)
     if (index >= 0)
         __atomic_store_n(&g_ports[index].used, FREE, __ATOMIC_RELEASE);
     return orig_sceAudioOut2PortDestroy(port);
+}
+
+/* What else a port of one channel may say about itself. A sound that comes from everywhere (ambisonics, up to
+ * 36 channels) has one port for each channel: the first holds all of it and the others only tell the directions
+ * apart, some of them upside down. Added up as if they were sounds, they cancel out what comes from some sides. */
+enum { SOUND_POSITION = 3, SOUND_EAR = 5, SOUND_FIELD = 8 };
+enum { FIELD_ALL = 64, FIELD_LEFT = 65 }; /* the second channel: + on the left, - on the right */
+#define FIELD_SIDES 0.45f
+
+static float root(float value)
+{
+    return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(value)));
+}
+
+static void place_sound(uint32_t id, const void *value, uint64_t size, float *left, float *right)
+{
+    if (id == SOUND_FIELD && size == 4) {
+        uint32_t channel = *(const uint32_t *)value;
+        *left = channel == FIELD_ALL ? MIDDLE : channel == FIELD_LEFT ? FIELD_SIDES : 0;
+        *right = channel == FIELD_LEFT ? -*left : *left;
+    } else if (id == SOUND_EAR && size == 4) {
+        uint32_t ear = *(const uint32_t *)value;
+        *left = ear == 1 ? 1 : ear == 2 ? 0 : MIDDLE;
+        *right = ear == 2 ? 1 : ear == 1 ? 0 : MIDDLE;
+    } else if (id == SOUND_POSITION && size == 12) {
+        const float *at = value; /* x to the right */
+        float far = root(at[0] * at[0] + at[1] * at[1] + at[2] * at[2]);
+        float side = far > 0.0001f && far < 1e9f ? at[0] / far * 0.8f : 0; /* never in one ear only */
+        *left = root((1 - side) / 2);
+        *right = root((1 + side) / 2);
+    }
 }
 
 int (*orig_sceAudioOut2PortSetAttributes)(uint64_t, const audio_attribute *, uint32_t);
@@ -433,6 +507,8 @@ int hook_sceAudioOut2PortSetAttributes(uint64_t port, const audio_attribute *att
         } else if (a->id == 1 && a->value) {
             for (uint32_t c = 0; c < 8 && c < a->size / 4; c++)
                 g_ports[index].gain[c] = ((const float *)a->value)[c];
+        } else if (a->value && g_ports[index].channels == 1) {
+            place_sound(a->id, a->value, a->size, &g_ports[index].left, &g_ports[index].right);
         }
     }
     return orig_sceAudioOut2PortSetAttributes(port, mute ? copy : attributes, count);
@@ -442,13 +518,21 @@ int hook_sceAudioOut2PortSetAttributes(uint64_t port, const audio_attribute *att
 static const float g_left[8] = {1, 0, 0.707f, 0.5f, 0.707f, 0, 0.707f, 0};
 static const float g_right[8] = {0, 1, 0.707f, 0.5f, 0, 0.707f, 0, 0.707f};
 
+static void mix_one(float *out, const float *in, uint32_t frames, float left, float right)
+{
+    for (uint32_t i = 0; i < frames; i++) {
+        out[i * 2] += in[i] * left;
+        out[i * 2 + 1] += in[i] * right;
+    }
+}
+
 static void mix(float *out, const float *in, uint32_t frames, uint32_t channels,
                 const float *gain)
 {
     float left[8], right[8];
     for (uint32_t c = 0; c < channels; c++) {
-        left[c] = (channels == 1 ? 0.707f : g_left[c]) * gain[c];
-        right[c] = (channels == 1 ? 0.707f : g_right[c]) * gain[c];
+        left[c] = (channels == 1 ? MIDDLE : g_left[c]) * gain[c];
+        right[c] = (channels == 1 ? MIDDLE : g_right[c]) * gain[c];
     }
     for (uint32_t i = 0; i < frames; i++, in += channels)
         for (uint32_t c = 0; c < channels; c++) {
@@ -510,10 +594,20 @@ int hook_sceAudioOut2ContextAdvance(uint64_t context)
         }
         bed |= !is_object;
         /* An object nobody filled in this grain is over. */
-        if (is_object && !g_ports[i].fresh)
+        int fresh = __atomic_exchange_n(&g_ports[i].fresh, 0, __ATOMIC_ACQ_REL);
+        if (is_object && !fresh)
             continue;
-        g_ports[i].fresh = 0;
-        mix(out, g_ports[i].samples, grain, g_ports[i].channels, g_ports[i].gain);
+        /* The others may be filled on another thread, a little early or late, or once for all. One that was
+         * being filled and stopped is silent: its last grain would buzz. */
+        g_ports[i].stale = fresh ? 0 : g_ports[i].stale + 1;
+        g_ports[i].fills += fresh && g_ports[i].fills < 2;
+        if (g_ports[i].stale > 2 && g_ports[i].fills > 1)
+            continue;
+        if (g_ports[i].channels == 1)
+            mix_one(out, g_ports[i].samples, grain, g_ports[i].left * g_ports[i].gain[0],
+                    g_ports[i].right * g_ports[i].gain[0]);
+        else
+            mix(out, g_ports[i].samples, grain, g_ports[i].channels, g_ports[i].gain);
         sounds++;
     }
     if (g_config.sound != SOUND_TV && (sounds || bed))

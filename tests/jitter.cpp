@@ -5,6 +5,7 @@ extern "C" {
 #include "case.h"
 }
 #include "../quest/src/jitter.hpp"
+#include "../quest/src/judder.hpp"
 
 #include <random>
 
@@ -99,10 +100,31 @@ static void nothing()
     CHECK(out.x == 0 && out.y == 0 && !jitter.found());
 }
 
+static void late()
+{
+    Judder judder;
+    uint64_t drawn = 1000000, shown = 1080000;
+    int seen[3] = {};
+    auto next = [&](uint64_t made, uint64_t wait) { seen[judder.add(shown += wait, drawn += made, 60)]++; };
+    for (int i = 0; i < 100; i++) // 60 on a display of 72: one refresh, then two
+        next(16667, i % 5 ? 13889 : 27778);
+    CHECK(!seen[Judder::Late] && !seen[Judder::Game], "%d late, %d of the game", seen[1], seen[2]);
+    next(50000, 50000);
+    CHECK(seen[Judder::Game] == 1 && !judder.rough(shown), "the game was slow");
+    for (int i = 0; i < 3; i++) {
+        CHECK(!judder.rough(shown));
+        next(16667, 41667);
+        next(41667, 16667);
+    }
+    CHECK(seen[Judder::Late] == 3 && judder.rough(shown), "%d late", seen[1]);
+    CHECK(!judder.rough(shown + 11000000), "never calm again");
+}
+
 int main()
 {
     run_case("how far a patch moved", shift);
     run_case("shift of each step of the cycle", cycle);
     run_case("games without jitter", nothing);
+    run_case("pictures that came late", late);
     return finish("jitter");
 }

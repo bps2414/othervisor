@@ -1,26 +1,26 @@
 **Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2. Most of what works was seen with the build from
 before the rename to Othervisor; since then one game entered VR with it.
 
-### New in 0.3.0
+### New in 0.3.1
 
 Both sides changed: update the PS5 first, then the headset app.
 
-- **More detail for the same bitrate.** The game is told what your headset shows and stops drawing the rest; the
-  app draws the middle of the picture on a finer layer of its own.
-- **10-bit color**, optional: smoother dark skies and fog. It takes 80 MB more from the game.
-- **90 and 120 pictures per second**, optional, for the games that can draw them. One that does not keep up goes down
-  to 90 and then to 60 by itself.
-- **Beat Saber is converted by the graphics processor**, no longer by the processor.
-- **Steadier pace.** The PS5 keeps step with the display of the headset, so pictures wait less before being shown.
-- **Extra frames**, off by default, in the panel: the headset makes the pictures between the ones of the game.
-- Video goes ahead of downloads on Wi-Fi networks that respect it.
-- A hot headset first does less work and only later slows its display down.
-- Opening the app again right after closing it no longer leaves the head and hands frozen for as long as it had been open.
+- **Horizon Call of the Mountain starts.** It closed at launch: its file has another header, and it leaves little
+  memory for the headset. A game that does so is now asked for less and gets 1440p in 8 bits, whatever was chosen,
+  with nothing to set. The TV shows no picture of the game then.
+- **Triggers in copies of a game changed for older systems.** Some skip the functions that tell the game a trigger was
+  pulled: in Resident Evil Village the finger moved and nothing was shot. They are put back in memory; no file of the
+  game is changed.
+- **Sound.** Games that send sound from all around (Resident Evil Village) lost what came from some sides. Each sound
+  now comes from its side, and one that stopped no longer keeps playing.
+- **Extra frames** wobble less: they leave out the shake the game adds to its picture and movements too small to trust,
+  and rest for ten seconds when pictures keep coming late.
+- **Stutter.** The headset tells the PS5 about pictures that came late: the bitrate goes down sooner, and the log tells
+  the network from a slow game.
 
-**What was tried.** On one PS5, with a simulated headset on a computer: Resident Evil Village at 60 with 8 and 10 bits, up to 4K
-(at 90 it draws only about 70) and Beat Saber's first screen at 120 asked (it drew 91 to 119). Then the same two
-screens on a Quest 2 lying on a table: 10-bit video, both layers and the extra frames ran at a steady 120 Hz. **Nobody
-has played with it yet**: how the extra frames look in motion, a long session and the heat steps are open.
+**What was tried.** On one PS5: Horizon Call of the Mountain draws in VR at 60 pictures a second, and Resident Evil
+Village enters VR and reads the triggers. **Nobody has played with it yet**: the shot, the sound and the extra frames were
+not judged by a person, and the new headset app was only built and tested on a computer.
 
 Right after the update, close and open the game.
 

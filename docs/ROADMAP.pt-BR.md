@@ -13,6 +13,8 @@ Não há datas prometidas.
 
 - A 0.3.0 com o headset na cabeça: como os quadros extras ficam em movimento e os passos contra o calor. O app só
   rodou num Quest 2 parado em cima da mesa.
+- A 0.3.1 jogando: o tiro e o som do Resident Evil Village, os quadros extras mais firmes e o Horizon Call of the
+  Mountain depois das primeiras telas.
 - Beat Saber com uma música inteira, som e vibração.
 - Uma sessão de 30 minutos ou mais, e o aquecimento do headset.
 - Queda de rede no meio de um jogo (só testada no PC; uma vez, trocar o cabo do console o travou).

@@ -13,6 +13,8 @@ No dates are promised.
 
 - 0.3.0 with the headset on a head: how the extra frames look in motion, and the steps against heat. The app ran on
   a Quest 2 lying on a table only.
+- 0.3.1 in play: the shot and the sound of Resident Evil Village, the steadier extra frames, and Horizon Call of the
+  Mountain past its first screens.
 - Beat Saber with a full song, sound and vibration.
 - A play session of 30 minutes or more, and headset heat.
 - A network drop in the middle of a game (only tested on a PC; once, swapping the console's cable froze it).

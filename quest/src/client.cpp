@@ -217,6 +217,12 @@ void Client::report(uint32_t latency_us, uint32_t decode_us)
     decode_ = decode_us;
 }
 
+void Client::stalled(bool game, uint32_t wait_us)
+{
+    stalls_[game]++;
+    longest_stall_ = std::max(longest_stall_.load(), wait_us);
+}
+
 // ---- network thread ----
 
 void Client::run()
@@ -272,6 +278,11 @@ void Client::run()
                 bytes_ = missed_ = 0;
             }
             reported = now;
+            uint32_t late = stalls_[0].exchange(0), game = stalls_[1].exchange(0), longest = longest_stall_.exchange(0);
+            if (late || game) {
+                avr_stall stall{header(AVR_STALL, sizeof(stall)), static_cast<uint16_t>(late), static_cast<uint16_t>(game), longest};
+                send(&stall, sizeof(stall));
+            }
             stats_.header = header(AVR_STATS, sizeof(stats_));
             stats_.latency_us = latency_;
             stats_.decode_us = decode_;

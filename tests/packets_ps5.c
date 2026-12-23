@@ -60,7 +60,7 @@ static void enter(uint64_t device)
 static void sizes(void)
 {
     static const uint8_t kinds[] = {AVR_JOIN, AVR_STATE, AVR_LOST, AVR_KEY, AVR_ASK_CLOCK, AVR_STATS,
-                                    AVR_BYE, AVR_ANNOUNCE, AVR_VIDEO, 0, 255};
+                                    AVR_BYE, AVR_ANNOUNCE, AVR_VIDEO, AVR_STALL, 0, 255};
     uint8_t data[2048] = {0};
     enter(1);
     CHECK(strlen(g_name) == 32, "name of %zu", strlen(g_name));

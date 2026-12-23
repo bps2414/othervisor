@@ -38,7 +38,8 @@ A game that obeys draws less; for one that does not, the rest is cut before enco
 shortens the period it gives the game by at most 0.5%, so that the wait stays short instead of drifting.
 
 **Extra frames.** With **Extra frames** on in the panel, a refresh with no new picture shows the last one with what
-was moving a little farther along, found by the motion search of the headset's graphics chip. Off by default.
+was moving a little farther along, found by the motion search of the headset's graphics chip. Off by default. Movements too small or
+too uneven to trust are left alone, and it rests for ten seconds when pictures keep coming late.
 
 **Heat.** A hot headset first gets less work for the same video (no extra frames, a smaller finer layer); the
 slower display comes only if that is not enough.
@@ -68,10 +69,13 @@ to Android's package installer, through the only Java class of the project. The 
 | Problem | Solution |
 |---|---|
 | The console's FTP server decrypts signed modules when reading them, so a copy never matched | toggle that off while checking |
+| Some copies of a game skip functions that older systems do not have (in Village, the one that says the trigger fired: no shot) | put the jump back for the functions replaced here |
+| Village sends part of its sound as ambisonics, a port for each of 36 channels, and adding them up cancelled what came from some sides | use the first two channels as what they are, and the position of each other sound |
 | Some games call the headset through import tables of their own plugins, or load the tracker late | hook the import tables of loaded modules, again when new ones appear |
 | Unity draws one eye per texture slice and checks the Sense controllers in other places | handle both layouts; report the controllers connected |
 | A function a game needs was missing from the public lists | implement the graphics one it expects |
 | The encoder refused to allocate its memory | lend it the reprojection buffer the game already gave the headset |
+| Horizon Call of the Mountain takes all the memory at its start, leaves a counted piece for the headset and closes when it ends | see what the system still has when the game asks how much we need; with little left, send 1440p in 8 bits and leave the TV without the picture of the game |
 | 4K needs more memory than the game leaves | take 32 MB at the game's start (`extra_memory`) |
 | Lens distortion of the game's picture | read the game's own correction table and undo it |
 | "Jelly" warping | the lens table changed after the processor read it; the graphics processor now reads it at the right time |

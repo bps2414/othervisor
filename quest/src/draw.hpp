@@ -37,7 +37,8 @@ public:
     bool video(GLuint target, int width, int height, const Area area[2], bool soft = false, float ahead = 0);
     // Looks for what moved since the picture before. turn (by columns) takes a direction seen by the head of
     // this one to what the head of the one before saw there; follows = that one was right before this.
-    bool search(const float turn[9], bool follows);
+    // shake = how far to the right and up the game moved this picture and the one before, in tangents (Jitter).
+    bool search(const float turn[9], const float shake[4], bool follows);
     bool searches() const { return estimate_ != nullptr; }
     void panel(GLuint target, int width, int height, const void *pixels, int first_row = 0);
 

@@ -37,7 +37,7 @@ All three use H.265, 60 frames per second, the graphics processor for conversion
 | `hz` | 0–120 (0) | pace the game aims for; 0 follows `fps` |
 | `center` | 0–60 | more resolution in the middle |
 | `adaptive` | 0/1 | lower the bitrate when the network worsens |
-| `extra_memory` | 0–256 MB (0) | asked from the game to encode at higher resolution; above 2560 wide, 32 |
+| `extra_memory` | 0–256 MB (0) | asked from the game to encode at higher resolution; above 2560 wide, 32; a game that leaves little memory is asked for none and sent in 1440p, 8 bits |
 | `headset` | `always`, `auto` | `auto` reports no headset if none was seen for 30 s, so hybrid games open on the TV |
 | `headset_ip` | address | when broadcast does not reach the headset |
 | `height_cm` | −100–200 (0) | raise or lower the floor |

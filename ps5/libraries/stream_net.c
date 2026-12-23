@@ -34,6 +34,7 @@ static int g_want_key;
 static uint32_t g_last_state;
 static uint32_t g_kbits;
 static avr_stats g_stats;
+static uint32_t g_late; /* pictures shown late, for the next STATS */
 static uint64_t g_sent_bytes;
 static avr_view g_view;       /* what it shows; the same */
 static uint8_t g_depth;      /* bits a colour it decodes */
@@ -333,6 +334,7 @@ int net_losing(void)
 
 #define DELAY_MARGIN 25000u /* us above the usual */
 #define DECODE_MARGIN 12000u
+#define LATE_MARGIN 8000u /* the same as DELAY_MARGIN, when the headset saw the image freeze */
 #define SETTLE 3u     /* reports until a cut shows in the numbers */
 #define TRY 12u       /* a problem this soon after a raise was caused by it */
 #define CLIMB 6u      /* clean reports per step, far from the rate that failed */
@@ -412,7 +414,8 @@ static usual_delay *usual_of(uint32_t size, uint32_t delay, uint32_t decode)
 
 static void adapt(const avr_stats *stats)
 {
-    uint32_t limit = (uint32_t)CONFIG->bitrate, now = g_kbits;
+    uint32_t limit = (uint32_t)CONFIG->bitrate, now = g_kbits, late = g_late;
+    g_late = 0;
     if (!CONFIG->adaptive || (!stats->packets && !stats->lost_packets && !stats->lost_frames))
         return; /* no video in this report */
     uint32_t low = limit / 3 > MIN_KBITS ? limit / 3 : MIN_KBITS;
@@ -424,7 +427,7 @@ static void adapt(const avr_stats *stats)
     usual_delay *usual = &g_adapt.usual[size_of((uint32_t)total, stats->frames)];
     if (stats->frames && total * AVR_CHUNK * 16 / 1000 >= now / 3) {
         usual = usual_of((uint32_t)(usual - g_adapt.usual), stats->latency_us, stats->decode_us);
-        slow = above_usual(&usual->delay, stats->latency_us, DELAY_MARGIN) |
+        slow = above_usual(&usual->delay, stats->latency_us, late > 1 ? LATE_MARGIN : DELAY_MARGIN) |
                above_usual(&usual->decode, stats->decode_us, DECODE_MARGIN);
     }
     /* The queue is already emptying: another cut would be too much. */
@@ -588,6 +591,13 @@ static void receive(const uint8_t *data, int64_t size, const os_address *from, u
         g_view = *(const avr_view *)data;
     } else if (IS(AVR_PACE, avr_pace)) {
         pace(((const avr_pace *)data)->later_us, now);
+    } else if (IS(AVR_STALL, avr_stall)) {
+        const avr_stall *stall = (const avr_stall *)data;
+        static uint32_t logged;
+        g_late = stall->late;
+        if (vr_should_log(&logged))
+            vr_log("  headset: %u pictures late, %u the game was slow with, the longest wait %u us; delay %u us, "
+                   "%u kbit/s\n", stall->late, stall->game, stall->longest_us, g_stats.latency_us, g_kbits);
     } else if (IS(AVR_BYE, avr_header)) {
         leave("the app closed");
     }

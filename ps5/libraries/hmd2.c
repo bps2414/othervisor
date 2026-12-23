@@ -58,6 +58,7 @@ typedef struct {
 } gaze_param;
 
 static int g_initialized;
+static int g_no_tv; /* no room for the images of the TV: it stays as the game leaves it */
 static int g_open;
 static int g_reprojection;
 static uint32_t g_timing_us = DEFAULT_TIMING_US;
@@ -261,7 +262,8 @@ size_align impl_sceHmd2ReprojectionQuerySeeThroughBufferSizeAlign(void)
 
 size_align impl_sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign(void)
 {
-    return (size_align){0x5FA0000, 0x10000};
+    g_no_tv = vr_link_tight("TV memory");
+    return (size_align){g_no_tv ? 0x10000 : 0x5FA0000, 0x10000};
 }
 
 size_align impl_sceHmd2ReprojectionGetMirroringWorkMemorySizeAlign(void)
@@ -349,7 +351,7 @@ int32_t impl_sceHmd2ReprojectionGetPredictedDisplayTime(int64_t flip_arg, uint64
  * the game keeps flipping the TV picture by itself and hooks.c puts VR in it. */
 int32_t impl_sceHmd2ReprojectionEnableMirroring(const uint64_t param[2])
 {
-    if (param)
+    if (param && !g_no_tv)
         vr_tv_memory(param[1]); /* param[0] = work area, param[1] = TV images */
     RET(ERR_PARAMETER_INVALID);
 }

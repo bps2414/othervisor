@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Tests on the PC (Linux/WSL, clang 18), with ASan and UBSan:  tests/run.sh [test...]
-# With no name, all of them: pose buttons handoff cycle hooks hmd2 config memory encoder bitrate packets network
+# With no name, all of them: pose buttons handoff cycle hooks hmd2 config sound memory encoder bitrate packets network
 # simulators jitter tv image lens menu web update. SANITIZE=thread looks for data races instead.
 # TIMES=n repeats the network one; PHOTOS=folder says where the converter's photos are (default: logs).
 cd "$(dirname "$0")/.." || exit 2
@@ -33,7 +33,7 @@ CHECKS="-g -O1 -fsanitize=address,undefined,float-cast-overflow -fno-sanitize=al
 [ "$SANITIZE" != thread ] || CHECKS="-g -O1 -fsanitize=thread"
 FLAGS="$CHECKS -mavx2 -Wall -Wextra -Ips5/libraries -Iprotocol -DOTHERVISOR_HOST -DOTHERVISOR_BUILD=\"test\" -DSTREAM_FOLDER=\"$OUT/data\""
 LIBKERNEL="-Wno-incompatible-library-redeclaration"
-ALL="pose buttons handoff cycle hooks hmd2 config memory encoder bitrate packets network simulators jitter tv image lens menu web update"
+ALL="pose buttons handoff cycle hooks hmd2 config sound memory encoder bitrate packets network simulators jitter tv image lens menu web update"
 FAILED=""
 
 c() { # object source [options]
@@ -86,6 +86,11 @@ test_config() { # stream_link.c names half of libSceHmd2, which this test does n
     c t_config tests/config.c $LIBKERNEL -fno-pie &&
         LINK="-no-pie -Wl,--unresolved-symbols=ignore-all" link config t_config config common host &&
         "$OUT/config"
+}
+test_sound() { # stream_link.c again, for what it does with the sound of the game
+    c t_sound tests/sound.c $LIBKERNEL -fno-pie &&
+        LINK="-no-pie -Wl,--unresolved-symbols=ignore-all" link sound_test t_sound config common host &&
+        "$OUT/sound_test"
 }
 test_memory() { # the real stream_os.c in place of what host.c imitates
     c host_memory tests/host.c $LIBKERNEL -Dos_read_file=host_read_file \

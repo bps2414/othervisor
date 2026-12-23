@@ -62,6 +62,7 @@ public:
     void send_pace(int32_t later_us);
     void only_8_bits(); // the decoder refused the other: starts the session again without it
     void report(uint32_t latency_us, uint32_t decode_us);
+    void stalled(bool game, uint32_t wait_us); // a picture stayed too long, by the game or by coming late
 
     // The PS5 of the last session, or the one remembered from another day. Network order, 0 = none.
     uint32_t ps5() const { return ps5_.load(); }
@@ -136,6 +137,7 @@ private:
     struct Sample { uint32_t round_trip; int64_t offset; };
     std::deque<Sample> samples_;
 
+    std::atomic<uint32_t> stalls_[2] = {}, longest_stall_{0}; // since the last report: late, game
     avr_stats stats_{};
     uint32_t missed_ = 0; // pictures that never reached the decoder; stats_ only has what caused it
     uint64_t bytes_ = 0;       // of video since the last report

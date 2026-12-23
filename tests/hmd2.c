@@ -18,6 +18,8 @@ void vr_link_start(void) {}
 void vr_link_load(void) {}
 void vr_link_stop(void) {}
 int vr_link_headset(void) { return g_headset; }
+static int g_tight;
+int vr_link_tight(const char *what) { (void)what; return g_tight; }
 size_t vr_link_extra_memory(void) { return 0x2000000; }
 void vr_link_lend(void *address, size_t size) { (void)address; g_lent += size == 0x8000000; }
 void vr_link_give_back(void) { g_given_back++; }
@@ -118,6 +120,12 @@ static void picture(void)
     IS(impl_sceHmd2ReprojectionGetStatus(status), 0);
 
     uint64_t mirroring[2] = {0x1000, 0x2000};
+    g_tight = 1;
+    CHECK(impl_sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign().size == 0x10000);
+    IS(impl_sceHmd2ReprojectionEnableMirroring(mirroring), ERR_PARAMETER_INVALID);
+    CHECK(!g_tv_address, "the TV got memory that was not asked for");
+    g_tight = 0;
+    CHECK(impl_sceHmd2ReprojectionGetMirroringDisplayBufferSizeAlign().size == 0x5FA0000);
     IS(impl_sceHmd2ReprojectionEnableMirroring(mirroring), ERR_PARAMETER_INVALID);
     CHECK(g_tv_address == 0x2000);
     IS(impl_sceHmd2ReprojectionDisableVrMode(), 0);

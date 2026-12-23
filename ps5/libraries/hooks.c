@@ -1111,13 +1111,38 @@ static int hook_scePadVrControllerSetTriggerEffect(int handle, const void *param
 }
 
 static int (*orig_scePadVrControllerGetTriggerEffectStates)(int, int, uint32_t *);
+static void effect_states(uint32_t *state)
+{
+    static uint32_t last[2];
+    for (int hand = 0; state && hand < 2; hand++) {
+        state[hand] = effect_state(hand);
+        if (state[hand] != last[hand])
+            NOTE("Sense: trigger of hand %d: state %u -> %u\n", hand, last[hand], state[hand]);
+        last[hand] = state[hand];
+    }
+}
 static int hook_scePadVrControllerGetTriggerEffectStates(int left, int right, uint32_t *state)
 {
     if (hand_of(left) < 0 && hand_of(right) < 0)
         return orig_scePadVrControllerGetTriggerEffectStates(left, right, state);
-    for (int hand = 0; state && hand < 2; hand++)
-        state[hand] = effect_state(hand);
+    effect_states(state);
     return 0;
+}
+
+/* The same question by its other name: some games import this one. */
+static int (*orig_scePadVrControllerGetTriggerEffectState)(int, int, uint32_t *);
+static int hook_scePadVrControllerGetTriggerEffectState(int left, int right, uint32_t *state)
+{
+    if (hand_of(left) < 0 && hand_of(right) < 0)
+        return orig_scePadVrControllerGetTriggerEffectState(left, right, state);
+    effect_states(state);
+    return 0;
+}
+
+static int (*orig_scePadSetTriggerEffect)(int, const void *);
+static int hook_scePadSetTriggerEffect(int handle, const void *param)
+{
+    return hand_of(handle) >= 0 ? 0 : orig_scePadSetTriggerEffect(handle, param);
 }
 
 static int (*orig_scePadVrControllerSetVibrationMode)(int, int);
@@ -1227,6 +1252,8 @@ static const struct {
     HOOK(scePadVrControllerSetTriggerEffects),
     HOOK(scePadVrControllerSetTriggerEffect),
     HOOK(scePadVrControllerGetTriggerEffectStates),
+    HOOK(scePadVrControllerGetTriggerEffectState),
+    HOOK(scePadSetTriggerEffect),
     HOOK(scePadVrControllerSetVibrationMode),
     HOOK(scePadVrControllerSetVibration),
     KNOWN(sceAgcDriverSubmitDcb),
@@ -1235,6 +1262,7 @@ static const struct {
     OPTIONAL(scePadSetVibration),
     OPTIONAL(sceVrTracker2LocateCoordinateSystem),
     OPTIONAL(sceAudioOut2ContextCreate),
+    OPTIONAL(sceAudioOut2ContextDestroy),
     OPTIONAL(sceAudioOut2PortCreate),
     OPTIONAL(sceAudioOut2PortDestroy),
     OPTIONAL(sceAudioOut2PortSetAttributes),
@@ -1368,6 +1396,39 @@ static int patch(size_t place)
     return 1;
 }
 
+/* Some copies of a game were changed to run on an older system: the short jump through which the game calls a
+ * function that system does not have goes to a piece of code that only answers with an error, and no
+ * import pointer is ever read. For the functions replaced here, the jump goes back to what the linker wrote.
+ * Before it is resolved, the pointer holds the address of the second instruction of its jump. */
+static void straighten(const image *file, uint64_t base, uint64_t slot, const char *name)
+{
+    enum { FIRST = 6, JUMP = 0xE9, PUSH = 0x68 };
+    uint64_t second = 0, code_at, slot_at = file_offset(file, slot);
+    union {
+        uint8_t bytes[8];
+        uint64_t whole;
+    } code;
+    if (!slot_at || !read_at(file, slot_at, &second, 8) || second < FIRST || (second - FIRST) & 15)
+        return;
+    uint64_t jump = second - FIRST;
+    code_at = file_offset(file, jump);
+    int64_t distance = (int64_t)(slot - second);
+    if (!code_at || !read_at(file, code_at, &code, 8) || code.bytes[0] != JUMP || code.bytes[FIRST] != PUSH ||
+        distance != (int32_t)distance)
+        return;
+    code.bytes[0] = 0xFF;
+    code.bytes[1] = 0x25;
+    for (int i = 0; i < 4; i++)
+        code.bytes[2 + i] = (uint8_t)((uint64_t)distance >> 8 * i);
+    void *page = (void *)((base + jump) & ~(PAGE - 1));
+    int result = sceKernelMprotect(page, PAGE, 7);
+    if (!result) {
+        __atomic_store_n((uint64_t *)(base + jump), code.whole, __ATOMIC_RELEASE);
+        sceKernelMprotect(page, PAGE, 5);
+    }
+    vr_log("hook %s: this copy of the game skips it, put back -> 0x%x\n", name, (uint32_t)result);
+}
+
 /* base = 0: the executable, whose address comes from its own header. */
 static int install(const image *file, const char *path, uint64_t base)
 {
@@ -1435,6 +1496,8 @@ static int install(const image *file, const char *path, uint64_t base)
                     g_slots[g_slot_count].text_end = text_end;
                     g_slots[g_slot_count].hook = h;
                     patched += patch(g_slot_count++);
+                    if (g_table[h].hook)
+                        straighten(file, base, relocs[r].offset, g_table[h].name);
                 }
         }
     }
@@ -1452,7 +1515,8 @@ static int install_file(const char *path, uint64_t base)
         return 0;
     long size = sceKernelPread(file.fd, header, sizeof(header), 0);
     uint32_t elf = 0;
-    if (size > 0x400 && *(uint32_t *)header == 0xEEF51454) {
+    uint32_t magic = *(uint32_t *)header; /* a signed one has that of the PS5 or, in some copies, of the PS4 */
+    if (size > 0x400 && (magic == 0xEEF51454 || magic == 0x1D3D154F)) {
         file.segment_count = *(uint16_t *)(header + 0x18);
         elf = 0x20 + (uint32_t)file.segment_count * 0x20;
     }

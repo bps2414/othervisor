@@ -127,6 +127,7 @@ uint32_t vr_link_period(uint32_t asked);
 void vr_link_view(float tangents[4]); /* in: what a PS VR2 shows; out: what the game should draw */
 void vr_link_image(int index, uint64_t base, uint32_t width, uint32_t height, uint32_t slices,
                    const uint32_t *words);
+int vr_link_tight(const char *what); /* the game counted the memory it leaves for the headset */
 size_t vr_link_extra_memory(void);
 void vr_link_lend(void *address, size_t size);
 void vr_link_give_back(void);
@@ -158,6 +159,7 @@ typedef struct {
     result hook_##name(__VA_ARGS__)
 STREAM_HOOK(int, sceVrTracker2LocateCoordinateSystem, uint32_t, float *);
 STREAM_HOOK(int, sceAudioOut2ContextCreate, const uint32_t *, void *, uint64_t, uint64_t *);
+STREAM_HOOK(int, sceAudioOut2ContextDestroy, uint64_t);
 STREAM_HOOK(int, sceAudioOut2PortCreate, uint64_t, const uint32_t *, uint64_t *);
 STREAM_HOOK(int, sceAudioOut2PortDestroy, uint64_t);
 STREAM_HOOK(int, sceAudioOut2PortSetAttributes, uint64_t, const audio_attribute *, uint32_t);

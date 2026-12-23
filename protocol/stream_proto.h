@@ -5,7 +5,8 @@
  *
  *   PS5 -> headset (port AVR_PORT_HEADSET): HELLO until someone answers with JOIN; then SESSION
  *   (every second), VIDEO, SOUND, RUMBLE and CLOCK.
- *   headset -> PS5 (the port HELLO came from): JOIN, STATE, LOST, KEY, ASK_CLOCK, STATS, VIEW, PACE, BYE.
+ *   headset -> PS5 (the port HELLO came from): JOIN, STATE, LOST, KEY, ASK_CLOCK, STATS, VIEW, PACE, STALL,
+ *   BYE.
  *   headset -> service (port AVR_PORT_DAEMON): ANNOUNCE by broadcast, HUB, ASK_PROBE and VIEW.
  *   game -> service (the same port, inside the PS5): GAME.
  *
@@ -49,6 +50,7 @@ enum {
     AVR_DEVICE,
     AVR_VIEW,
     AVR_PACE,
+    AVR_STALL,
 };
 
 #pragma pack(push, 1)
@@ -215,6 +217,14 @@ typedef struct {
     avr_header header;
     int32_t later_us;
 } avr_pace;
+
+/* Before STATS, when some picture stayed too long on the display since the last one. */
+typedef struct {
+    avr_header header;
+    uint16_t late; /* because the next one came late */
+    uint16_t game; /* because the game took long to draw it */
+    uint32_t longest_us;
+} avr_stall;
 
 /* DualSense buttons, in the bits of libScePad. Only in the session of the PS5 screen. */
 typedef struct {

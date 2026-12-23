@@ -121,6 +121,21 @@ static void only_delay(void)
 }
 
 /* The decoder only takes a third of the rate: one cut is not enough, and the rate must not come back. */
+/* The image froze and the delay went up a little: no waiting for the 25 ms. Frozen by itself says nothing. */
+static void seen_late(void)
+{
+    for (int slower = 0; slower < 2; slower++) {
+        begin(60000, 200000);
+        seconds(10);
+        avr_stats stats = {.frames = 30, .packets = 2700, .latency_us = slower ? 86000 : 69000, .decode_us = 12000};
+        for (int i = 0; i < 4; i++) {
+            g_late = 3;
+            adapt(&stats);
+        }
+        CHECK((net_bitrate() < 60000) == slower, "%u", net_bitrate());
+    }
+}
+
 static void far_too_much(void)
 {
     begin(60000, 200000);
@@ -217,6 +232,7 @@ int main(void)
     run_case("network that takes part of the rate", narrow_network);
     run_case("short trouble", short_trouble);
     run_case("only the delay grows", only_delay);
+    run_case("pictures seen late", seen_late);
     run_case("decoder far behind", far_too_much);
     run_case("slower game", slower_game);
     run_case("after a black screen", after_black);

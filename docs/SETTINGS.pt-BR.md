@@ -36,7 +36,7 @@ Os três usam H.265, 60 quadros por segundo, conversão na placa gráfica e foco
 | `hz` | 0–120 (0) | ritmo que o jogo mira; 0 segue o `fps` |
 | `center` | 0–60 | mais resolução no centro |
 | `adaptive` | 0/1 | baixa o bitrate quando a rede piora |
-| `extra_memory` | 0–256 MB (0) | pedida ao jogo para codificar em resolução maior; acima de 2560 de largura, 32 |
+| `extra_memory` | 0–256 MB (0) | pedida ao jogo para codificar em resolução maior; acima de 2560 de largura, 32; a um jogo que deixa pouca memória não se pede nada, e ele vai em 1440p, 8 bits |
 | `headset` | `always`, `auto` | `auto` diz que não há headset se nenhum foi visto por 30 s, e os jogos híbridos abrem na TV |
 | `headset_ip` | endereço | quando o broadcast não chega ao headset |
 | `height_cm` | −100–200 (0) | sobe ou desce o chão |

@@ -7,6 +7,7 @@
 #include "draw.hpp"
 #include "heat.hpp"
 #include "jitter.hpp"
+#include "judder.hpp"
 #include "lobby.hpp"
 #include "log.hpp"
 #include "menu.hpp"
@@ -361,6 +362,7 @@ private:
     bool inner_on_ = false;
     int smooth_ = 0;
     bool gaps_ = false; // the search found what moves in shown_
+    Judder judder_;
     float gap_ = 0;     // how far past shown_ the screen is, 1 = one picture
     float view_sent_[4] = {};
     uint32_t view_session_ = 0;
@@ -1546,7 +1548,12 @@ void App::take_picture(XrTime display)
             static_cast<double>(picture.decoded - picture.arrived) / 1000,
             static_cast<double>(now - picture.decoded) / 1000, static_cast<double>(shown - now) / 1000);
     }
-    bool search = smoothing() && info.layout == AVR_STEREO;
+    if (at && info.layout == AVR_STEREO) {
+        Judder::Kind kind = judder_.add(at, info.render_time, client_.session().fps);
+        if (kind != Judder::Fine)
+            client_.stalled(kind == Judder::Game, judder_.wait_us);
+    }
+    bool search = smoothing() && info.layout == AVR_STEREO && !judder_.rough(at);
     if (!plan(info)) {
         has_picture_ = false;
         return;
@@ -1573,7 +1580,9 @@ void App::take_picture(XrTime display)
         Step3 went = head_step(last.position, last.orientation, {info.position[0], info.position[1], info.position[2]});
         float turn[9] = {x.x, x.y, x.z, y.x, y.y, y.z, z.x - went.right * closeness_, z.y - went.up * closeness_,
                          z.z - went.back * closeness_};
-        gaps_ = draw_.search(turn, follows);
+        Shift now_off = steady_ ? jitter_.of(info.drawn) : Shift{}, last_off = steady_ ? jitter_.of(last.drawn) : Shift{};
+        const float shake[4] = {now_off.x, now_off.y, last_off.x, last_off.y};
+        gaps_ = draw_.search(turn, shake, follows);
     } else {
         gaps_ = false;
     }
