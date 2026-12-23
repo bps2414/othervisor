@@ -135,6 +135,8 @@ constexpr uint64_t HUB_US = 200000;    // the service forgets the app after 1 s 
 constexpr uint64_t SWAP_US = 4000000;  // the game and the PS5 screen take up to this to trade places
 constexpr uint64_t SLOW_US = 12000000; // still searching after this: say what to check
 constexpr uint64_t HINT_US = 7000000;
+constexpr uint64_t PLAIN_US = 5000000;      // black for this long: say that the game is loading
+constexpr uint64_t PLAIN_LONG_US = 90000000; // and this long: say what to do
 constexpr uint64_t UPDATE_US = 150000000; // the PS5 gives up on a download before this
 constexpr float PANEL_WIDE = 1.2f, PANEL_FAR = 1.3f; // meters
 constexpr float PANEL_POINT = PANEL_WIDE / Panel::WIDTH;
@@ -293,7 +295,7 @@ private:
     void draw_panel(XrTime display);
     void watch_update(PanelView &view);
     void recenter_here(XrTime now);
-    void show_hint();
+    void show_hint(const char *key);
     void watch();
     void play_rumble();
     void take_picture(XrTime display);
@@ -415,6 +417,8 @@ private:
     XrPosef hint_pose_ = IDENTITY;
     bool hint_placed_ = false;
     uint64_t hint_at_ = 0; // when it showed up; 0 = not yet
+    bool loading_ = false; // the game sends only black
+    uint64_t loading_at_ = 0;
     DeviceFacts facts_;
     uint64_t facts_at_ = 0, searching_since_ = 0, lost_at_ = 0;
     bool network_ = false, was_linked_ = false;
@@ -1196,6 +1200,7 @@ void App::draw_panel(XrTime display)
     view.linked = client_.link() == Link::Connected;
     view.game_video = view.linked && client_.session().source == AVR_FROM_GAME;
     view.screen_asked = want_screen_;
+    view.loading = loading_;
     if (uint32_t ip = client_.ps5())
         view.ps5 = std::to_string(ip & 255) + "." + std::to_string(ip >> 8 & 255) + "." +
                    std::to_string(ip >> 16 & 255) + "." + std::to_string(ip >> 24);
@@ -1268,12 +1273,12 @@ void App::watch_update(PanelView &view)
                   : state == Java::Update::Failed ? "p.update_failed" : "";
 }
 
-// How to open the panel, for a few seconds after the first picture.
-void App::show_hint()
+// One line under the picture: how to open the panel, or why there is nothing to see.
+void App::show_hint(const char *key)
 {
-    if (!hint_text_.empty())
+    if (hint_text_ == text(key))
         return;
-    hint_text_ = text("hint");
+    hint_text_ = text(key);
     hint_ui_.begin();
     hint_ui_.box({0, 0, HINT_WIDTH, HINT_HEIGHT}, HINT_HEIGHT / 2.0f, tint(0x12272f, 0.94f), tint(0x0b1a20, 0.94f),
                  tint(0x46656f, 0.8f), 2);
@@ -2050,8 +2055,16 @@ void App::frame()
     uint64_t now = local_us();
     XrCompositionLayerSettingsFB smooth{XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB};
     smooth.layerFlags = XR_COMPOSITION_LAYER_SETTINGS_NORMAL_SUPER_SAMPLING_BIT_FB; // small text
-    if (state.shouldRender && hint_at_ > 1 && now - hint_at_ < HINT_US && !panel_open_ && alive) {
-        show_hint();
+    uint64_t plain = in_game && alive ? client_.plain_us() : 0;
+    bool loading = plain > PLAIN_US;
+    if (loading != loading_) {
+        loading_ = loading;
+        loading_at_ = now;
+        hint_placed_ = false;
+    }
+    uint64_t hint_at = loading ? loading_at_ : hint_at_;
+    if (state.shouldRender && hint_at > 1 && (loading || now - hint_at < HINT_US) && !panel_open_ && alive) {
+        show_hint(!loading ? "hint" : plain > PLAIN_LONG_US ? "loading_long" : "loading");
         if (!hint_placed_)
             hint_pose_ = front(display, 1.4f);
         hint_placed_ = true;
@@ -2065,7 +2078,7 @@ void App::frame()
         hint.pose.position.y -= 0.42f;
         hint.pose.orientation = tilted(head.orientation, -0.28f);
         // Grows in and shrinks out.
-        float age = static_cast<float>(now - hint_at_) / 1e6f, left = static_cast<float>(HINT_US) / 1e6f - age;
+        float age = static_cast<float>(now - hint_at) / 1e6f, left = loading ? 1.0f : static_cast<float>(HINT_US) / 1e6f - age;
         float size = std::clamp(std::min(age, left) / 0.18f, 0.01f, 1.0f);
         hint.size = {HINT_WIDTH * PANEL_POINT * size, HINT_HEIGHT * PANEL_POINT * size};
         layers.push_back(as_layer(hint));

@@ -130,7 +130,7 @@ def texts():
     """The texts of the app, from locales/*.json, as code."""
     lines = [f'{{"{code}", "{key.removeprefix("app.")}", {json.dumps(text, ensure_ascii=False)}}},'
              for code, table in languages().items()
-             for key, text in table.items() if key.startswith(("app.", "level.", "test.", "update.error.", "_name"))]
+             for key, text in table.items() if key.startswith(("app.", "level.", "test.", "health.", "update.error.", "_name"))]
     return ("static const struct {\n    const char *language, *key, *text;\n} TEXTS[] = {\n    "
             + "\n    ".join(lines) + "\n};\n")
 

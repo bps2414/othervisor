@@ -14,7 +14,7 @@
 html { background: var(--night); color-scheme: dark; scrollbar-color: var(--strong) var(--night); -webkit-text-size-adjust: 100%; }
 body { margin: 0; color: var(--text); font: 400 1rem/1.5 Onest, "SST", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
 ::selection { background: var(--accent); color: var(--on-accent); }
-h1, h2, p { margin: 0; }
+h1, h2, h3, p { margin: 0; }
 h2 { font-size: 1.375rem; font-weight: 650; letter-spacing: -.01em; line-height: 1.25; }
 button, input, select { font: inherit; color: inherit; }
 button, select, summary, label.switch { cursor: pointer; }
@@ -54,6 +54,8 @@ main { position: relative; z-index: 1; }
 /* measures */
 .measures { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line); margin-bottom: 40px; }
 .measures div { padding: 4px 0 22px; }
+.health { margin-bottom: 20px; font-weight: 550; color: var(--good); }
+.health.warn { color: var(--accent-light); }
 .measures dt { color: var(--soft); font-size: .9375rem; }
 .measures dd { margin: 2px 0 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 
@@ -125,6 +127,7 @@ details > summary { list-style: none; display: grid; grid-template-columns: 1fr 
 details > summary::-webkit-details-marker { display: none; }
 details > summary svg { width: 20px; color: var(--soft); transition: transform .25s var(--ease); }
 details[open] > summary svg { transform: rotate(180deg); }
+.group h3 { color: var(--accent-light); font-size: 1rem; font-weight: 650; padding: 30px 0 4px; }
 summary b { display: block; font-weight: 600; font-size: 1.125rem; }
 
 /* side */
@@ -211,6 +214,7 @@ summary b { display: block; font-weight: 600; font-size: 1.125rem; }
 
 <main class="wide">
   <div id="requests"></div>
+  <p class="health hidden" id="health" role="status"></p>
   <dl class="measures hidden" id="measures"></dl>
   <div class="columns">
     <section>
@@ -235,6 +239,10 @@ summary b { display: block; font-weight: 600; font-size: 1.125rem; }
       <section>
         <h2 data-t="update"></h2><p class="soft" id="update-text" role="status"></p>
         <button class="button outline" id="update"></button>
+      </section>
+      <section>
+        <h2 data-t="report"></h2><p class="soft" data-t="report.d"></p>
+        <button class="button outline" id="report" data-t="report.copy"></button><p class="soft" id="report-text" role="status"></p>
       </section>
       <section>
         <h2 data-t="shortcut"></h2><p class="soft" data-t="shortcut.d"></p>
@@ -313,40 +321,42 @@ function ask(path, body) {
 }
 
 /* ---- settings ----
- * initial = the one in ps5/libraries/stream_config.c. values = the words as they are in the file. */
+ * initial = the one in ps5/libraries/stream_config.c. values = the words as they are in the file.
+ * group = its title under Advanced; without one it is always in sight. */
 var SETTINGS = [
-  { c: "video", kind: "switch", initial: 0 },
-  { c: "head", kind: "switch", initial: 0 },
-  { c: "controllers", kind: "switch", initial: 0 },
+  { c: "video", group: "sent", kind: "switch", initial: 0 },
+  { c: "head", group: "sent", kind: "switch", initial: 0 },
+  { c: "controllers", group: "sent", kind: "switch", initial: 0 },
   { c: "audio", kind: "choices", initial: "tv", values: ["tv", "headset", "both"] },
   { c: "tv", kind: "choices", initial: 1, values: ["1", "0"] },
   { c: "tv_info", kind: "choices", initial: 0, values: ["0", "1", "2"] },
-  { c: "screen", kind: "switch", initial: 1 },
-  { c: "app", kind: "switch", initial: 0 },
-  { c: "quality", kind: "switch", initial: 0 },
-  { c: "width", fine: 1, kind: "list", initial: 2560, values: [1280, 1920, 2560, 3840], height: { 1280: 720, 1920: 1080, 2560: 1440, 3840: 2160 } },
-  { c: "bitrate", fine: 1, kind: "range", initial: 30000, min: 5000, max: 100000, step: 5000, show: function (v) { return number(v / 1000) + " Mbit/s"; } },
-  { c: "screen_height", fine: 1, kind: "list", initial: 1440, values: [720, 1080, 1440, 2160], labels: { 720: "1280 × 720", 1080: "1920 × 1080", 1440: "2560 × 1440", 2160: "3840 × 2160" } },
-  { c: "screen_bitrate", fine: 1, kind: "range", initial: 50000, min: 5000, max: 100000, step: 5000, show: function (v) { return number(v / 1000) + " Mbit/s"; } },
-  { c: "fps", fine: 1, kind: "list", initial: 60, values: [30, 60, 72, 90, 120], free: 60 },
-  { c: "codec", fine: 1, kind: "choices", initial: "h264", values: ["h264", "h265"], labels: { h264: "H.264", h265: "H.265" }, needs: 1 },
-  { c: "depth", fine: 1, kind: "choices", initial: 8, values: ["8", "10"], needs: 1 },
-  { c: "view", fine: 1, kind: "choices", initial: 2, values: ["0", "1", "2"], needs: 1 },
-  { c: "hz", fine: 1, kind: "list", initial: 0, values: [0, 60, 72, 80, 90, 120], unit: " Hz", needs: 1 },
-  { c: "center", fine: 1, kind: "range", initial: 0, min: 0, max: 60, step: 5, show: function (v) { return +v ? number(v) + "%" : t("off"); }, needs: 1 },
-  { c: "adaptive", fine: 1, kind: "switch", initial: 0, needs: 1 },
-  { c: "headset", fine: 1, kind: "choices", initial: "always", values: ["always", "auto"] },
-  { c: "height_cm", fine: 1, kind: "range", initial: 0, min: -50, max: 50, step: 1, show: function (v) { return (v > 0 ? "+" : "") + number(v) + " cm"; } },
-  { c: "hand_angle", fine: 1, kind: "range", initial: 0, min: -60, max: 60, step: 5, show: function (v) { return (v > 0 ? "+" : "") + number(v) + "°"; } },
-  { c: "stick_dead", fine: 1, kind: "range", initial: 15, min: 0, max: 60, step: 5, show: function (v) { return +v ? number(v) + "%" : t("off"); } },
-  { c: "hand_steady", fine: 1, kind: "range", initial: 50, min: 0, max: 100, step: 10, show: function (v) { return +v ? number(v) + "%" : t("off"); } },
-  { c: "hand_ahead", fine: 1, kind: "range", initial: 40, min: 0, max: 80, step: 10, show: function (v) { return number(v) + " ms"; } },
-  { c: "prediction", fine: 1, kind: "list", initial: -1, values: [-1, 0, 10, 20, 30, 40, 60, 80], unit: " ms" },
-  { c: "conversion", fine: 1, kind: "choices", initial: "gpu", values: ["cpu", "gpu"] },
-  { c: "extra_memory", fine: 1, kind: "list", initial: 0, values: [0, 32, 64, 128], unit: " MB" },
-  { c: "headset_ip", fine: 1, kind: "text", initial: "" },
-  { c: "record", fine: 1, kind: "switch", initial: 0 }
+  { c: "screen", group: "sent", kind: "switch", initial: 1 },
+  { c: "app", group: "sent", kind: "switch", initial: 0 },
+  { c: "quality", group: "picture", kind: "switch", initial: 0 },
+  { c: "width", group: "picture", kind: "list", initial: 2560, values: [1280, 1920, 2560, 3840], height: { 1280: 720, 1920: 1080, 2560: 1440, 3840: 2160 } },
+  { c: "bitrate", group: "picture", kind: "range", initial: 30000, min: 5000, max: 100000, step: 5000, show: function (v) { return number(v / 1000) + " Mbit/s"; } },
+  { c: "screen_height", group: "screen", kind: "list", initial: 1440, values: [720, 1080, 1440, 2160], labels: { 720: "1280 × 720", 1080: "1920 × 1080", 1440: "2560 × 1440", 2160: "3840 × 2160" } },
+  { c: "screen_bitrate", group: "screen", kind: "range", initial: 50000, min: 5000, max: 100000, step: 5000, show: function (v) { return number(v / 1000) + " Mbit/s"; } },
+  { c: "fps", group: "picture", kind: "list", initial: 60, values: [30, 60, 72, 90, 120], free: 60 },
+  { c: "codec", group: "picture", kind: "choices", initial: "h264", values: ["h264", "h265"], labels: { h264: "H.264", h265: "H.265" }, needs: 1 },
+  { c: "depth", group: "picture", kind: "choices", initial: 8, values: ["8", "10"], needs: 1 },
+  { c: "view", group: "picture", kind: "choices", initial: 2, values: ["0", "1", "2"], needs: 1 },
+  { c: "hz", group: "picture", kind: "list", initial: 0, values: [0, 60, 72, 80, 90, 120], unit: " Hz", needs: 1 },
+  { c: "center", group: "picture", kind: "range", initial: 0, min: 0, max: 60, step: 5, show: function (v) { return +v ? number(v) + "%" : t("off"); }, needs: 1 },
+  { c: "adaptive", group: "picture", kind: "switch", initial: 0, needs: 1 },
+  { c: "headset", group: "sent", kind: "choices", initial: "always", values: ["always", "auto"] },
+  { c: "height_cm", group: "hands", kind: "range", initial: 0, min: -50, max: 50, step: 1, show: function (v) { return (v > 0 ? "+" : "") + number(v) + " cm"; } },
+  { c: "hand_angle", group: "hands", kind: "range", initial: 0, min: -60, max: 60, step: 5, show: function (v) { return (v > 0 ? "+" : "") + number(v) + "°"; } },
+  { c: "stick_dead", group: "hands", kind: "range", initial: 15, min: 0, max: 60, step: 5, show: function (v) { return +v ? number(v) + "%" : t("off"); } },
+  { c: "hand_steady", group: "hands", kind: "range", initial: 50, min: 0, max: 100, step: 10, show: function (v) { return +v ? number(v) + "%" : t("off"); } },
+  { c: "hand_ahead", group: "hands", kind: "range", initial: 40, min: 0, max: 80, step: 10, show: function (v) { return number(v) + " ms"; } },
+  { c: "prediction", group: "hands", kind: "list", initial: -1, values: [-1, 0, 10, 20, 30, 40, 60, 80], unit: " ms" },
+  { c: "conversion", group: "trouble", kind: "choices", initial: "gpu", values: ["cpu", "gpu"] },
+  { c: "extra_memory", group: "trouble", kind: "list", initial: 0, values: [0, 32, 64, 128], unit: " MB" },
+  { c: "headset_ip", group: "trouble", kind: "text", initial: "" },
+  { c: "record", group: "trouble", kind: "switch", initial: 0 }
 ];
+var GROUPS = ["sent", "picture", "screen", "hands", "trouble"];
 var SYNONYMS = { yes: "1", no: "0", hevc: "h265" };
 var general = {}, generalText = "", game = {}, gameText = "", scope = "", changed = false, state = null;
 
@@ -454,12 +464,12 @@ function row(a) {
     ]), widget(a, id, idle)]);
 }
 /* A level changes several settings at once and is saved right away, by the service. */
-var LEVELS = ["economy", "recommended", "maximum"];
+var LEVELS = ["economy", "recommended", "maximum"], SIZES = { economy: "1080p", recommended: "1440p", maximum: "4K" };
 function levelRow() {
   var current = state && state.level, listed = LEVELS.indexOf(current) >= 0;
   return el("div", { "class": "item large" }, [
     el("div", {}, [el("span", { "class": "name", id: "level-n", text: t("level") }),
-      el("p", { "class": "help", text: listed ? t("level." + current + "_d") : (current ? t("level.custom") + ". " : "") + t("level.d") })]),
+      el("p", { "class": "help", text: listed ? SIZES[current] + ". " + t("level." + current + "_d") : (current ? t("level.custom") + ". " : "") + t("level.d") })]),
     el("div", { "class": "choices", role: "radiogroup", "aria-labelledby": "level-n" }, LEVELS.map(function (v) {
       var radio = el("input", { type: "radio", name: "level", value: v, id: "level-" + v, onchange: function () { setLevel(v); } });
       radio.checked = v === current;
@@ -482,8 +492,11 @@ function draw() {
       if (on) change("app", 1);
       draw();
     })]);
-  fill($("basic"), [all, scope ? null : levelRow()].concat(SETTINGS.filter(function (a) { return !a.fine; }).map(row)));
-  fill($("fine"), SETTINGS.filter(function (a) { return a.fine; }).map(row));
+  fill($("basic"), [all, scope ? null : levelRow()].concat(SETTINGS.filter(function (a) { return !a.group; }).map(row)));
+  fill($("fine"), GROUPS.map(function (name) {
+    return el("section", { "class": "group" }, [el("h3", { text: t("group." + name) })].concat(
+      SETTINGS.filter(function (a) { return a.group === name; }).map(row)));
+  }));
   $("scope-help").textContent = t(scope ? "help_game" : "help_all");
   if (focus && $(focus) && document.activeElement.id !== focus) $(focus).focus();
   bar();
@@ -519,6 +532,18 @@ function openScope(title) {
 
 /* ---- live state ---- */
 var silent = 0;
+/* What the last ten seconds say is wrong. A black picture compresses to almost nothing. */
+var recent = [];
+function health(s) {
+  var sent = (s.kbits || 0) / 2 * 1000 / 8 / 1360, lost = +s.lost_packets || 0; /* packets in half a second */
+  if (!recent.length || recent[recent.length - 1].time !== s.time)
+    recent.push({ time: s.time, loss: lost / (sent + lost || 1), fps: +s.fps || 0, black: +s.fps > 0 && +s.kbits < 100 });
+  recent = recent.slice(-5);
+  var mean = function (key) { return recent.reduce(function (sum, r) { return sum + r[key]; }, 0) / recent.length; };
+  var enough = recent.length > 2, name = !enough ? "good" : mean("loss") > .01 ? "network"
+    : recent.every(function (r) { return r.black; }) ? "loading" : mean("fps") < .75 * Math.min(60, valueOf("fps")) ? "game" : "good";
+  return { name: name, loss: mean("loss") };
+}
 /* On the console itself: tells the service this page is in front, so it can leave when the headset connects. */
 var onConsole = /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
 function refresh() {
@@ -568,9 +593,13 @@ function show() {
   $("wire-value").textContent = linked && +s.latency_us ? number(s.latency_us / 1000) + " ms" : "";
   $("wire-name").textContent = linked && +s.latency_us ? t("measure.delay") : "";
   $("measures").classList.toggle("hidden", !linked);
+  $("health").classList.toggle("hidden", !linked);
+  if (!linked) recent = [];
+  var now = linked ? health(s) : null;
+  if (now) { $("health").textContent = t("health." + now.name); $("health").classList.toggle("warn", now.name !== "good"); }
   if (linked) fill($("measures"), [
     ["measure.frames", number(s.fps || 0)], ["measure.network", number((s.kbits || 0) / 1000, 1) + " Mbit/s"],
-    ["measure.lost", number(s.lost_packets || 0)], ["measure.picture", (s.width || 0) + " × " + (s.height || 0)]
+    ["measure.lost", number(100 * (now ? now.loss : 0), 1) + "%"], ["measure.picture", (s.width || 0) + " × " + (s.height || 0)]
   ].map(function (m) { return el("div", {}, [el("dt", { text: t(m[0]) }), el("dd", { text: m[1] })]); }));
 
   fill($("requests"), state.requests.map(function (p) {
@@ -664,6 +693,44 @@ function readLog() {
     $("log-text").scrollTop = $("log-text").scrollHeight;
   }, function () { $("log-text").textContent = t("no_service"); });
 }
+/* What someone helping needs to see: the last run of each log, without its middle when it is long. */
+var REPORT = ["libOthervisorStream", "libSceHmd2", "libSceVrTracker2", "othervisor"];
+var TELLING = /UNANSWERED|error|fail|denied|refus|crash|0x80[0-9a-f]{6}|skips it|put back/i;
+function shorten(text) {
+  var from = text.lastIndexOf("=== loaded"), lines = text.slice(from < 0 ? 0 : text.lastIndexOf("\n", from) + 1).split("\n");
+  if (lines.length > 130) {
+    var middle = lines.slice(60, -60).filter(function (line) { return TELLING.test(line); });
+    lines = lines.slice(0, 60).concat(["[...]"], middle.slice(0, 40), ["[...]"], lines.slice(-60));
+  }
+  return lines.map(function (line) { return line.slice(0, 260); }).join("\n");
+}
+function hidden(text) {
+  state.headsets.concat(state.paired).forEach(function (o) {
+    [o.name, o.id].forEach(function (word) { if (word && word.length > 2) text = text.split(word).join("(headset)"); });
+  });
+  return text.replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, "(address)");
+}
+function report() {
+  return Promise.all(REPORT.map(function (name) {
+    return ask("/api/log?name=" + name).then(shorten, function () { return "(not available)"; });
+  }).concat(state.game ? ask("/api/profile?title=" + state.game.title).then(null, function () { return ""; }) : "")).then(function (texts) {
+    var facts = ["Othervisor " + (state.update ? state.update.version : "?") + ", app " + (state.update ? state.update.app : "?"),
+      "game: " + (state.game ? state.game.title + " " + state.game.name : "none"), "quality: " + state.level,
+      "libraries: " + state.libraries, "test: " + (state.test ? state.test.text : "").split("\n").join("; "), "",
+      "--- state", JSON.stringify(state.state), "--- config.ini", state.config, "--- this game only", texts[REPORT.length]];
+    REPORT.forEach(function (name, i) { facts.push("--- " + name, texts[i]); });
+    return hidden(facts.join("\n"));
+  });
+}
+function copy(text) { /* navigator.clipboard only exists over https */
+  var area = el("textarea", { readonly: true, style: "position:fixed;top:0;left:0;opacity:0" }), done = false;
+  area.value = text;
+  document.body.appendChild(area);
+  area.select();
+  try { done = document.execCommand("copy"); } catch (e) { /* stays false */ }
+  document.body.removeChild(area);
+  return done;
+}
 function translate() {
   document.documentElement.lang = language;
   Array.prototype.forEach.call(document.querySelectorAll("[data-t]"), function (node) { node.textContent = t(node.getAttribute("data-t")); });
@@ -683,6 +750,17 @@ $("discard").addEventListener("click", function () { changed = false; general = 
 $("log").addEventListener("toggle", function () { if (this.open) readLog(); });
 $("which-log").addEventListener("change", readLog);
 $("read-log").addEventListener("click", readLog);
+$("report").addEventListener("click", function () {
+  var button = this;
+  if (!state) return;
+  button.disabled = true;
+  $("report-text").textContent = t("report.making");
+  report().then(function (text) {
+    var copied = !onConsole && copy(text);
+    if (!copied) { $("log").open = true; setTimeout(function () { $("log-text").textContent = text; }, 1000); } /* after the log it reads on opening */
+    $("report-text").textContent = t(copied ? "report.copied" : "report.by_hand");
+  }, function () { $("report-text").textContent = t("no_service"); }).then(function () { button.disabled = false; });
+});
 $("shortcut").addEventListener("click", function () {
   var button = this;
   button.disabled = true;

@@ -494,9 +494,18 @@ void Panel::page_picture(const PanelView &view)
     row(SMOOTH, TOP + 414, "p.smooth", {text_("p.smooth.0"), text_("p.smooth.1")}, settings_.smooth);
     row(SHARP, TOP + 476, "p.sharp", {text_("p.sharp.0"), text_("p.sharp.1"), text_("p.sharp.2")}, settings_.sharp);
     row(TV, TOP + 538, "p.tv", {text_("p.tv.0"), text_("p.tv.1"), text_("p.tv.2"), text_("p.tv.3")}, settings_.tv);
+    // What the option under the pointer does.
+    static const struct {
+        uint32_t id;
+        const char *text;
+    } HELP[] = {{HERTZ, "p.hz_help"}, {POWER, "p.performance_d"}, {SMOOTH, "p.smooth_d"}, {SHARP, "p.sharp_d"}, {TV, "p.tv_d"}};
+    const char *help = nullptr;
+    for (const auto &one : HELP)
+        if (hovered_ > one.id && hovered_ < one.id + 5)
+            help = one.text;
     std::string now = view.rate ? " " + phrase("p.hz_now", std::to_string(view.rate)) : "";
-    ui_.paragraph(LEFT, TOP + 624, WIDE, text_(view.cooling ? "p.hot" : "p.hz_help") + now, 23, 450,
-                  view.cooling ? WARN : SOFT);
+    ui_.paragraph(LEFT, TOP + 624, WIDE, help ? text_(help) : text_(view.cooling ? "p.hot" : "p.point") + now, 23, 450,
+                  view.cooling && !help ? WARN : SOFT);
 }
 
 void Panel::page_connection(const PanelView &view)
@@ -510,12 +519,19 @@ void Panel::page_connection(const PanelView &view)
     }
     const Traffic &t = view.traffic;
     char delay[24] = "-", rate[24] = "-", frames[16] = "-", lost[16] = "-";
+    // Packets in the half second the numbers are about; averaged over some 3 s, or the advice would flicker.
+    float sent = static_cast<float>(t.kbits) / 2 * 1000 / 8 / AVR_CHUNK, gone = static_cast<float>(t.lost_packets);
+    float follow = std::min(1.0f, seconds_ / 3);
+    loss_ += ((view.linked && gone > 0 ? gone / (sent + gone) : 0) - loss_) * follow;
+    frames_ += ((view.linked ? static_cast<float>(t.frames) : 60) - frames_) * follow;
     if (view.linked) {
         snprintf(frames, sizeof(frames), "%u", t.frames);
         snprintf(delay, sizeof(delay), "%u ms", (view.latency_us + 500) / 1000);
         snprintf(rate, sizeof(rate), "%u Mbit/s", (t.kbits + 500) / 1000);
-        snprintf(lost, sizeof(lost), "%u", t.lost_packets);
+        snprintf(lost, sizeof(lost), "%.1f%%", static_cast<double>(loss_ * 100));
+        std::replace(lost, lost + sizeof(lost), '.', text_("p.comma")[0]);
     }
+    bool network = loss_ > 0.01f, slow = view.game_video && frames_ < 45;
     const std::pair<const char *, const char *> tiles[] = {
         {"p.frames", frames}, {"p.delay", delay}, {"p.rate", rate}, {"p.lost", lost}};
     float each = (WIDE - 3 * 16) / 4;
@@ -523,14 +539,19 @@ void Panel::page_connection(const PanelView &view)
         float x = LEFT + (each + 16) * static_cast<float>(i);
         ui_.box({x, TOP + 200, each, 132}, 22, FIELD);
         ui_.text(x + 24, TOP + 246, text_(tiles[i].first), 23, 500, SOFT, Align::Left, each - 40);
-        ui_.text(x + 24, TOP + 298, tiles[i].second, 34, 650, TEXT, Align::Left, each - 40);
+        ui_.text(x + 24, TOP + 298, tiles[i].second, 34, 650, (i == 3 && network) || (i == 0 && slow) ? WARN : TEXT,
+                 Align::Left, each - 40);
     }
-    float y = TOP + 392;
+    if (view.linked) {
+        const char *health = network ? "health.network" : view.loading ? "health.loading" : slow ? "health.game" : "health.good";
+        ui_.text(LEFT, TOP + 372, text_(health), 24, 560, network || slow || view.loading ? WARN : GOOD, Align::Left, WIDE);
+    }
+    float y = TOP + 430;
     auto line = [&](const std::string &name, const std::string &value) {
         ui_.text(LEFT, y, name, 27, 600, TEXT, Align::Left, 300);
         ui_.text(RIGHT, y, value, 27, 480, SOFT, Align::Right, WIDE - 320);
-        ui_.box({LEFT, y + 26, WIDE, 2}, 0, LINE);
-        y += 72;
+        ui_.box({LEFT, y + 24, WIDE, 2}, 0, LINE);
+        y += 68;
     };
     const DeviceFacts &facts = view.facts;
     std::string wifi = text_("p.no_wifi");

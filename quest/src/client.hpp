@@ -52,6 +52,7 @@ public:
     // The next frame the decoder can take, in order. false = nothing in time.
     bool next_frame(VideoFrame &out, int timeout_ms);
     void need_key(); // the decoder lost track
+    uint64_t plain_us() const; // for how long the pictures have had nothing in them: a game still loading
 
     void send_state(avr_state &state); // fills in header and sequence
     void send_pad(avr_pad &pad);     // the same, for the PS5 screen
@@ -139,6 +140,7 @@ private:
 
     std::atomic<uint32_t> stalls_[2] = {}, longest_stall_{0}; // since the last report: late, game
     avr_stats stats_{};
+    std::atomic<uint64_t> plain_since_{0}; // 0 = there is something to see
     uint32_t missed_ = 0; // pictures that never reached the decoder; stats_ only has what caused it
     uint64_t bytes_ = 0;       // of video since the last report
     Traffic traffic_;          // under info_mutex_, like the next ones

@@ -20,6 +20,7 @@ struct PanelPointer {
 struct PanelView { // what there is to show
     bool linked = false, game_video = false; // game_video = the picture comes from the game
     bool screen_asked = false;
+    bool loading = false; // the game has sent only black for a while
     std::string ps5;
     Console::Values summary;
     Traffic traffic;
@@ -113,4 +114,5 @@ private:
     std::map<uint32_t, float> glows_;
     std::string level_asked_;
     float level_until_ = 0;
+    float loss_ = 0, frames_ = 60; // of the last seconds: part of the packets, pictures a second
 };

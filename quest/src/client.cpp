@@ -18,6 +18,7 @@ constexpr uint64_t QUIET_US = 12000; // no new packet for the frame: Wi-Fi often
 constexpr uint64_t LATE_US = 3000;  // Wi-Fi swaps packets around: a gap this young is not a loss
 constexpr uint64_t KEY_AGAIN_US = 100000;
 constexpr size_t QUEUE_LIMIT = 8;
+constexpr size_t PLAIN_BYTES = 400; // a black picture takes 30 to 130; any scene, with the head moving, thousands
 constexpr uint32_t AHEAD_LIMIT = 120; // frames; more than this is another run
 
 template <class T> bool is(const avr_header *head, uint8_t type, size_t size)
@@ -392,6 +393,7 @@ void Client::on_session(const avr_session &session, uint32_t address, uint16_t p
     samples_.clear();
     clock_known_ = false;
     pending_.clear();
+    plain_since_ = 0;
     expected_ = last_seen_ = 0;
     stats_ = {};
     waiting_key_ = true;
@@ -531,10 +533,22 @@ void Client::need_key()
     waiting_key_ = true;
 }
 
+uint64_t Client::plain_us() const
+{
+    uint64_t since = plain_since_;
+    return since ? local_us() - since : 0;
+}
+
 void Client::deliver(uint32_t number, Pending &pending)
 {
     VideoFrame frame;
     memcpy(&frame.info, pending.data.data(), sizeof(frame.info));
+    if (pending.bytes - sizeof(avr_frame) < PLAIN_BYTES) {
+        if (!plain_since_)
+            plain_since_ = pending.last;
+    } else if (!frame.info.key) { // a whole picture is larger, even a black one
+        plain_since_ = 0;
+    }
     frame.info.frame = number;
     frame.data.assign(pending.data.begin() + sizeof(avr_frame), pending.data.end());
     frame.arrived = pending.last;

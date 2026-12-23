@@ -325,7 +325,7 @@ def install_service(ftp, host):
         start_service(host, elf)
         print(f"service: running at http://{host}:{WEB_PORT}")
     code, text = service(host, "/api/shortcut", post=True) or (0, "no answer")
-    print("shortcut: created on the home screen" if code == 200 else
+    print("shortcut: created in the Media tab of the home screen" if code == 200 else
           f"warning: the shortcut was not created ({text}); the page opens at the address above")
     if "config.ini" in (listing(ftp, LOGS) or {}):
         print("config.ini: kept as it was")
@@ -354,7 +354,7 @@ def remove_shortcut(ftp, host):
     if code == 200:
         print("shortcut: removed")
     else:
-        print(f"warning: the shortcut was not removed ({text}); delete Othervisor on the home screen"
+        print(f"warning: the shortcut was not removed ({text}); delete Othervisor in the Media tab of the home screen"
               if shortcut or state.get("shortcut") else "shortcut: was not installed")
 
 
@@ -401,7 +401,7 @@ def remove_old_service(ftp, host):
             code, text = service(host, "/api/atalho?remover=1", post=True) or (0, "no answer")
             problem = "" if code == 200 else text
         print("old AnyVR shortcut: removed" if not problem else
-              f"warning: the old AnyVR shortcut stayed ({problem}); delete it on the home screen")
+              f"warning: the old AnyVR shortcut stayed ({problem}); delete it in the Media tab of the home screen")
     if old_service_state(host) is not None and not stop_service(host):
         raise SystemExit("the old service did not want to leave.")
     if remove(ftp, OLD_SERVICE, ("anyvrd.elf", "meta.json")):
