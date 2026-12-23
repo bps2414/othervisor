@@ -911,11 +911,14 @@ int net_may_call(void)
 
 #define IDLE_US 1500000u
 #define ASLEEP_US 3000000u /* without a pose of the head */
+/* Changing encoder stops the picture for about a second: after 5, 20 and 80 s with a weak one, and no more. */
+#define UPGRADES 3
+#define UPGRADE_US 5000000ull
 static void *video_thread(void *arg)
 {
     (void)arg;
     uint64_t last_report = vr_time_us(), retry = 0, used = 0, opened = 0, awake = last_report;
-    int failures = 0;
+    int failures = 0, upgrades = 0;
     while (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE)) {
         uint64_t now = vr_time_us();
         int wanted = (CONFIG->record && !g_record_done) || (CONFIG->video && net_connected());
@@ -985,6 +988,12 @@ static void *video_thread(void *arg)
                 continue;
             }
             opened = vr_time_us();
+        }
+        if (venc_weak() && upgrades < UPGRADES && now - opened > (UPGRADE_US << 2 * upgrades)) {
+            upgrades++;
+            vr_log("  video: trying for the whole encoder\n");
+            teardown();
+            continue;
         }
         int index = g_queued < ENCODING_LIMIT ? newest_done(now) : -1;
         if (index >= 0)

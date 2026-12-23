@@ -211,6 +211,43 @@ static void resend(const avr_lost *lost)
     }
 }
 
+/* A picture goes out in short bursts, because Wi-Fi loses the end of a long one. How long to rest between them
+ * depends on the network: one that loses packets gets them farther apart, before the picture gets worse, and
+ * a clean one closer again, little by little. Never more than a third of the time until the next picture. */
+#define BURST 12u
+#define GAP_US 200u
+#define MAX_GAP_US 800u
+#define GAP_TOTAL_US 5000u
+#define GAP_CLEAN 20u /* reports without loss before trying a shorter one */
+static uint32_t g_gap = GAP_US;
+
+static void spread(const avr_stats *stats)
+{
+    static uint32_t clean, logged;
+    uint32_t total = stats->packets + stats->lost_packets, gap = g_gap;
+    if (total < 100)
+        return; /* too few to say anything */
+    if (stats->lost_frames || stats->lost_packets * 50 > total) {
+        clean = 0;
+        gap = gap + gap / 2 > MAX_GAP_US ? MAX_GAP_US : gap + gap / 2;
+    } else if (stats->lost_packets * 200 > total) {
+        clean = 0;
+    } else if (gap > GAP_US && ++clean >= GAP_CLEAN) {
+        clean = 0;
+        gap = gap - gap / 8 < GAP_US ? GAP_US : gap - gap / 8;
+    }
+    if (gap > g_gap && vr_should_log(&logged))
+        vr_log("  net: %u of %u packets lost, bursts %u us apart\n", stats->lost_packets, total, gap);
+    __atomic_store_n(&g_gap, gap, __ATOMIC_RELAXED);
+}
+
+static uint32_t gap_for(uint32_t packets)
+{
+    uint32_t gaps = (packets - 1) / BURST, gap = __atomic_load_n(&g_gap, __ATOMIC_RELAXED);
+    return gaps && gap > GAP_US && gap * gaps > GAP_TOTAL_US
+               ? GAP_TOTAL_US / gaps > GAP_US ? GAP_TOTAL_US / gaps : GAP_US : gap;
+}
+
 void net_video(const avr_frame *frame, const uint8_t *data, uint32_t size)
 {
     uint32_t total = size + sizeof(*frame), count = (total + AVR_CHUNK - 1) / AVR_CHUNK;
@@ -225,7 +262,7 @@ void net_video(const avr_frame *frame, const uint8_t *data, uint32_t size)
         __atomic_store_n(&g_want_key, 1, __ATOMIC_RELEASE);
         return;
     }
-    uint32_t start = g_next, done = 0;
+    uint32_t start = g_next, done = 0, gap = gap_for(count);
     g_frames[frame->frame % FRAMES].frame = 0;
     g_frames[frame->frame % FRAMES].start = start;
     g_frames[frame->frame % FRAMES].count = count;
@@ -245,9 +282,8 @@ void net_video(const avr_frame *frame, const uint8_t *data, uint32_t size)
         __atomic_store_n(&p->holds, frame->frame, __ATOMIC_RELEASE);
         send_to(&g_peer, &p->video, sizeof(avr_video) + chunk);
         done += chunk;
-        /* In short bursts: Wi-Fi loses the end of a long one. */
-        if (i % 12 == 11 && i + 1 < count)
-            sceKernelUsleep(200);
+        if (i % BURST == BURST - 1 && i + 1 < count)
+            sceKernelUsleep(gap);
     }
     g_next = start + count;
     __atomic_fetch_add(&g_sent_bytes, total, __ATOMIC_RELAXED);
@@ -523,6 +559,7 @@ static void join(const avr_join *join_, const os_address *from, uint64_t now)
         g_device = join_->device;
         __atomic_store_n(&g_depth, join_->depth, __ATOMIC_RELEASE);
         adapt_reset();
+        __atomic_store_n(&g_gap, GAP_US, __ATOMIC_RELAXED);
         uint32_t session = (uint32_t)(now ^ join_->device) | 1;
         __atomic_store_n(&g_session, session, __ATOMIC_RELEASE);
         vr_log("  headset connected: %s at %d.%d.%d.%d\n", name, from->address & 255,
@@ -584,6 +621,7 @@ static void receive(const uint8_t *data, int64_t size, const os_address *from, u
         send_to(&g_peer, &clock, sizeof(clock));
     } else if (IS(AVR_STATS, avr_stats)) {
         g_stats = *(const avr_stats *)data;
+        spread(&g_stats);
         adapt(&g_stats);
     } else if (IS(AVR_DEVICE, avr_device)) {
         g_headset = *(const avr_device *)data;

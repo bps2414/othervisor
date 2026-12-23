@@ -77,6 +77,12 @@ static int arbiter_take(uint32_t wanted)
     return answered && __atomic_load_n(&g_granted, __ATOMIC_ACQUIRE) ? 0 : -1;
 }
 
+/* Holding a slot that gets only part of the encoder. */
+int venc_weak(void)
+{
+    return g_callback_set && g_resource != g_resources[0];
+}
+
 static void arbiter_give_back(void)
 {
     if (!g_callback_set)
@@ -478,13 +484,14 @@ static int open_size(int codec, uint32_t depth, uint32_t width, uint32_t height,
     return -1;
 }
 
+#define DENIED 1 /* someone else has the slot; anything else that goes wrong is -1 */
 static int open_with(uint32_t resource, uint32_t depth)
 {
     static const uint16_t sizes[][2] = {{3840, 2160}, {2560, 1440}, {1920, 1080},
                                         {1280, 720}, {960, 540}, {640, 360}};
     if (arbiter_take(resource)) {
         arbiter_give_back();
-        return -1;
+        return DENIED;
     }
     /* With a single input half of the pictures are lost: a smaller size with two is better, down to 1080p.
      * Only then one will do. */
@@ -503,15 +510,26 @@ static int open_with(uint32_t resource, uint32_t depth)
     return -1;
 }
 
+#define BEST_TRIES 4
+#define BEST_AGAIN_US 300000
 int venc_open(int depth)
 {
     if (g_leaks >= 2) {
         vr_log("  encoder: failed too often in this run, not opening again\n");
         return -1;
     }
+    /* Whoever had the best slot (the PS5 screen of the service, a recording) may take a moment to let go of it,
+     * and with the other one the video never goes above some 40 pictures a second. */
     for (size_t i = 0; i < sizeof(g_resources) / sizeof(*g_resources); i++)
-        if (!open_with(g_resources[i], depth == 10 ? 10 : 8))
-            return 0;
+        for (int tries = i ? 1 : BEST_TRIES; tries; tries--) {
+            int result = open_with(g_resources[i], depth == 10 ? 10 : 8);
+            if (!result)
+                return 0;
+            if (result != DENIED)
+                break;
+            if (tries > 1)
+                sceKernelUsleep(BEST_AGAIN_US);
+        }
     return -1;
 }
 

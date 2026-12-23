@@ -131,6 +131,7 @@ int venc_open(int depth); /* bits a colour, 8 or 10. Granted and ready: 0. Block
 int venc_depth(void); /* what it opened with */
 void venc_close(void);
 int venc_lost(void); /* the system asked for the encoder back */
+int venc_weak(void); /* opened, but with only part of the encoder */
 uint32_t venc_inputs(void);
 void venc_input(uint32_t index, uint8_t **luma, uint8_t **chroma, uint32_t *pitch);
 void venc_size(uint32_t *width, uint32_t *height, uint32_t *codec);

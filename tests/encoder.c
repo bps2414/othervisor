@@ -19,6 +19,7 @@ static uint32_t g_silent;    /* from this height up the encoder never answers */
 static uint32_t g_max_target; /* bit/s from which the first picture is refused; 0 = any rate */
 static uint32_t g_height, g_target;
 static arbiter_callback g_answer;
+static int g_denials;        /* requests for the best slot the arbiter still turns down */
 
 int os_memory_get(os_memory *memory, size_t size)
 {
@@ -60,6 +61,10 @@ int sceResourceArbitratorChangeState(uint32_t resource, const char *state, uint6
     (void)hint, (void)pid;
     strcpy((char *)data + 0x18, state);
     g_running = !strcmp(state, "RUNNING");
+    if (g_running && resource == g_resources[0] && g_denials > 0) {
+        g_denials--;
+        g_running = data[4] = 0;
+    }
     g_answer(resource, ARBITER_ANSWER, data);
     return 0;
 }
@@ -199,6 +204,21 @@ static void refused_rate(void)
     all_returned(256 * MIB);
 }
 
+/* Someone else had the best slot at the start: it is worth a moment, and without it the other one will do. */
+static void best_slot_taken(void)
+{
+    start(2560, 1440, 256 * MIB);
+    g_denials = 2;
+    CHECK(!venc_open(8) && !venc_weak(), "gave up on the best slot too soon");
+    all_returned(256 * MIB);
+    g_denials = 100;
+    CHECK(!venc_open(8) && venc_weak(), "did not take the other slot");
+    g_denials = 0;
+    venc_close();
+    CHECK(!venc_weak() && !venc_open(8) && !venc_weak());
+    all_returned(256 * MIB);
+}
+
 int main(void)
 {
     run_case("4K with room", enough);
@@ -207,5 +227,6 @@ int main(void)
     run_case("hangs in 4K", hangs_in_4k);
     run_case("always hangs", always_hangs);
     run_case("rate refused", refused_rate);
+    run_case("best slot taken", best_slot_taken);
     return finish("encoder");
 }

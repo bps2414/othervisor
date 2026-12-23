@@ -136,6 +136,7 @@ void venc_close(void)
     __atomic_store_n(&g_lost, 0, __ATOMIC_RELEASE);
 }
 int venc_lost(void) { return __atomic_load_n(&g_lost, __ATOMIC_ACQUIRE); }
+int venc_weak(void) { return 0; }
 uint32_t venc_inputs(void) { return VENC_INPUTS; }
 void venc_input(uint32_t index, uint8_t **luma, uint8_t **chroma, uint32_t *pitch)
 {
