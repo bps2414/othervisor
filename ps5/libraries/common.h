@@ -11,7 +11,7 @@ typedef struct {
     const char *lib;
     void *impl;
     uint32_t count;
-    uint32_t reserved;
+    uint32_t is_default; /* 1 = no implementation, only a vr_default_* */
 } vr_entry;
 
 typedef struct {

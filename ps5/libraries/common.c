@@ -144,8 +144,12 @@ uint64_t vr_time_us(void)
     return sceKernelGetProcessTime();
 }
 
+/* With no implementation behind it, a function gives a default answer. Said once for each, in a word that is easy
+ * to look for: a game that misbehaves most likely needed one of them. */
 __attribute__((used)) void vr_enter(vr_entry *entry, const uint64_t *regs, uint64_t caller)
 {
+    if (entry->is_default && !__atomic_load_n(&entry->count, __ATOMIC_RELAXED))
+        vr_log("UNANSWERED %s %s\n", entry->lib, entry->name);
     if (!vr_should_log(&entry->count))
         return;
     vr_log("%s:%s #%u (%X, %X, %X, %X, %X, %X) from %X\n", entry->lib, entry->name,

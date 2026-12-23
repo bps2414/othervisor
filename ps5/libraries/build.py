@@ -72,7 +72,7 @@ MODULES = {
 LIBC_IMPORTS = {"__cxa_finalize", "Need_sceLibcInternal"}
 KERNEL_IMPORTS = {
     "getpid", "sceKernelAddUserEventEdge", "sceKernelClose", "sceKernelDebugOutText",
-    "sceKernelDeleteUserEvent", "sceKernelDlsym", "sceKernelGetEventFilter",
+    "sceKernelDeleteUserEvent", "sceKernelDlsym", "sceKernelGetdents", "sceKernelGetEventFilter",
     "sceKernelGetModuleInfo", "sceKernelGetModuleList", "sceKernelGetProcParam", "sceKernelGetProcessTime", "sceKernelMprotect", "sceKernelOpen",
     "sceKernelPread", "sceKernelRead", "sceKernelSendNotificationRequest",
     "sceKernelTriggerUserEvent", "sceKernelUsleep", "sceKernelWrite", "scePthreadCreate",
@@ -171,7 +171,8 @@ def exports_asm(libs, config, implemented, first_lib):
                 f'.size "{symbol}", .-"{symbol}"',
             ]
             impl = pick_impl(config, lib, name, implemented)
-            data += [f"{entry}:", f"    .quad {string(name or ident)}, {string(lib)}, {impl}, 0"]
+            is_default = int(impl.startswith("vr_default_"))
+            data += [f"{entry}:", f"    .quad {string(name or ident)}, {string(lib)}, {impl}", f"    .long 0, {is_default}"]
     rodata = [".section .rodata"] + [f'{label}: .asciz "{v}"' for v, label in strings.items()]
     tail = ['.section .note.GNU-stack,"",@progbits', ""]
     return "\n".join(text + data + rodata + tail), names

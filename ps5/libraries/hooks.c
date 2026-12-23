@@ -12,6 +12,7 @@ int sceKernelOpen(const char *path, int flags, int mode);
 int sceKernelClose(int fd);
 long sceKernelWrite(int fd, const void *data, size_t size);
 long sceKernelPread(int fd, void *data, size_t size, int64_t offset);
+int sceKernelGetdents(int fd, char *data, int size);
 void *sceKernelGetProcParam(void);
 int sceKernelMprotect(const void *address, size_t size, int protection);
 int sceKernelGetEventFilter(const void *event);
@@ -1289,9 +1290,12 @@ static int g_late; /* hooks whose library was not loaded yet */
 #define DT_PLTRELSZ 2
 #define DT_STRTAB 5
 #define DT_SYMTAB 6
+#define DT_RELA 7
+#define DT_RELASZ 8
 #define DT_STRSZ 10
 #define DT_JMPREL 23
 #define DT_SCE_SYMTABSZ 0x6100003F
+#define R_X86_64_GLOB_DAT 6
 #define R_X86_64_JUMP_SLOT 7
 
 typedef struct {
@@ -1310,6 +1314,25 @@ typedef struct {
 static int read_at(const image *file, uint64_t offset, void *out, size_t size)
 {
     return sceKernelPread(file->fd, out, size, (int64_t)offset) == (long)size;
+}
+
+/* A piece of a table that may be of any size: those of a large game do not fit in memory of ours. */
+typedef struct {
+    uint64_t from;
+    size_t size;
+    uint8_t data[0x8000];
+} window;
+
+static const void *look(const image *file, window *piece, uint64_t offset, size_t size)
+{
+    if (offset < piece->from || offset + size > piece->from + piece->size) {
+        piece->from = offset > sizeof(piece->data) / 2 ? offset - sizeof(piece->data) / 2 : 0;
+        long got = sceKernelPread(file->fd, piece->data, sizeof(piece->data), (int64_t)piece->from);
+        piece->size = got > 0 ? (size_t)got : 0;
+        if (offset + size > piece->from + piece->size)
+            return 0;
+    }
+    return piece->data + (offset - piece->from);
 }
 
 /* Virtual address -> position in the file. 0 = not in the file, or encrypted. */
@@ -1397,29 +1420,40 @@ static int patch(size_t place)
 }
 
 /* Some copies of a game were changed to run on an older system: the short jump through which the game calls a
- * function that system does not have goes to a piece of code that only answers with an error, and no
- * import pointer is ever read. For the functions replaced here, the jump goes back to what the linker wrote.
- * Before it is resolved, the pointer holds the address of the second instruction of its jump. */
-static void straighten(const image *file, uint64_t base, uint64_t slot, const char *name)
+ * function that system does not have goes to a piece of code that only answers with an error, or answers right
+ * there, and no import pointer is ever read. For the functions replaced here, the jump goes back to what the
+ * linker wrote. Before it is resolved, the pointer holds the address of the second instruction of its jump,
+ * which pushes the number of the import: when that is still there, whatever is in front of it was put there by
+ * someone else. */
+static void straighten(const image *file, uint64_t base, uint64_t slot, uint32_t number, const char *name)
 {
-    enum { FIRST = 6, JUMP = 0xE9, PUSH = 0x68 };
+    enum { FIRST = 6, PUSH = 0x68 };
     uint64_t second = 0, code_at, slot_at = file_offset(file, slot);
     union {
-        uint8_t bytes[8];
+        uint8_t bytes[16];
         uint64_t whole;
     } code;
+    uint32_t pushed = 0;
     if (!slot_at || !read_at(file, slot_at, &second, 8) || second < FIRST || (second - FIRST) & 15)
         return;
     uint64_t jump = second - FIRST;
     code_at = file_offset(file, jump);
     int64_t distance = (int64_t)(slot - second);
-    if (!code_at || !read_at(file, code_at, &code, 8) || code.bytes[0] != JUMP || code.bytes[FIRST] != PUSH ||
+    if (!code_at || !read_at(file, code_at, &code, sizeof(code)) || code.bytes[FIRST] != PUSH ||
         distance != (int32_t)distance)
         return;
-    code.bytes[0] = 0xFF;
-    code.bytes[1] = 0x25;
-    for (int i = 0; i < 4; i++)
-        code.bytes[2 + i] = (uint8_t)((uint64_t)distance >> 8 * i);
+    uint8_t right[FIRST] = {0xFF, 0x25};
+    int same = 1;
+    for (int i = 0; i < 4; i++) {
+        right[2 + i] = (uint8_t)((uint64_t)distance >> 8 * i);
+        pushed |= (uint32_t)code.bytes[FIRST + 1 + i] << 8 * i;
+    }
+    for (int i = 0; i < FIRST; i++) {
+        same &= code.bytes[i] == right[i];
+        code.bytes[i] = right[i];
+    }
+    if (same || pushed != number)
+        return;
     void *page = (void *)((base + jump) & ~(PAGE - 1));
     int result = sceKernelMprotect(page, PAGE, 7);
     if (!result) {
@@ -1432,13 +1466,13 @@ static void straighten(const image *file, uint64_t base, uint64_t slot, const ch
 /* base = 0: the executable, whose address comes from its own header. */
 static int install(const image *file, const char *path, uint64_t base)
 {
-    static char strings[0x40000];
-    static uint8_t symbols[0x40000];
+    static window strings, symbols;
     static struct { uint64_t tag, value; } dynamic[1024];
-    static struct { uint64_t offset, info, addend; } relocs[256];
+    static struct { uint64_t offset, info, addend; } relocs[1024];
     uint64_t tags[24] = {0}, symbol_size = 0, text_end = 0;
 
     vr_zero(dynamic, sizeof(dynamic));
+    strings.size = symbols.size = 0; /* of another file */
 
     for (int i = 0; i < file->phdr_count; i++) {
         const elf_phdr *ph = &file->phdrs[i];
@@ -1463,30 +1497,42 @@ static int install(const image *file, const char *path, uint64_t base)
     uint64_t strings_at = file_offset(file, tags[DT_STRTAB]);
     uint64_t symbols_at = file_offset(file, tags[DT_SYMTAB]);
     uint64_t relocs_at = file_offset(file, tags[DT_JMPREL]);
-    if (!base || !symbol_size || !strings_at || !symbols_at || !relocs_at || tags[DT_STRSZ] > sizeof(strings) ||
-        symbol_size > sizeof(symbols) || !read_at(file, strings_at, strings, tags[DT_STRSZ]) ||
-        !read_at(file, symbols_at, symbols, symbol_size)) {
+    if (!base || !symbol_size || !strings_at || !symbols_at || !relocs_at) {
         vr_log("hooks: unreadable tables base=%X str=%X sym=%X rel=%X\n", base, strings_at,
                symbols_at, relocs_at);
         return 0;
     }
 
-    int found = 0, patched = 0;
-    for (uint64_t done = 0; done < tags[DT_PLTRELSZ];) {
-        uint64_t left = tags[DT_PLTRELSZ] - done;
+    /* First what the game calls through a jump, then the addresses it keeps by themselves. */
+    int found = 0, patched = 0, jumps = 1;
+    uint64_t total = tags[DT_PLTRELSZ];
+    for (uint64_t done = 0;;) {
+        if (done >= total) {
+            relocs_at = jumps && tags[DT_RELASZ] ? file_offset(file, tags[DT_RELA]) : 0;
+            if (!relocs_at)
+                break;
+            jumps = 0;
+            done = 0;
+            total = tags[DT_RELASZ];
+        }
+        uint64_t left = total - done;
         size_t size = left < sizeof(relocs) ? left : sizeof(relocs);
         if (!read_at(file, relocs_at + done, relocs, size))
             break;
         done += size;
         for (size_t r = 0; r < size / sizeof(relocs[0]); r++) {
             uint64_t symbol = (relocs[r].info >> 32) * 24;
-            if ((uint32_t)relocs[r].info != R_X86_64_JUMP_SLOT || symbol + 24 > symbol_size)
+            if ((uint32_t)relocs[r].info != (jumps ? R_X86_64_JUMP_SLOT : R_X86_64_GLOB_DAT) ||
+                symbol + 24 > symbol_size)
                 continue;
-            uint32_t name = *(uint32_t *)(symbols + symbol);
-            if (name + 12ull > tags[DT_STRSZ])
+            const uint32_t *name = look(file, &symbols, symbols_at + symbol, 24);
+            if (!name || *name + 12ull > tags[DT_STRSZ])
+                continue;
+            const char *nid = look(file, &strings, strings_at + *name, 12);
+            if (!nid)
                 continue;
             for (size_t h = 0; h < HOOKS; h++)
-                if (same_nid(strings + name, g_table[h].nid) &&
+                if (same_nid(nid, g_table[h].nid) &&
                     (!g_table[h].optional || vr_link_active())) {
                     if (g_slot_count == sizeof(g_slots) / sizeof(*g_slots))
                         break;
@@ -1496,8 +1542,9 @@ static int install(const image *file, const char *path, uint64_t base)
                     g_slots[g_slot_count].text_end = text_end;
                     g_slots[g_slot_count].hook = h;
                     patched += patch(g_slot_count++);
-                    if (g_table[h].hook)
-                        straighten(file, base, relocs[r].offset, g_table[h].name);
+                    if (g_table[h].hook && jumps)
+                        straighten(file, base, relocs[r].offset,
+                                   (uint32_t)((done - size) / sizeof(relocs[0]) + r), g_table[h].name);
                 }
         }
     }
@@ -1550,7 +1597,49 @@ typedef struct {
 } module_info;
 _Static_assert(sizeof(module_info) == 0x160, "module_info");
 
-/* The system only gives the name of the module, so look in the folders where engines keep them. */
+/* Looks for a file in a folder and those inside it, nearest first. Games have many thousands of files: it stops
+ * after LOOKED entries in the whole run. Returns 1 with the whole path. */
+#define FOLDERS 96
+#define PATH 192
+#define LOOKED 8000
+static int find_file(const char *root, const char *name, char *path)
+{
+    enum { NUMBER = 4, KIND = 6, NAME = 8, FOLDER = 4, REGULAR = 8 }; /* of an entry: number, size, kind, length, name */
+    static char folders[FOLDERS][PATH], data[8192] __attribute__((aligned(8)));
+    static int looked;
+    int count = 1, found = 0;
+    vr_text(folders[0], PATH, "%s", root);
+    for (int f = 0; f < count && !found && looked < LOOKED; f++) {
+        int fd = sceKernelOpen(folders[f], 0, 0), size;
+        if (fd < 0)
+            continue;
+        while (!found && looked < LOOKED && (size = sceKernelGetdents(fd, data, sizeof(data))) > 0) {
+            for (int at = 0, length; at + NAME < size && !found; at += length) {
+                const char *entry = data + at, *here = entry + NAME;
+                length = *(const uint16_t *)(entry + NUMBER);
+                if (length <= NAME || at + length > size)
+                    break;
+                looked++;
+                if (here[0] == '.')
+                    continue;
+                size_t same = 0;
+                while (name[same] && here[same] == name[same])
+                    same++;
+                if (!name[same] && !here[same] && entry[KIND] != FOLDER) {
+                    vr_text(path, PATH, "%s%s", folders[f], here);
+                    found = 1;
+                } else if (entry[KIND] != REGULAR && count < FOLDERS) {
+                    vr_text(folders[count++], PATH, "%s%s/", folders[f], here);
+                }
+            }
+        }
+        sceKernelClose(fd);
+    }
+    return found;
+}
+
+/* The system only gives the name of the module, so look in the folders where engines keep them, and then in
+ * all the others. */
 static void install_plugins(void)
 {
     static const char *const folders[] = {"/app0/Media/Plugins/", "/app0/Media/Modules/",
@@ -1591,8 +1680,12 @@ static void install_plugins(void)
             for (size_t c = 0; c <= length; c++)
                 path[at++] = info.name[c];
             if (install_file(path, info.segments[0].address))
-                break;
+                goto next;
         }
+        char path[PATH];
+        if (!find_file("/app0/", info.name, path) || !install_file(path, info.segments[0].address))
+            vr_log("hooks: no file for the module %s\n", info.name);
+    next:;
     }
 }
 
