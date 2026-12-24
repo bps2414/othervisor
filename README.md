@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/readme/banner.svg" width="100%" alt="Othervisor: the sun sets into the gap of a visor and becomes the logo"></p>
 
-<h3 align="center">Play PS VR2 games with the headset you already have.</h3>
+<h1 align="center">Play PS VR2 (PSVR2) games with the headset you already have.</h1>
 
 <p align="center">
 <a href="https://bps2414.github.io/othervisor/"><b>Website</b></a> ·
@@ -18,8 +18,9 @@
 <img src="https://img.shields.io/badge/status-experimental-ffcf7a?labelColor=0b1a20" alt="Experimental">
 </p>
 
-Othervisor runs on a PS5 that can already run homebrew. The game believes a PS VR2 is connected; its picture goes over
-your network to the headset, and your head, hands and buttons go back to the game. No PS VR2 and no PC in between.
+Othervisor runs on a PS5 that can already run homebrew and streams PlayStation VR2 (PS VR2 / PSVR2) games wirelessly to
+another VR headset (Meta Quest 2 first). The game believes a PS VR2 is connected; both eyes go over your local network in
+6DoF VR, and your head, hands and buttons go back to the game. No PS VR2 and no PC in between.
 
 A PS VR2 is expensive or hard to find in many places, and plenty of people already own another headset. The games are on
 the console you have; this connects the two.
@@ -83,6 +84,21 @@ The details are in [the architecture](docs/ARCHITECTURE.md).
 - A web page on the console and a panel inside the headset, with a connection test that picks the best picture.
 - Updates the console and the headset over the network, when you ask.
 - English, Português (Brasil) and Español.
+
+## Latency
+
+Preliminary numbers measured on one PS5 and one Meta Quest 2 over 5 GHz Wi-Fi (still being measured on more setups and
+versions; these describe that setup, not a promise):
+
+| Setup | Measured result |
+|---|---|
+| 2560×1440 at 60 fps, 30 Mbit/s (Recommended) | **64–72 ms** game to display (Resident Evil Village: ~71 ms at 59 fps) |
+| 2560×1440 at 120 Hz, 10-bit (Beat Saber, first screen) | **~61 ms**, 103–119 fps |
+| 3840×2160 (4K) at 60 fps, 10-bit, 60 Mbit/s | **85–88 ms** (75–79 ms in 8-bit with 32 MB extra) |
+| PS5 side alone (wired to PC, 1440p60 H.265) | **0.9 ms** GPU conversion, **4.5–6 ms** encoding, **22–23 ms** to the PC |
+
+The headset app redraws each picture for your latest head pose, which hides most delay when looking around; hands and
+game events still carry the full pipeline delay. Full tables are in [architecture measurements](docs/ARCHITECTURE.md#measurements).
 
 ## Get started
 
@@ -205,6 +221,26 @@ It is homebrew on a modified console: no promise can be made. See [security](SEC
 
 Not to play: everything stays on your network. The PS5 asks GitHub now and then whether there is a new version, and
 downloads it only when you say so.
+
+</details>
+
+<details>
+<summary><b>What about Meta Quest 3, 3S or Pro?</b></summary>
+<br>
+
+Nobody has tested them yet. The headset app uses OpenXR and declares support for Quest 2, 3, 3S and Pro, so they may
+work (controller models may look wrong). Only Meta Quest 2 has been tested so far; [reports](https://github.com/bps2414/othervisor/issues/new?template=report.md)
+are welcome.
+
+</details>
+
+<details>
+<summary><b>How is it different from PS Remote Play or Chiaki?</b></summary>
+<br>
+
+Remote Play and Chiaki stream only the flat 2D TV screen. Othervisor replaces the PS VR2 (PSVR2) libraries in memory so
+PS5 VR games run in stereoscopic 6DoF VR, encodes both eyes on the console in H.264 or H.265, and sends head, hand and
+Sense controller inputs back over your network with no PC.
 
 </details>
 

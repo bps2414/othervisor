@@ -1,6 +1,6 @@
 <p align="center"><img src="brand/readme/banner.svg" width="100%" alt="Othervisor: o sol se põe no vão de um visor e vira a logo"></p>
 
-<h3 align="center">Jogue jogos de PS VR2 com o headset que você já tem.</h3>
+<h1 align="center">Jogue jogos de PS VR2 (PSVR2) com o headset que você já tem.</h1>
 
 <p align="center">
 <a href="https://bps2414.github.io/othervisor/pt-BR/"><b>Site</b></a> ·
@@ -18,8 +18,9 @@
 <img src="https://img.shields.io/badge/estado-experimental-ffcf7a?labelColor=0b1a20" alt="Experimental">
 </p>
 
-O Othervisor roda num PS5 que já roda homebrew. O jogo acredita que há um PS VR2 conectado; a imagem dele vai pela sua
-rede até o headset, e a sua cabeça, mãos e botões voltam para o jogo. Sem PS VR2 e sem PC no meio.
+O Othervisor roda num PS5 que já roda homebrew e transmite jogos de PlayStation VR2 (PS VR2 / PSVR2) sem fio para outro
+headset de VR (Meta Quest 2 primeiro). O jogo acredita que há um PS VR2 conectado; os dois olhos vão pela sua rede local
+em VR 6DoF, e a sua cabeça, mãos e botões voltam para o jogo. Sem PS VR2 e sem PC no meio.
 
 Um PS VR2 é caro ou difícil de achar em muitos lugares, e muita gente já tem outro headset. Os jogos estão no console que
 você tem; isto liga os dois.
@@ -84,6 +85,22 @@ Os detalhes estão na [arquitetura](docs/ARCHITECTURE.md) (em inglês).
 - Uma página no console e um painel dentro do headset, com um teste de conexão que escolhe a melhor imagem.
 - Atualiza o console e o headset pela rede, quando você pede.
 - English, Português (Brasil) e Español.
+
+## Latência
+
+Números preliminares medidos em um PS5 e um Meta Quest 2 no Wi-Fi de 5 GHz (ainda sendo medido em mais cenários e
+versões; descrevem aquele ambiente, não uma garantia):
+
+| Cenário | Resultado medido |
+|---|---|
+| 2560×1440 a 60 fps, 30 Mbit/s (Recomendado) | **64–72 ms** do jogo até a tela (Resident Evil Village: ~71 ms a 59 fps) |
+| 2560×1440 a 120 Hz, 10 bits (Beat Saber, tela inicial) | **~61 ms**, 103–119 fps |
+| 3840×2160 (4K) a 60 fps, 10 bits, 60 Mbit/s | **85–88 ms** (75–79 ms em 8 bits com 32 MB extras) |
+| Só o lado do PS5 (cabo até PC, 1440p60 H.265) | **0,9 ms** conversão GPU, **4,5–6 ms** codificação, **22–23 ms** até o PC |
+
+O app do headset redesenha cada imagem para a posição atual da cabeça, o que esconde quase todo o atraso ao olhar em
+volta; as mãos e os acontecimentos do jogo ainda carregam o atraso completo. As tabelas completas estão nas
+[medições da arquitetura](docs/ARCHITECTURE.md#measurements) (em inglês).
 
 ## Começar
 
@@ -207,6 +224,26 @@ remove.
 
 Para jogar, não: tudo fica na sua rede. O PS5 pergunta ao GitHub de vez em quando se há versão nova, e só baixa quando
 você manda.
+
+</details>
+
+<details>
+<summary><b>Funciona no Meta Quest 3, 3S ou Pro?</b></summary>
+<br>
+
+Ninguém testou ainda. O app do headset usa OpenXR e declara suporte para Quest 2, 3, 3S e Pro, então eles podem
+funcionar (o desenho dos controles pode sair errado). Só o Meta Quest 2 foi testado até agora;
+[relatos](https://github.com/bps2414/othervisor/issues/new?template=report.md) ajudam muito.
+
+</details>
+
+<details>
+<summary><b>Qual a diferença para o PS Remote Play ou Chiaki?</b></summary>
+<br>
+
+Remote Play e Chiaki transmitem apenas a tela plana 2D da TV. O Othervisor substitui as bibliotecas do PS VR2 (PSVR2)
+em memória para que jogos de VR do PS5 rodem em VR estereoscópico real com 6DoF, codifica os dois olhos no próprio
+console em H.264 ou H.265 e devolve cabeça, mãos e controles Sense pela rede, sem PC.
 
 </details>
 

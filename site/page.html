@@ -9,17 +9,26 @@
 <link rel="canonical" href="{{address}}">
 {{alternates}}
 <meta property="og:type" content="website">
-<meta property="og:title" content="{{site.title}}">
+<meta property="og:site_name" content="Othervisor">
+<meta property="og:locale" content="{{og_locale}}">
+{{og_alternates}}<meta property="og:title" content="{{site.title}}">
 <meta property="og:description" content="{{site.description}}">
 <meta property="og:url" content="{{address}}">
 <meta property="og:image" content="{{root}}share.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{{site.share_alt}}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{site.title}}">
+<meta name="twitter:description" content="{{site.description}}">
+<meta name="twitter:image" content="{{root}}share.jpg">
+<meta name="twitter:image:alt" content="{{site.share_alt}}">
+<link rel="alternate" type="text/plain" href="{{root}}llms.txt" title="Othervisor summary for LLMs">
 <link rel="icon" href="{{home}}logo.svg" type="image/svg+xml">
 <link rel="preload" href="{{home}}Onest.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{home}}site.css">
 <script src="{{home}}site.js" defer></script>
+<script type="application/ld+json">{{ld_json}}</script>
 </head>
 <body>
 <a class="skip" href="#main">{{site.skip}}</a>
@@ -232,13 +241,15 @@
   </div>
 </section>
 
-<section class="questions wide">
+<section class="questions wide" id="questions">
   <h2>{{site.questions.title}}</h2>
   <dl>
+    <div><dt>{{site.questions.delay}}</dt><dd>{{site.questions.delay_text}}</dd></div>
+    <div><dt>{{site.questions.quest3}}</dt><dd>{{site.questions.quest3_text}}</dd></div>
+    <div><dt>{{site.questions.remoteplay}}</dt><dd>{{site.questions.remoteplay_text}}</dd></div>
     <div><dt>{{site.questions.safe}}</dt><dd>{{site.questions.safe_text}}</dd></div>
     <div><dt>{{site.questions.files}}</dt><dd>{{site.questions.files_text}}</dd></div>
     <div><dt>{{site.questions.internet}}</dt><dd>{{site.questions.internet_text}}</dd></div>
-    <div><dt>{{site.questions.delay}}</dt><dd>{{site.questions.delay_text}}</dd></div>
   </dl>
 </section>
 
