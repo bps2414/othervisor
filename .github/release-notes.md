@@ -1,19 +1,18 @@
 **Experimental.** Tried on one PS5 (firmware 13.60) and a Quest 2, with three games.
 
-### New in 0.3.4
+### New in 0.3.5
 
 Update the PS5 first, then the headset app.
 
-- **Subtitles, tutorials and notices.** Games may draw them apart from the picture, and they never reached the headset:
-  Horizon Call of the Mountain seemed stuck while it waited for a button.
-- **No more leaving the game while it loads.** When it stops for some seconds the last picture stays, with a line saying that
-  it is loading.
-- **Numbers over the game**, off until turned on in the new Numbers tab of the panel, and a **Mark** button for when
-  something odd happens: the logs keep the last 30 seconds of numbers and a photo of the game.
+- **Light in place of the black while a game loads.** The first time a game goes into VR, a stream of dust of light opens
+  around you and forms the sun of Othervisor, with a soft sound, until the game has a picture. Loads in the middle of a game
+  get only a few calm grains, without sound. It never holds the game back, and **While loading**, in the Picture tab of the
+  panel, leaves it without sound or all black.
+- **The PS5 is found at once** by the installer, and `othervisor.py remember` keeps your devices.
 
-**What was tried.** On one PS5, with a simulated headset: a notice of Horizon that did not show before, its loading without
-drops, and Resident Evil Village and Beat Saber opening as they did. The numbers were not seen inside a headset yet. Longer
-sessions, other firmware, headsets and games are unknown: reports help.
+**What was tried.** Only on a PC: the headset app in a window, with a simulated PS5. This version was not run on a PS5 or
+inside a headset before it was published, and the program of the PS5 was built in a new way. If something goes wrong, 0.3.4
+is still in the releases: reports help.
 
 Right after the update, close and open the game. All the changes are in the
 [changelog](https://github.com/bps2414/othervisor/blob/main/CHANGELOG.md).

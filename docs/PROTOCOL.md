@@ -58,6 +58,6 @@ point of the sent picture, the point of the eye image (center focus).
 
 The codec is 1 for H.264, 2 for H.265 and 3 for H.265 with 10 bits. `VIEW` and `PACE` came in 0.3.0: older versions
 ignore them, and one that never hears them works as before. So does `STALL`, from 0.3.1, and `MARK`, from 0.3.4.
-`FIND` came after 0.3.4. An older service says nothing, and has to be given by its address.
+`FIND` came in 0.3.5. An older service says nothing, and has to be given by its address.
 
 The stream is neither authenticated beyond the allowed list nor encrypted: see [SECURITY.md](../SECURITY.md).

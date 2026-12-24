@@ -75,7 +75,7 @@ the page, under Advanced.
 uv run --no-project python othervisor.py status --host PS5_ADDRESS
 ```
 
-After 0.3.4, `othervisor.py remember` keeps your PS5 and your headset, and then no command needs `--host`.
+From 0.3.5 on, `othervisor.py remember` keeps your PS5 and your headset, and then no command needs `--host`.
 `othervisor.py find` shows the ones around.
 
 ## Update

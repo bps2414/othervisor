@@ -5,9 +5,9 @@
 What changed for who plays, newest first. It starts at 0.3.2; earlier versions are described in their
 [releases](https://github.com/bps2414/othervisor/releases).
 
-## Next
+## 0.3.5 (2026-12-23)
 
-Only the headset app changes.
+Update the PS5 first, then the headset app.
 
 ### Added
 
@@ -15,6 +15,8 @@ Only the headset app changes.
   you and forms the sun of Othervisor, with a soft sound, until the game has a picture. Loads in the middle of a game get only a
   few calm grains, and no sound. It never holds the game back, and the Picture tab of the panel has **While loading** to leave it
   without sound or all black.
+- The PS5 answers a computer of the same network that looks for it, so the installer finds it at once. On the command line,
+  `remember` keeps your PS5 and your headset, and `--host` is no longer needed.
 
 ## 0.3.4 (2026-12-23)
 
