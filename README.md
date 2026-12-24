@@ -3,6 +3,7 @@
 <h3 align="center">Play PS VR2 games with the headset you already have.</h3>
 
 <p align="center">
+<a href="https://bps2414.github.io/othervisor/"><b>Website</b></a> ·
 <a href="https://github.com/bps2414/othervisor-releases/releases"><b>Download</b></a> ·
 <a href="#get-started"><b>Install</b></a> ·
 <a href="docs/GAMES.md"><b>Games</b></a> ·
@@ -29,8 +30,8 @@ the console you have; this connects the two.
 
 <table>
 <tr>
-<td width="50%"><img src="brand/readme/waiting.png" alt="Inside the headset: an evening sky and a card that says Looking for the PS5"></td>
-<td width="50%"><img src="brand/readme/settings.png" alt="The settings page of the console: all set, Quest 2 is on the network"></td>
+<td width="50%"><img src="brand/readme/waiting.webp" alt="Inside the headset: an evening sky and a card that says Looking for the PS5"></td>
+<td width="50%"><img src="brand/readme/settings.webp" alt="The settings page of the console: all set, Quest 2 is on the network"></td>
 </tr>
 <tr>
 <td align="center">In the headset, while it finds the PS5</td>

@@ -35,7 +35,7 @@ TEXTS = ("Install-Windows.bat", "othervisor.py", "installer/devices.py", "instal
          "docs/TROUBLESHOOTING.md", "docs/TROUBLESHOOTING.pt-BR.md", "docs/SETTINGS.md", "docs/SETTINGS.pt-BR.md",
          "docs/GAMES.md", "docs/GAMES.pt-BR.md", "brand/logo.svg", "brand/Onest-OFL.txt",
          "brand/readme/banner.svg", "brand/readme/how-it-works.svg", "brand/readme/how-it-works.pt-BR.svg",
-         "brand/readme/waiting.png", "brand/readme/settings.png",
+         "brand/readme/waiting.webp", "brand/readme/settings.webp",
          "licenses/Apache-2.0.txt", "licenses/LLVM-exception.txt")
 
 

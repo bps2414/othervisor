@@ -69,7 +69,7 @@ def tls_objects(compiler, flags, kind):
 
 def page():
     html = (HERE / "page.html").read_text(encoding="utf-8")
-    texts = {code: {k: v for k, v in table.items() if not k.startswith(("app.", "setup.", "bench.", "readme."))}
+    texts = {code: {k: v for k, v in table.items() if not k.startswith(("app.", "setup.", "bench.", "readme.", "site."))}
              for code, table in languages().items()}
     font = base64.b64encode((ROOT / "brand/Onest.woff2").read_bytes()).decode()
     data = json.dumps(texts, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")

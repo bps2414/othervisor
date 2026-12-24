@@ -15,16 +15,11 @@ from fontTools.pens.transformPen import TransformPen
 from fontTools.ttLib import TTFont
 from fontTools.varLib.instancer import instantiateVariableFont
 
-from brand import COLORS, ROOT, SUN, VISOR, languages
+from brand import COLORS, DAY, DUSK, ROOT, SUN, VISOR, WATER, languages
 
 OUT = ROOT / "brand/readme"
 LANGUAGES = ("en", "pt-BR")  # those with a README
 HEX = {name: f"#{value:06x}" for name, value in COLORS.items()}
-
-# The sea of the waiting room (quest/src/lobby.cpp), from the top of the sky to the horizon.
-DUSK = ((0, "#0b1a24"), (0.3, "#1b3342"), (0.55, "#4d4a5a"), (0.78, "#a5665e"), (0.93, "#df8560"), (1, "#f2a06c"))
-DAY = ((0, "#2f5a6b"), (0.35, "#6f7f86"), (0.65, "#d79a78"), (0.88, "#ffb983"), (1, "#ffd3a0"))
-WATER = ((0, "#a8644f"), (0.07, "#6b4c4c"), (0.3, "#2a3a44"), (1, "#0a1a21"))
 
 
 class Letters:

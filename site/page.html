@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{site.title}}</title>
+<meta name="description" content="{{site.description}}">
+<meta name="theme-color" content="{{night}}">
+<link rel="canonical" href="{{address}}">
+{{alternates}}
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{site.title}}">
+<meta property="og:description" content="{{site.description}}">
+<meta property="og:url" content="{{address}}">
+<meta property="og:image" content="{{root}}share.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="{{home}}logo.svg" type="image/svg+xml">
+<link rel="preload" href="{{home}}Onest.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{home}}site.css">
+<script src="{{home}}site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">{{site.skip}}</a>
+
+<header class="top wide">
+  <a class="brand" href="#main">{{logo}}Othervisor</a>
+  <nav class="links">
+    <a class="far" href="#how">{{site.nav.how}}</a>
+    <a class="far" href="#games">{{site.nav.games}}</a>
+    <a href="#install">{{site.nav.install}}</a>
+    <a href="{{code}}">GitHub</a>
+  </nav>
+  <nav class="languages" aria-label="{{site.nav.language}}">{{languages}}</nav>
+</header>
+
+<main id="main">
+
+<section class="opening">
+  <canvas id="sea" aria-hidden="true"></canvas>
+  <div class="sky">
+    <svg class="stars" viewBox="0 0 1600 420" preserveAspectRatio="xMidYMin slice" aria-hidden="true">{{stars}}</svg>
+    <div class="wide">
+      <h1>{{site.hero.title}}</h1>
+      <svg class="sunset" id="sunset" viewBox="-300 -230 600 430" aria-hidden="true">
+        <defs>
+          <linearGradient id="disc" x1="0" y1="0" x2="0" y2="1"><stop stop-color="{{sun_top}}"/><stop offset="1" stop-color="{{sun_bottom}}"/></linearGradient>
+          <radialGradient id="glow"><stop stop-color="#ffbe8a" stop-opacity=".75"/><stop offset=".45" stop-color="#ffbe8a" stop-opacity=".25"/><stop offset="1" stop-color="#ffbe8a" stop-opacity="0"/></radialGradient>
+          <clipPath id="above"><rect x="-900" y="-900" width="1800" height="900"/></clipPath>
+          <clipPath id="body"><path d="{{visor}}"/></clipPath>
+          <clipPath id="pane"><path d="{{glass}}"/></clipPath>
+          <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#d3dde0"/><stop offset=".12" stop-color="#a9b8bf"/><stop offset=".6" stop-color="#76858f"/><stop offset="1" stop-color="#8f6a62"/></linearGradient>
+          <linearGradient id="pane-fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#0d222c"/><stop offset=".5" stop-color="#0a1920"/><stop offset=".8" stop-color="#1d2029"/><stop offset="1" stop-color="#4d3236"/></linearGradient>
+          <radialGradient id="warm" gradientUnits="userSpaceOnUse" cx="32" cy="48.500" r="23"><stop offset=".53" stop-color="#ffb27c"/><stop offset=".6" stop-color="#ff9562" stop-opacity=".5"/><stop offset=".78" stop-color="#f1784a" stop-opacity=".15"/><stop offset="1" stop-color="#f1784a" stop-opacity="0"/></radialGradient>
+          <radialGradient id="cool" gradientUnits="userSpaceOnUse" cx="21" cy="15" r="25" gradientTransform="matrix(1.35 0 0 .62 -7.350 5.700)"><stop stop-color="#a9cedb" stop-opacity=".5"/><stop offset=".55" stop-color="#7fa9b8" stop-opacity=".16"/><stop offset="1" stop-color="#7fa9b8" stop-opacity="0"/></radialGradient>
+          <linearGradient id="arm" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#5d7078"/><stop offset=".45" stop-color="#26363e"/><stop offset="1" stop-color="#6b4540"/></linearGradient>
+          <linearGradient id="nose" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#5b3a36"/><stop offset="1" stop-color="#d9825a"/></linearGradient>
+          <linearGradient id="top" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f4fbfc"/><stop offset=".2" stop-color="#f4fbfc" stop-opacity="0"/></linearGradient>
+          <linearGradient id="under" x1="0" y1="0" x2="0" y2="1"><stop offset=".55" stop-color="#ffb184" stop-opacity="0"/><stop offset="1" stop-color="#ffc198"/></linearGradient>
+          <filter id="soft" x="-20%" y="-30%" width="140%" height="160%"><feGaussianBlur stdDeviation=".8"/></filter>
+          <filter id="hair" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation=".16"/></filter>
+        </defs>
+        <g class="sun" clip-path="url(#above)"><circle cy="-30" r="330" fill="url(#glow)"/><circle cy="-30" r="45" fill="url(#disc)"/></g>
+        <g class="visor" transform="matrix(6 0 0 6 -192 -321)">
+          <path d="M11 22.600C8.300 23.200 6.700 24.600 6.500 26.700L6.200 31.800C6.200 34.700 7.900 36.600 11 37.600z" fill="url(#arm)"/>
+          <path d="M53 22.600C55.700 23.200 57.300 24.600 57.500 26.700L57.800 31.800C57.800 34.700 56.100 36.600 53 37.600z" fill="url(#arm)"/>
+          <path d="M20.200 45A12.500 12.500 0 0 1 43.800 45H42.300A11.100 11.100 0 0 0 21.700 45z" fill="url(#nose)"/>
+          <path d="{{visor}}" fill="url(#shell)"/>
+          <g clip-path="url(#body)">
+            <path d="{{visor}}" fill="none" stroke="#1c2d36" stroke-opacity=".55" stroke-width="2.400" filter="url(#soft)"/>
+            <path d="{{visor}}" fill="url(#warm)" opacity=".85"/>
+            <path d="{{visor}}" fill="none" stroke="url(#top)" stroke-width=".7" filter="url(#hair)"/>
+            <path d="{{visor}}" fill="none" stroke="url(#under)" stroke-width=".8" filter="url(#hair)"/>
+          </g>
+          <path d="{{glass}}" fill="url(#pane-fill)" stroke="url(#pane-fill)" stroke-width="1.200" stroke-linejoin="round"/>
+          <g clip-path="url(#pane)">
+            <path d="{{glass}}" fill="url(#cool)"/>
+            <g fill="#dcecf0"><circle cx="19.3" cy="28.4" r="0.10" opacity="0.5"/><circle cx="21.2" cy="29.2" r="0.11" opacity="0.6"/><circle cx="32.2" cy="24.5" r="0.05" opacity="0.5"/><circle cx="35.2" cy="23.1" r="0.11" opacity="0.4"/><circle cx="21.8" cy="22.9" r="0.13" opacity="0.7"/><circle cx="46.3" cy="27.7" r="0.05" opacity="0.5"/><circle cx="31.9" cy="23.5" r="0.13" opacity="0.5"/><circle cx="18.9" cy="29.4" r="0.06" opacity="0.8"/><circle cx="30.2" cy="27.2" r="0.08" opacity="0.5"/><circle cx="20.1" cy="22.8" r="0.12" opacity="0.4"/><circle cx="42.6" cy="24.3" r="0.13" opacity="0.7"/><circle cx="41.7" cy="29.0" r="0.10" opacity="0.7"/><circle cx="17.7" cy="26.5" r="0.12" opacity="0.4"/><circle cx="48.1" cy="30.0" r="0.08" opacity="0.5"/><circle cx="30.2" cy="25.8" r="0.13" opacity="0.5"/><circle cx="14.0" cy="23.3" r="0.11" opacity="0.8"/><circle cx="31.8" cy="26.7" r="0.09" opacity="0.7"/><circle cx="21.4" cy="27.7" r="0.09" opacity="0.6"/><circle cx="19.9" cy="23.9" r="0.08" opacity="0.8"/><circle cx="26.2" cy="27.6" r="0.07" opacity="0.4"/><circle cx="15.5" cy="29.4" r="0.11" opacity="0.5"/><circle cx="39.0" cy="28.2" r="0.12" opacity="0.8"/></g>
+            <g fill="#e58a6b" filter="url(#soft)"><ellipse cx="18" cy="34.400" rx="7.500" ry=".55" opacity=".34"/><ellipse cx="14" cy="36.800" rx="5" ry=".5" opacity=".42"/><ellipse cx="46.500" cy="33" rx="6" ry=".5" opacity=".3"/><ellipse cx="50" cy="35.800" rx="6.500" ry=".6" opacity=".42"/><ellipse cx="42" cy="30.200" rx="4.500" ry=".35" opacity=".18"/></g>
+            <path d="{{glass}}" fill="url(#warm)" opacity=".62"/>
+            <path d="M8 39.500Q32 35 56 39.500V46H8z" fill="#ff9d6b" opacity=".2" filter="url(#soft)"/>
+          </g>
+        </g>
+      </svg>
+    </div>
+  </div>
+  <div class="water">
+    <div class="wide">
+      <p class="lead">{{site.hero.text}}</p>
+      <p class="actions"><a class="button" href="{{download}}">{{site.hero.get}}</a><a class="button quiet" href="#games">{{site.hero.works}}</a></p>
+      <p class="state">{{site.hero.state}}</p>
+      <button type="button" id="pause" aria-pressed="false" aria-label="{{site.hero.pause}}" title="{{site.hero.pause}}" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path class="on" d="M6 4h3v12H6zM11 4h3v12h-3z"/><path class="off" d="M6 3.500 16 10 6 16.500z"/></svg></button>
+    </div>
+  </div>
+</section>
+
+<section class="how wide" id="how">
+  <div class="words">
+    <h2>{{site.how.title}}</h2>
+    <p>{{site.how.text}}</p>
+  </div>
+  <div class="eyes">
+    <canvas id="eyes" role="img" aria-label="{{site.how.view}}"></canvas>
+    <p class="names"><span>{{site.how.left}}</span><span>{{site.how.right}}</span></p>
+  </div>
+  <div class="turns">
+    <label>{{site.how.turn}}<input type="range" id="turn" min="-60" max="60" value="0"></label>
+    <label>{{site.how.tilt}}<input type="range" id="tilt" min="-30" max="30" value="0"></label>
+    <button type="button" class="text" id="ahead">{{site.how.reset}}</button>
+  </div>
+  <div class="wire" id="wire">
+    <strong>PS5</strong>
+    <div class="lanes">
+      <p class="lane out"><span>{{site.how.out}}</span><i></i></p>
+      <p class="lane back"><span>{{site.how.back}}</span><i></i></p>
+    </div>
+    <strong>{{site.how.headset}}</strong>
+  </div>
+  <p class="aside">{{site.how.note}} <a href="{{code}}/blob/main/docs/ARCHITECTURE.md">{{site.how.more}}</a></p>
+</section>
+
+<section class="games" id="games">
+  <div class="wide">
+    <h2>{{site.games.title}}</h2>
+    <ul>
+      <li>
+        <h3 lang="en">Resident Evil Village</h3>
+        <dl><dt>{{site.games.played}}</dt><dd>{{site.games.village}}</dd><dt>{{site.games.wrong}}</dt><dd>{{site.games.village_wrong}}</dd></dl>
+      </li>
+      <li>
+        <h3 lang="en">Horizon Call of the Mountain</h3>
+        <dl><dt>{{site.games.played}}</dt><dd>{{site.games.horizon}}</dd><dt>{{site.games.wrong}}</dt><dd>{{site.games.horizon_wrong}}</dd></dl>
+      </li>
+      <li>
+        <h3 lang="en">Beat Saber</h3>
+        <dl><dt>{{site.games.played}}</dt><dd>{{site.games.beat}}</dd><dt>{{site.games.wrong}}</dt><dd>{{site.games.beat_wrong}}</dd></dl>
+      </li>
+    </ul>
+    <p class="other">{{site.games.other}} <a href="{{guide.games}}">{{site.games.more}}</a></p>
+  </div>
+</section>
+
+<section class="headset">
+  <img src="{{home}}waiting.webp" width="1160" height="870" loading="lazy" alt="{{site.headset.alt}}">
+  <div class="words">
+    <h2>{{site.headset.title}}</h2>
+    <p>{{site.headset.text}}</p>
+    <p>{{site.headset.panel}}</p>
+  </div>
+</section>
+
+<section class="settings wide">
+  <div class="words">
+    <h2>{{site.settings.title}}</h2>
+    <p>{{site.settings.text}}</p>
+    <p class="soft">{{site.settings.password}}</p>
+  </div>
+  <img src="{{home}}settings.webp" width="1968" height="1476" loading="lazy" alt="{{site.settings.alt}}">
+  <div class="levels">
+    <svg viewBox="0 0 384 216" aria-hidden="true">
+      <rect class="maximum" x="1" y="1" width="382" height="214" rx="5"/>
+      <rect class="recommended" x="1" y="71" width="256" height="144" rx="5"/>
+      <rect class="economy" x="1" y="107" width="192" height="108" rx="5"/>
+    </svg>
+    <table>
+      <caption>{{site.settings.levels}}</caption>
+      <thead><tr><td></td><th scope="col">{{site.settings.picture}}</th><th scope="col">{{site.settings.rate}}</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><i class="maximum"></i>{{level.maximum}}</th><td>3840×2160</td><td>{{site.settings.maximum}}</td></tr>
+        <tr><th scope="row"><i class="recommended"></i>{{level.recommended}}</th><td>2560×1440</td><td>{{site.settings.recommended}}</td></tr>
+        <tr><th scope="row"><i class="economy"></i>{{level.economy}}</th><td>1920×1080</td><td>{{site.settings.economy}}</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="check" id="check">
+  <form class="wide" id="yours">
+    <h2>{{site.check.title}}</h2>
+    <div class="choices">
+      <fieldset><legend>{{site.check.headset}}</legend>
+        <label><input type="radio" name="headset" value="Quest 2" data-tried checked><span>Quest 2</span></label>
+        <label><input type="radio" name="headset" value="Quest 3"><span>Quest 3</span></label>
+        <label><input type="radio" name="headset" value="Quest 3S"><span>Quest 3S</span></label>
+        <label><input type="radio" name="headset" value="Quest Pro"><span>Quest Pro</span></label>
+        <label><input type="radio" name="headset" value="{{site.check.first}}"><span>{{site.check.first}}</span></label>
+        <label><input type="radio" name="headset" value="pc"><span>{{site.check.pc}}</span></label>
+      </fieldset>
+      <fieldset><legend>{{site.check.firmware}}</legend>
+        <label><input type="radio" name="firmware" value="13.60" data-tried checked><span>13.60</span></label>
+        <label><input type="radio" name="firmware" value="{{site.check.firmware_other}}"><span>{{site.check.other_firmware}}</span></label>
+      </fieldset>
+      <fieldset><legend>{{site.check.game}}</legend>
+        <label><input type="radio" name="game" value="village" data-tried checked><span lang="en">Resident Evil Village</span></label>
+        <label><input type="radio" name="game" value="horizon" data-tried><span lang="en">Horizon Call of the Mountain</span></label>
+        <label><input type="radio" name="game" value="beat" data-tried><span lang="en">Beat Saber</span></label>
+        <label><input type="radio" name="game" value="{{site.check.game_other}}"><span>{{site.check.other_game}}</span></label>
+      </fieldset>
+    </div>
+    <div class="answer" id="answer" data-state="yes">
+      <div role="status">
+        <p class="verdict">{{site.check.yes}}</p>
+        <p class="why">{{site.check.yes_text}} {{site.games.village}}</p>
+      </div>
+      <p><a class="button" id="next" href="#install" data-yes="#install" data-unknown="{{code}}/issues/new?template=report.md" data-no="{{guide.adapt}}">{{site.check.install}}</a></p>
+      <p class="soft">{{site.check.need}}</p>
+    </div>
+  </form>
+</section>
+
+<section class="install wide" id="install">
+  <h2>{{site.install.title}}</h2>
+  <div class="need">
+    <h3>{{site.install.need}}</h3>
+    <dl>
+      <dt>PS5</dt><dd>{{site.install.ps5}}</dd>
+      <dt>Meta Quest 2</dt><dd>{{site.install.headset}}</dd>
+      <dt>{{site.install.network_name}}</dt><dd>{{site.install.network}}</dd>
+    </dl>
+  </div>
+  <div class="steps">
+    <h3>{{site.install.steps}}</h3>
+    <ol>
+      <li><strong>{{site.install.one}}</strong><p>{{site.install.one_text}}</p></li>
+      <li><strong>{{site.install.two}}</strong><p>{{site.install.two_text}}</p>
+        <p class="command"><code id="command">uv run --no-project python installer/ui.py</code><button type="button" id="copy" hidden>{{site.install.copy}}</button></p>
+        <p>{{site.install.two_after}}</p></li>
+      <li><strong>{{site.install.three}}</strong><p>{{site.install.three_text}}</p></li>
+    </ol>
+    <p class="actions"><a class="button" href="{{download}}">{{site.hero.get}}</a><a class="button quiet" href="{{guide.install}}">{{site.install.guide}}</a></p>
+  </div>
+</section>
+
+<section class="questions wide">
+  <h2>{{site.questions.title}}</h2>
+  <dl>
+    <div><dt>{{site.questions.safe}}</dt><dd>{{site.questions.safe_text}}</dd></div>
+    <div><dt>{{site.questions.files}}</dt><dd>{{site.questions.files_text}}</dd></div>
+    <div><dt>{{site.questions.internet}}</dt><dd>{{site.questions.internet_text}}</dd></div>
+    <div><dt>{{site.questions.delay}}</dt><dd>{{site.questions.delay_text}}</dd></div>
+  </dl>
+</section>
+
+<section class="close">
+  <svg class="stars" viewBox="0 0 1600 420" preserveAspectRatio="xMidYMin slice" aria-hidden="true">{{stars_low}}</svg>
+  <div class="wide">
+    <h2>{{site.close.title}}</h2>
+    <p class="lead">{{site.close.text}}</p>
+    <p class="actions"><a class="button" href="{{code}}/issues/new?template=report.md">{{site.close.report}}</a><a class="button quiet" href="{{code}}">{{site.close.code}}</a></p>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <div class="wide">
+    <nav>
+      <a href="{{guide.install}}">{{site.nav.install}}</a>
+      <a href="{{guide.games}}">{{site.nav.games}}</a>
+      <a href="{{guide.help}}">{{site.foot.help}}</a>
+      <a href="{{guide.changes}}">{{site.foot.changes}}</a>
+      <a href="{{guide.security}}">{{site.foot.security}}</a>
+      <a href="{{code}}/blob/main/NOTICE.md">{{site.foot.credits}}</a>
+      <a href="{{code}}/blob/main/LICENSE">GPL-3.0</a>
+    </nav>
+    <p>{{site.foot.license}}</p>
+    <p>{{site.foot.disclaimer}}</p>
+  </div>
+</footer>
+
+<script type="application/json" id="texts">{{texts}}</script>
+</body>
+</html>

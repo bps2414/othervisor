@@ -96,6 +96,7 @@ key there is no `update.txt`.
 - `.github/workflows/ci.yml` runs on every push and pull request, with a throwaway key and no secrets. The tests and the
   builds go side by side, in parts, with what they download and compile kept from one run to the next. A change of only
   texts gets the translations and the privacy scan, and no builds. **Passed** is the one to require.
+- `.github/workflows/pages.yml` publishes the page of `site/` when it, `brand/` or `locales/` change on `main`.
 - `.github/workflows/release.yml` runs only on a tag `v*`, does not repeat the tests that passed on that same commit, signs with the repository secrets
   `OTHERVISOR_KEYSTORE_BASE64`, `OTHERVISOR_KEY_PASSWORD` and `OTHERVISOR_UPDATE_KEY_PEM`, and publishes the
   release (a pre-release for 0.x), with the text of `.github/release-notes.md`. It fails without the update key,

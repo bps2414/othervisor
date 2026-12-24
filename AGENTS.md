@@ -26,7 +26,7 @@ It was called AnyVR before its first publication.
   `.github/release-notes.md` tells the same.
 - User-facing text never goes in the code: it lives in `locales/*.json` (`en`, `pt-BR`, `es`). Add every key
   to all of them. `app.*` goes only to the headset app; `level.*` and `test.*` go to the app and the page; `setup.*` only to
-  the installer window; `bench.*` only to the workbench; `readme.*` only to the drawings of the README.
+  the installer window; `bench.*` only to the workbench; `readme.*` only to the drawings of the README; `site.*` only to the page on the web.
   `tests/translations.py` checks this.
 - Older Portuguese and AnyVR names of config keys, URLs and data files are still accepted: do not remove those
   tables, and do not add new names to them.
@@ -42,6 +42,7 @@ It was called AnyVR before its first publication.
 | `quest/` | Headset app (C++, OpenXR, OpenGL ES). `quest/desktop/` lets the same sources run in a window on a PC |
 | `locales/` | Translations |
 | `brand/` | Font, colors, logo and icon. `brand/brand.py` is the only place with the colors. `brand/readme_art.py` draws the SVGs of the README, in `brand/readme/`: run it again after changing `readme.*` |
+| `site/` | The page on the web, https://bps2414.github.io/othervisor/. `site/build.py` writes it to `dist/site`, one per language; what changed in the games, headsets or install guides changes there too |
 | `tests/` | Tests that run on a PC |
 | `tools/bench/` | The workbench: every command of `othervisor.py` that is not the installer, and its page ([docs/tools/WORKBENCH.md](docs/tools/WORKBENCH.md)) |
 | `tools/` | Fake PS5 and fake headset, console and headset automation, measurements, packaging, privacy scan |
@@ -71,6 +72,7 @@ Run from the repository root. The PS5 parts build on Linux or WSL with the PS5 p
 python3 ps5/libraries/build.py                       # PS5 libraries (Linux/WSL)
 python3 ps5/service/build.py                         # PS5 service (Linux/WSL)
 uv run --no-project python quest/build.py            # headset app
+python3 site/build.py                                # the page on the web
 python3 tests/run.py                                 # every PC test (Linux/WSL); --changed while working
 python3 tools/privacy_scan.py                        # nothing personal or foreign in the repository
 ```

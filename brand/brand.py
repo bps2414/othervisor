@@ -21,6 +21,11 @@ COLORS = {
 }
 SUN = (0xFFB07F, 0xF1784A)  # top and bottom of the sun in the logo
 
+# The sea of the waiting room (quest/src/lobby.cpp), from the top of the sky to the horizon.
+DUSK = ((0, "#0b1a24"), (0.3, "#1b3342"), (0.55, "#4d4a5a"), (0.78, "#a5665e"), (0.93, "#df8560"), (1, "#f2a06c"))
+DAY = ((0, "#2f5a6b"), (0.35, "#6f7f86"), (0.65, "#d79a78"), (0.88, "#ffb983"), (1, "#ffd3a0"))
+WATER = ((0, "#a8644f"), (0.07, "#6b4c4c"), (0.3, "#2a3a44"), (1, "#0a1a21"))
+
 # The logo, on a 64 x 64 square: a visor with the sun in the gap for the nose.
 VISOR = ("M18 19h28a9 9 0 0 1 9 9v8a9 9 0 0 1-9 9h-2.200A12.500 12.500 0 0 0 20.200 45H18"
          "a9 9 0 0 1-9-9v-8a9 9 0 0 1 9-9z")

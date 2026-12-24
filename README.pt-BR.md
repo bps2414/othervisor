@@ -3,6 +3,7 @@
 <h3 align="center">Jogue jogos de PS VR2 com o headset que você já tem.</h3>
 
 <p align="center">
+<a href="https://bps2414.github.io/othervisor/pt-BR/"><b>Site</b></a> ·
 <a href="https://github.com/bps2414/othervisor-releases/releases"><b>Baixar</b></a> ·
 <a href="#começar"><b>Instalar</b></a> ·
 <a href="docs/GAMES.pt-BR.md"><b>Jogos</b></a> ·
@@ -29,8 +30,8 @@ você tem; isto liga os dois.
 
 <table>
 <tr>
-<td width="50%"><img src="brand/readme/waiting.png" alt="Dentro do headset: um céu de fim de tarde e um cartão avisando que está procurando o PS5"></td>
-<td width="50%"><img src="brand/readme/settings.png" alt="A página de ajustes do console: tudo pronto, Quest 2 na rede"></td>
+<td width="50%"><img src="brand/readme/waiting.webp" alt="Dentro do headset: um céu de fim de tarde e um cartão avisando que está procurando o PS5"></td>
+<td width="50%"><img src="brand/readme/settings.webp" alt="A página de ajustes do console: tudo pronto, Quest 2 na rede"></td>
 </tr>
 <tr>
 <td align="center">No headset, enquanto ele acha o PS5</td>
