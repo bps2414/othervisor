@@ -5,9 +5,9 @@
 O que mudou para quem joga, da mais nova para a mais antiga. Começa na 0.3.2; as versões anteriores estão descritas nas
 [releases](https://github.com/bps2414/othervisor/releases) (em inglês).
 
-## Próxima versão
+## 0.3.6 (24/12/2026)
 
-Só o PS5 muda.
+Só o PS5 mudou: o app do headset continua na 0.3.5.
 
 ### Corrigido
 
