@@ -1,162 +1,219 @@
-<p align="center"><img src="brand/logo.svg" width="380" alt="Othervisor"></p>
+<p align="center"><img src="brand/readme/banner.svg" width="100%" alt="Othervisor: the sun sets into the gap of a visor and becomes the logo"></p>
 
-<p align="center"><b>Play PS VR2 games with the headset you already have.</b></p>
+<h3 align="center">Play PS VR2 games with the headset you already have.</h3>
 
 <p align="center">
-<a href="https://github.com/bps2414/othervisor/actions/workflows/ci.yml"><img src="https://github.com/bps2414/othervisor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-<a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue" alt="GPL-3.0-or-later"></a>
-<img src="https://img.shields.io/badge/status-experimental-orange" alt="Experimental">
+<a href="https://github.com/bps2414/othervisor-releases/releases"><b>Download</b></a> ·
+<a href="#get-started"><b>Install</b></a> ·
+<a href="docs/GAMES.md"><b>Games</b></a> ·
+<a href="docs/TROUBLESHOOTING.md"><b>Help</b></a> ·
+<a href="README.pt-BR.md"><b>Português (Brasil)</b></a>
 </p>
 
-<p align="center">English · <a href="README.pt-BR.md">Português (Brasil)</a></p>
+<p align="center">
+<a href="https://github.com/bps2414/othervisor-releases/releases"><img src="https://img.shields.io/github/v/release/bps2414/othervisor-releases?include_prereleases&label=release&labelColor=0b1a20&color=ff8f5e" alt="Latest release"></a>
+<a href="https://github.com/bps2414/othervisor/actions/workflows/ci.yml"><img src="https://github.com/bps2414/othervisor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-46656f?labelColor=0b1a20" alt="GPL-3.0-or-later"></a>
+<img src="https://img.shields.io/badge/status-experimental-ffcf7a?labelColor=0b1a20" alt="Experimental">
+</p>
 
-Othervisor runs on a PS5 that can already run homebrew. A VR game believes a PS VR2 is connected; the images
-for both eyes are compressed by the PS5's own video encoder and sent over your network to the headset, and
-your head, hands and buttons go back to the game. No PS VR2 and no PC in between.
+Othervisor runs on a PS5 that can already run homebrew. The game believes a PS VR2 is connected; its picture goes over
+your network to the headset, and your head, hands and buttons go back to the game. No PS VR2 and no PC in between.
+
+A PS VR2 is expensive or hard to find in many places, and plenty of people already own another headset. The games are on
+the console you have; this connects the two.
 
 > [!IMPORTANT]
-> **Experimental.** It was tried with one console (firmware 13.60), one headset (Quest 2) and three games,
-> which all start and draw in VR: [Resident Evil Village, Horizon Call of the Mountain and Beat Saber](docs/GAMES.md).
-> A person played the whole VR tutorial of Village and the start of Horizon; longer sessions were not tried: see
-> [what was not checked](docs/ROADMAP.md). Other firmware,
-> headsets and games are unknown, and [reports](docs/GAMES.md#reporting-a-game) help. Releases before 1.0 are marked
-> as pre-releases.
+> **Experimental.** It was tried with one console, one headset and three games, and long sessions were not tried: see
+> [what was not checked](docs/ROADMAP.md). Releases before 1.0 are marked as pre-releases.
 
-## Help wanted: tell what happened with yours
+<table>
+<tr>
+<td width="50%"><img src="brand/readme/waiting.png" alt="Inside the headset: an evening sky and a card that says Looking for the PS5"></td>
+<td width="50%"><img src="brand/readme/settings.png" alt="The settings page of the console: all set, Quest 2 is on the network"></td>
+</tr>
+<tr>
+<td align="center">In the headset, while it finds the PS5</td>
+<td align="center">The settings page, served by the console</td>
+</tr>
+</table>
 
-Have a Quest 3, 3S or Pro, a firmware other than 13.60, or another PS VR2 game? Try it and
-[say what happened](https://github.com/bps2414/othervisor/issues/new?template=report.md), **also if it just worked**.
-What was tried so far, what is missing and how to bring it to another headset: [headsets and firmware](docs/HEADSETS.md).
+## What works today
 
-## Why
+| Game | In VR | What a person played |
+|---|:---:|---|
+| Resident Evil Village | ✅ | the whole VR tutorial: head, hands and shooting |
+| Horizon Call of the Mountain | ✅ | the start of the game |
+| Beat Saber | ✅ | started a song; barely tried |
+| Other PS VR2 games | ? | unknown |
 
-A PS VR2 is expensive or hard to find in many places, and plenty of people already own another headset.
-The games are on the console you have; this connects the two.
+| | Works | Nobody tried yet |
+|---|---|---|
+| **Headset** | Meta Quest 2 | Quest 3, 3S, Pro and the first Quest |
+| **Console firmware** | 13.60 | any other |
+
+What was seen and what is still wrong in each one: [games](docs/GAMES.md) and [headsets and firmware](docs/HEADSETS.md).
 
 ## How it works
 
-```
-PS5                                                     Quest
-┌───────────────────────────────┐        Wi-Fi         ┌──────────────────────┐
-│ game ── fake PS VR2 libraries │ ── picture, sound ─▶ │ Othervisor app       │
-│         libOthervisorStream   │ ◀─ head, hands ───── │ (OpenXR)             │
-│ Othervisor service + web page │ ── PS5 screen ─────▶ │ big screen outside VR│
-└───────────────────────────────┘                      └──────────────────────┘
-```
+<p align="center"><img src="brand/readme/how-it-works.svg" width="100%" alt="The PS5 sends picture and sound over Wi-Fi to the headset, and the headset sends back head, hands and buttons"></p>
 
-Three fake system libraries answer the game where a PS VR2 would, a fourth one does the streaming, and a
-small service serves the settings page. Details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+1. Three fake system libraries answer the game where a PS VR2 would.
+2. A fourth one, `libOthervisorStream`, compresses the images for both eyes with the PS5's own video encoder and sends them.
+3. The app on the headset shows them and sends back head, hands and buttons.
+4. Outside VR, a small service sends the PS5 screen and serves the settings page.
+
+The details are in [the architecture](docs/ARCHITECTURE.md).
 
 ## What it does
 
-- Both eyes of the game on the headset, H.264 or H.265, up to 2560×1440 at 60 frames per second (higher is
-  possible and uses extra game memory).
-- Head and both hands tracked; headset controllers act as PS VR2 Sense controllers, with vibration.
-- Game sound on the TV, the headset or both.
-- Outside VR, the PS5 screen on a big virtual screen, with the headset controllers as a DualSense.
-- Settings and a connection test on a web page of the console and in a panel inside the headset.
+**In the game**
+
+- Both eyes, H.264 or H.265, up to 2560×1440 at 60 pictures per second. Higher is possible and uses extra game memory.
+- Head and both hands tracked. The headset controllers act as PS VR2 Sense controllers, with vibration.
+- Sound on the TV, the headset or both.
+
+**Outside VR**
+
+- The PS5 screen on a big virtual screen, with the headset controllers as a DualSense.
+
+**Settings and updates**
+
+- A web page on the console and a panel inside the headset, with a connection test that picks the best picture.
 - Updates the console and the headset over the network, when you ask.
 - English, Português (Brasil) and Español.
 
-## What you need
+## Get started
 
-- A PS5 that already runs homebrew, with [ShadowMount+](https://github.com/drakmor/ShadowMountPlus) (global
-  fake libraries), Payload Manager (pldmgr), an FTP server and an ELF loader. Setting those up is **not**
-  covered here.
-- A Meta Quest 2 with developer mode (other Quests may work; not tried).
-- Both on the same network. The PS5 on a cable and the Quest on 5 GHz Wi-Fi is best.
-- A computer to install: Windows, Linux or macOS. Building the PS5 parts yourself needs Linux, or Windows with
-  WSL.
+**You need**
 
-## Build
+| | What |
+|---|---|
+| **PS5** | already running homebrew, with [ShadowMount+](https://github.com/drakmor/ShadowMountPlus) (global fake libraries), Payload Manager (pldmgr), an FTP server and an ELF loader. Setting those up is **not** covered here |
+| **Headset** | a Meta Quest 2 with developer mode. Other Quests may work; not tried |
+| **Network** | both on the same one. Best with the PS5 on a cable and the Quest on 5 GHz Wi-Fi |
+| **Computer** | only to install: Windows, Linux or macOS |
 
-The PS5 parts, on Ubuntu 24.04 (WSL is fine):
+**Install**
 
-```sh
-sudo apt-get install -y clang-18 llvm-18 lld-18 curl unzip python3
-curl -fLO https://github.com/ps5-payload-dev/sdk/releases/download/v0.43/ps5-payload-sdk.zip
-echo "a9cc9929f21b2b2c5d5b309f3bab4997067c45281c0622cf4838b1aecba66fcb  ps5-payload-sdk.zip" | sha256sum -c
-unzip -q ps5-payload-sdk.zip && mv ps5-payload-sdk ~/ps5-payload-sdk-0.43
+1. Download the zip from [Releases](https://github.com/bps2414/othervisor-releases/releases) and unzip it. It has the
+   installer and everything it installs.
+2. On Windows, double-click `Install-Windows.bat`. On other systems, run `uv run --no-project python installer/ui.py`.
+   An installer opens in your browser: it finds the PS5, shows when the Quest is ready and installs with one button.
+3. Open **Othervisor** on the headset, and start a PS VR2 game from scratch.
 
-python3 ps5/libraries/build.py
-python3 ps5/service/build.py
-```
+The same installer removes everything. Step by step, with the first run: [installing](docs/INSTALL.md).
 
-The headset app, on Windows, Linux or macOS, needs [uv](https://docs.astral.sh/uv/), a JDK 17 (`JAVA_HOME`)
-and the Android SDK (`ANDROID_HOME`) with NDK 28, build-tools and a platform:
+<details>
+<summary><b>Install by hand, from the command line</b></summary>
 
-```sh
-uv run --no-project python quest/build.py
-```
+<br>
 
-Everything ends up in `dist/`. More in [docs/BUILDING.md](docs/BUILDING.md).
-
-## Install
-
-The ready files are in [Releases](https://github.com/bps2414/othervisor-releases/releases): the zip has the installer and
-everything it installs, so building is not needed.
-
-**On Windows:** unzip it and double-click `Install-Windows.bat`. An installer opens in your browser: it finds
-the PS5, shows when the Quest is ready, installs with one button and also removes. On other systems:
-`uv run --no-project python installer/ui.py`.
-
-By hand, on any system: with the console on and homebrew running, the Quest on USB with developer mode allowed, and `adb` available
-(Android platform-tools):
+With the console on and homebrew running, the Quest on USB with developer mode allowed, and `adb` available (Android
+platform-tools):
 
 ```sh
 uv run --no-project python othervisor.py install --host PS5_ADDRESS
 ```
 
-It copies the libraries and the service, adds the service to the autoload, creates a shortcut in the Media tab of the home
-screen and installs the app. Then open **Othervisor** on the headset, and start a PS VR2 game from scratch.
-`uninstall` puts the console back. Step by step in [docs/INSTALL.md](docs/INSTALL.md).
+It copies the libraries and the service, adds the service to the autoload, creates a shortcut in the Media tab of the
+home screen and installs the app. `uninstall` puts the console back.
 
-## Check a downloaded file
+</details>
 
-For files from a release, compare them with its `SHA256SUMS.txt`
-(`sha256sum -c SHA256SUMS.txt`, or `Get-FileHash` on PowerShell) and check who signed the app:
+<details>
+<summary><b>Check a downloaded file</b></summary>
+
+<br>
+
+Compare the files of a release with its `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`, or `Get-FileHash` on
+PowerShell) and check who signed the app:
 
 ```sh
 apksigner verify --print-certs Othervisor.apk
 ```
 
 Releases of this project are signed with the certificate
-`SHA-256 e9f5639c7157cd8d6052525531fe7a736f4843431474c5addad3c53afc55775e`. An app you build yourself is
-signed with your own key.
+`SHA-256 e9f5639c7157cd8d6052525531fe7a736f4843431474c5addad3c53afc55775e`. An app you build yourself is signed with
+your own key.
+
+</details>
+
+## Help wanted: tell what happened with yours
+
+Have a Quest 3, 3S or Pro, a firmware other than 13.60, or another PS VR2 game? Try it and
+**[say what happened](https://github.com/bps2414/othervisor/issues/new?template=report.md)**, also if it just worked.
+What is missing, and how to bring it to another headset: [headsets and firmware](docs/HEADSETS.md).
 
 ## Guides
 
-| Guide | |
+| To play | To develop |
 |---|---|
-| [Installing](docs/INSTALL.md) | [Português](docs/INSTALL.pt-BR.md) |
-| [Using it, controls](docs/USAGE.md) | [Português](docs/USAGE.pt-BR.md) |
-| [Settings](docs/SETTINGS.md) | [Português](docs/SETTINGS.pt-BR.md) |
-| [Games](docs/GAMES.md) | [Português](docs/GAMES.pt-BR.md) |
-| [Headsets and firmware](docs/HEADSETS.md) | [Português](docs/HEADSETS.pt-BR.md) |
-| [Troubleshooting](docs/TROUBLESHOOTING.md) | [Português](docs/TROUBLESHOOTING.pt-BR.md) |
-| [Changelog](CHANGELOG.md) | [Português](CHANGELOG.pt-BR.md) |
-| [History](docs/HISTORY.md) | [Português](docs/HISTORY.pt-BR.md) |
-| [Roadmap and limits](docs/ROADMAP.md) | [Português](docs/ROADMAP.pt-BR.md) |
+| [Installing](docs/INSTALL.md) | [Architecture](docs/ARCHITECTURE.md) |
+| [Using it, controls](docs/USAGE.md) | [Protocol](docs/PROTOCOL.md) |
+| [Settings](docs/SETTINGS.md) | [Building](docs/BUILDING.md) |
+| [Games](docs/GAMES.md) | [Tests](docs/TESTS.md) |
+| [Headsets and firmware](docs/HEADSETS.md) | [The workbench](docs/tools/WORKBENCH.md) |
+| [Troubleshooting](docs/TROUBLESHOOTING.md) | Tools: [simulators](docs/tools/SIMULATORS.md), [console](docs/tools/CONSOLE.md), [headset](docs/tools/QUEST.md), [measuring](docs/tools/MEASURE.md) |
+| [Changelog](CHANGELOG.md) and [history](docs/HISTORY.md) | [Contributing](CONTRIBUTING.md) |
+| [Roadmap and limits](docs/ROADMAP.md) | [Security](SECURITY.md) |
 
-For developers: [architecture](docs/ARCHITECTURE.md), [protocol](docs/PROTOCOL.md),
-[building](docs/BUILDING.md), [tests](docs/TESTS.md), tools ([simulators](docs/tools/SIMULATORS.md),
-[console](docs/tools/CONSOLE.md), [headset](docs/tools/QUEST.md), [measuring](docs/tools/MEASURE.md)),
-[contributing](CONTRIBUTING.md) and [security](SECURITY.md).
+## Build
 
-## FAQ
+Only for who wants to change it: the ready files are in [Releases](https://github.com/bps2414/othervisor-releases/releases).
+The PS5 parts build on Linux or WSL with the PS5 payload SDK; the headset app builds on Windows, Linux or macOS with the
+Android SDK. [Building](docs/BUILDING.md) says how to prepare each one.
 
-**Does it work with my game?** Three games ran in VR, one of them barely tried: see [docs/GAMES.md](docs/GAMES.md). Others are unknown.
+```sh
+python3 ps5/libraries/build.py
+python3 ps5/service/build.py
+uv run --no-project python quest/build.py
+```
 
-**Can a game be harmed?** Game files are not changed. The libraries are replaced only in memory, through
-ShadowMount+, and `uninstall` removes them.
+Everything ends up in `dist/`.
 
-**Is it safe for the console?** It is homebrew on a modified console: no promise can be made. See
-[SECURITY.md](SECURITY.md).
+## Questions
 
-**Does it need the internet?** Not to play: everything stays on your network. The PS5 asks GitHub now and then
-whether there is a new version, and downloads it only when you say so.
+<details>
+<summary><b>Does it work with my game?</b></summary>
+<br>
 
-**PC VR headsets?** Not supported. The protocol does not depend on the Quest, but only the Quest app exists.
+Three games ran in VR, one of them barely tried: see [games](docs/GAMES.md). Others are unknown.
+
+</details>
+
+<details>
+<summary><b>Can a game be harmed?</b></summary>
+<br>
+
+Game files are not changed. The libraries are replaced only in memory, through ShadowMount+, and `uninstall` removes them.
+
+</details>
+
+<details>
+<summary><b>Is it safe for the console?</b></summary>
+<br>
+
+It is homebrew on a modified console: no promise can be made. See [security](SECURITY.md).
+
+</details>
+
+<details>
+<summary><b>Does it need the internet?</b></summary>
+<br>
+
+Not to play: everything stays on your network. The PS5 asks GitHub now and then whether there is a new version, and
+downloads it only when you say so.
+
+</details>
+
+<details>
+<summary><b>What about PC VR headsets?</b></summary>
+<br>
+
+Not supported. The protocol does not depend on the Quest, but only the Quest app exists.
+
+</details>
 
 ## Credits
 

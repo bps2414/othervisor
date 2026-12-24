@@ -615,5 +615,21 @@
   "bench.job.photo": "Fotos",
   "bench.job.pc": "En este ordenador",
   "bench.job.report": "Archivo del problema",
-  "bench.job.other": "othervisor.py {command}"
+  "bench.job.other": "othervisor.py {command}",
+  "readme.alt": "Cómo funciona: la PS5 envía imagen y sonido por Wi-Fi al visor, y el visor devuelve cabeza, manos y botones",
+  "readme.game": "Juego de PS VR2",
+  "readme.game_d": "cree que hay un PS VR2 conectado",
+  "readme.libraries": "Bibliotecas falsas de PS VR2",
+  "readme.libraries_d": "responden en lugar del visor",
+  "readme.stream_d": "comprime los dos ojos y los envía",
+  "readme.service": "Servicio Othervisor",
+  "readme.service_d": "página de ajustes y pantalla de la PS5",
+  "readme.headset": "Visor",
+  "readme.app": "App Othervisor",
+  "readme.app_d": "el juego, en VR",
+  "readme.screen": "Pantalla grande",
+  "readme.screen_d": "la PS5, fuera de VR",
+  "readme.picture": "imagen y sonido",
+  "readme.hands": "cabeza, manos y botones",
+  "readme.mirror": "pantalla de la PS5"
 }
