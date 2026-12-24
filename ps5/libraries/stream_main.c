@@ -260,7 +260,6 @@ static struct {
 } g_now, g_recorded;
 static uint32_t g_last_fps, g_last_drawn /* by the game */, g_last_kbits, g_last_convert, g_last_encode, g_last_dropped;
 
-enum { OVER_RESTS = 30, OVER_LOOKS = 6 }; /* pictures */
 
 /* ---- render thread ---- */
 
@@ -603,8 +602,6 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
         s->tables_of = layout;
     }
     memcpy(s->tables_of.table, layout.table, sizeof(layout.table));
-    /* The layers are there all the time and nearly always empty, and looking takes time from the game: a layer with
-     * nothing lately is only looked at once every few pictures. */
     for (uint32_t i = 0; i < s->job.overs; i++)
         if (shared->seen[i])
             g_over_seen[s->over_of[i]] = drawn;

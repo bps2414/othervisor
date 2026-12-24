@@ -4,6 +4,7 @@
  * (stream_image.c) and on the GPU (stream_lens.cl). On the GPU because the game may finish the
  * table of its lens together with the picture: read any earlier, it is the one of an older picture, and
  * the image wobbles while the head turns. */
+#pragma once
 #define LENS_AXES 3
 enum { LENS_COLUMNS, LENS_LINES };
 enum { LENS_VIDEO, LENS_TV };

@@ -16,7 +16,7 @@ No dates are promised.
    - the dust of light while a game loads (comfort, the size of the sun, its sound), the numbers over the game, the Mark button
      and the last picture staying while a game loads;
    - subtitles and tutorials of Horizon during play, and more of it than its beginning;
-   - the layers of Resident Evil Village with something in them, and the place of its flat panels;
+   - Resident Evil Village: its voices and vibration, its subtitles during play, and the place of its flat panels;
    - Beat Saber with a full song, sound and vibration;
    - how the extra frames look in motion.
 3. **Faults**: what the two steps above show, the start of Beat Saber that stays black, and the menu text of Resident Evil
@@ -26,8 +26,8 @@ No dates are promised.
 
 ## Known limits
 
-- Subtitles and notices that a game draws in a layer of their own do not show on the TV, nor when the processor converts the
-  video instead of the graphics chip.
+- Subtitles and notices that a game draws in a layer of their own do not show when the processor converts the video instead of
+  the graphics chip.
 - One console firmware tried (13.60) and one headset (Quest 2): for the others, [reports](HEADSETS.md) are needed.
 - A USB-tethered connection was never tried, and the wider spacing of the video on a bad Wi-Fi was only measured with a simulated one.
 - Beat Saber: at 120 it draws 91 to 120 pictures a second. One start stayed black

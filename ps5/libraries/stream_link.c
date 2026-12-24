@@ -385,8 +385,8 @@ int hook_sceVrTracker2LocateCoordinateSystem(uint32_t system, float *pose)
 }
 
 /* ---- audio: libSceAudioOut2 ----
- * Each port gets a pointer to the samples (attribute 0) and the context advances one grain at a time. The
- * mix goes out on the advance, when all ports of the grain have been filled. */
+ * Each port gets a pointer to the samples (attribute 0) and the context advances one grain at a time. Each port
+ * is mixed when it gets them, and the mix goes out on the advance, when all ports of the grain have been filled. */
 
 enum { PORT_VIBRATION = 6, PORT_OBJECT = 0x100 };
 #define PORTS 256
@@ -403,15 +403,24 @@ static struct {
     const float *samples;
     float gain[8];
     float left, right; /* where a port of one channel sounds */
-    int fresh, stale, fills; /* filled since the last grain; grains since then; times, up to 2 */
+    int fresh, stale, fills; /* mixed in this grain; grains since then; times, up to 2 */
 } g_ports[PORTS];
 static struct {
     int used;
     uint64_t handle;
     uint32_t grain;
-    float mixed[MAX_GRAIN * 2]; /* each context advances on its own thread */
+    int busy, filling; /* which of the two is being filled: the other one is going out */
+    float mixed[2][MAX_GRAIN * 2];
 } g_contexts[CONTEXTS];
 static const float g_silence[MAX_GRAIN * 8];
+
+static int context_index(uint64_t context)
+{
+    for (int i = 0; i < CONTEXTS; i++)
+        if (__atomic_load_n(&g_contexts[i].used, __ATOMIC_ACQUIRE) && g_contexts[i].handle == context)
+            return i;
+    return -1;
+}
 
 static int port_index(uint64_t port)
 {
@@ -528,38 +537,6 @@ static void place_sound(uint32_t id, const void *value, uint64_t size, float *le
     }
 }
 
-int (*orig_sceAudioOut2PortSetAttributes)(uint64_t, const audio_attribute *, uint32_t);
-int hook_sceAudioOut2PortSetAttributes(uint64_t port, const audio_attribute *attributes,
-                                       uint32_t count)
-{
-    audio_attribute copy[16];
-    const void *silence = g_silence;
-    int index = port_index(port);
-    if (index < 0 || !attributes)
-        return orig_sceAudioOut2PortSetAttributes(port, attributes, count);
-    int mute = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        const audio_attribute *a = &attributes[i];
-        if (count <= 16)
-            copy[i] = *a;
-        if (a->id == 0 && a->value && a->size == 8) {
-            g_ports[index].samples = *(const float *const *)a->value;
-            g_ports[index].fresh = 1;
-            if (count <= 16 && g_config.sound == SOUND_HEADSET && g_api.connected &&
-                g_api.connected() && g_ports[index].type != PORT_VIBRATION) {
-                copy[i].value = &silence;
-                mute = 1;
-            }
-        } else if (a->id == 1 && a->value) {
-            for (uint32_t c = 0; c < 8 && c < a->size / 4; c++)
-                g_ports[index].gain[c] = ((const float *)a->value)[c];
-        } else if (a->value && g_ports[index].channels == 1) {
-            place_sound(a->id, a->value, a->size, &g_ports[index].left, &g_ports[index].right);
-        }
-    }
-    return orig_sceAudioOut2PortSetAttributes(port, mute ? copy : attributes, count);
-}
-
 /* L R C LFE Ls Rs Lb Rb -> two channels */
 static const float g_left[8] = {1, 0, 0.707f, 0.5f, 0.707f, 0, 0.707f, 0};
 static const float g_right[8] = {0, 1, 0.707f, 0.5f, 0, 0.707f, 0, 0.707f};
@@ -613,51 +590,113 @@ static void feel(const float *in, uint32_t frames, uint32_t channels)
     }
 }
 
+/* One at a time in the sound of a context. The threads of the game never wait long: 0 = lose this grain. */
+static int take_context(int c)
+{
+    for (int tries = 0; __atomic_exchange_n(&g_contexts[c].busy, 1, __ATOMIC_ACQUIRE); tries++) {
+        if (tries >= 1000)
+            return 0;
+        __builtin_ia32_pause();
+    }
+    return 1;
+}
+
+static void leave_context(int c)
+{
+    __atomic_store_n(&g_contexts[c].busy, 0, __ATOMIC_RELEASE);
+}
+
+/* Adds what a port has to the grain its context is filling. */
+static void add_port(int i, float *out, uint32_t grain)
+{
+    if (g_ports[i].type == PORT_VIBRATION) {
+        if (g_config.hands)
+            feel(g_ports[i].samples, grain, g_ports[i].channels);
+    } else if (g_ports[i].channels == 1) {
+        mix_one(out, g_ports[i].samples, grain, g_ports[i].left * g_ports[i].gain[0], g_ports[i].right * g_ports[i].gain[0]);
+    } else {
+        mix(out, g_ports[i].samples, grain, g_ports[i].channels, g_ports[i].gain);
+    }
+}
+
+/* The system copies the samples when the port says where they are, and Village cleans them right after: on the
+ * advance there is only silence there. A gain or a place told in a later call counts from the next grain on. */
+static void hear_port(int i)
+{
+    int c = context_index(g_ports[i].context);
+    if (c < 0 || !g_contexts[c].grain || g_contexts[c].grain > MAX_GRAIN || !g_api.connected || !g_api.connected() ||
+        !take_context(c))
+        return;
+    /* Told twice in the same grain: the first one stays. */
+    if (!__atomic_exchange_n(&g_ports[i].fresh, 1, __ATOMIC_ACQ_REL))
+        add_port(i, g_contexts[c].mixed[g_contexts[c].filling], g_contexts[c].grain);
+    leave_context(c);
+}
+
+int (*orig_sceAudioOut2PortSetAttributes)(uint64_t, const audio_attribute *, uint32_t);
+int hook_sceAudioOut2PortSetAttributes(uint64_t port, const audio_attribute *attributes,
+                                       uint32_t count)
+{
+    audio_attribute copy[16];
+    const void *silence = g_silence;
+    int index = port_index(port);
+    if (index < 0 || !attributes)
+        return orig_sceAudioOut2PortSetAttributes(port, attributes, count);
+    int mute = 0, filled = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const audio_attribute *a = &attributes[i];
+        if (count <= 16)
+            copy[i] = *a;
+        /* Where the samples are. The size is the one of that pointer or, in the main port of Village, the one of
+         * the samples: the system does not mind. */
+        if (a->id == 0 && a->value && a->size >= 8) {
+            g_ports[index].samples = *(const float *const *)a->value;
+            filled = g_ports[index].samples != 0;
+            if (count <= 16 && g_config.sound == SOUND_HEADSET && g_api.connected &&
+                g_api.connected() && g_ports[index].type != PORT_VIBRATION) {
+                copy[i].value = &silence;
+                mute = 1;
+            }
+        } else if (a->id == 1 && a->value) {
+            for (uint32_t c = 0; c < 8 && c < a->size / 4; c++)
+                g_ports[index].gain[c] = ((const float *)a->value)[c];
+        } else if (a->value && g_ports[index].channels == 1) {
+            place_sound(a->id, a->value, a->size, &g_ports[index].left, &g_ports[index].right);
+        }
+    }
+    if (filled) /* after its gain and its place, wherever they are in the list */
+        hear_port(index);
+    return orig_sceAudioOut2PortSetAttributes(port, mute ? copy : attributes, count);
+}
+
 int (*orig_sceAudioOut2ContextAdvance)(uint64_t);
 int hook_sceAudioOut2ContextAdvance(uint64_t context)
 {
-    uint32_t grain = 0, source = 0;
-    for (uint32_t i = 0; i < CONTEXTS; i++)
-        if (g_contexts[i].used && g_contexts[i].handle == context) {
-            grain = g_contexts[i].grain;
-            source = i;
-        }
-    float *out = g_contexts[source].mixed;
-    if (!grain || grain > MAX_GRAIN || !g_api.connected || !g_api.connected())
+    int c = context_index(context);
+    uint32_t grain = c < 0 ? 0 : g_contexts[c].grain;
+    if (!grain || grain > MAX_GRAIN || !take_context(c))
         return orig_sceAudioOut2ContextAdvance(context);
-
-    int sounds = 0, bed = 0;
-    vr_zero(out, grain * 8);
+    int on = g_api.connected && g_api.connected(), sounds = 0;
+    float *out = g_contexts[c].mixed[g_contexts[c].filling];
     for (int i = 0; i < PORTS; i++) {
         if (__atomic_load_n(&g_ports[i].used, __ATOMIC_ACQUIRE) != USED ||
             g_ports[i].context != context || !g_ports[i].samples)
             continue;
         int is_object = (g_ports[i].type & PORT_OBJECT) != 0;
-        if (g_ports[i].type == PORT_VIBRATION) {
-            if (g_config.hands)
-                feel(g_ports[i].samples, grain, g_ports[i].channels);
-            continue;
-        }
-        bed |= !is_object;
-        /* An object nobody filled in this grain is over. */
         int fresh = __atomic_exchange_n(&g_ports[i].fresh, 0, __ATOMIC_ACQ_REL);
-        if (is_object && !fresh)
-            continue;
-        /* The others may be filled on another thread, a little early or late, or once for all. One that was
-         * being filled and stopped is silent: its last grain would buzz. */
+        sounds |= g_ports[i].type != PORT_VIBRATION && (fresh || !is_object);
         g_ports[i].stale = fresh ? 0 : g_ports[i].stale + 1;
         g_ports[i].fills += fresh && g_ports[i].fills < 2;
-        if (g_ports[i].stale > 2 && g_ports[i].fills > 1)
-            continue;
-        if (g_ports[i].channels == 1)
-            mix_one(out, g_ports[i].samples, grain, g_ports[i].left * g_ports[i].gain[0],
-                    g_ports[i].right * g_ports[i].gain[0]);
-        else
-            mix(out, g_ports[i].samples, grain, g_ports[i].channels, g_ports[i].gain);
-        sounds++;
+        /* An object nobody filled in this grain is over. The others may be filled on another thread, a little early
+         * or late, or once for all. One that was being filled and stopped is silent: its last grain would buzz. */
+        if (on && !fresh && !is_object && (g_ports[i].stale <= 2 || g_ports[i].fills <= 1))
+            add_port(i, out, grain);
     }
-    if (g_config.sound != SOUND_TV && (sounds || bed))
-        g_api.sound(source, out, grain);
+    g_contexts[c].filling = !g_contexts[c].filling;
+    vr_zero(g_contexts[c].mixed[g_contexts[c].filling], grain * 8);
+    leave_context(c);
+    if (on && g_config.sound != SOUND_TV && sounds)
+        g_api.sound((uint32_t)c, out, grain);
     return orig_sceAudioOut2ContextAdvance(context);
 }
 

@@ -108,6 +108,10 @@ void image_over_tables(const image_layout *layout, uint32_t width, uint32_t heig
 void image_tv_tables(const image_layout *layout, uint32_t width, uint32_t height, uint32_t tv_columns,
                      uint32_t *columns, uint32_t *rows);
 
+/* Where the TV picture falls on a layer over the image, in pixels of the layer: the first and the step, across and down.
+ * A little smaller than the image under it, to show the subtitles too. */
+void image_tv_place(const image_layout *under, const image_layout *over, uint32_t width, uint32_t height, float place[4]);
+
 /* The same two tables made by the GPU (stream_lens.h), from the lens as it is when the picture is ready.
  * Fills the arguments, at most LENS_ARGS bytes, and returns the groups of the dispatch. */
 #define LENS_ARGS 256
@@ -190,6 +194,9 @@ uint32_t stream_fps(void); /* pictures a second wanted now */
 void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *image);
 /* The same for layer n over it, so that each point of the video is the same direction in both. 0 = none. */
 int stream_over_layout(image_layout *out, const image_layout *under, int64_t flip_arg, const stream_image *image, int n);
+/* The layers are there all the time and nearly always empty, and looking takes time from the game: a layer with
+ * nothing for OVER_RESTS pictures is only looked at once every OVER_LOOKS. */
+enum { OVER_RESTS = 30, OVER_LOOKS = 6 };
 
 /* ---- stream_tv.c ---- */
 

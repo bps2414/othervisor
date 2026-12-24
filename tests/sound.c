@@ -135,22 +135,46 @@ static void sides(void)
     start();
     constant(one, 1, GRAIN);
     uint64_t sound = port(PORT_OBJECT, FLOAT_1);
-    fill(sound, one);
     tell(sound, SOUND_POSITION, right, 12);
+    fill(sound, one);
     hook_sceAudioOut2ContextAdvance(CONTEXT);
     CHECK(g_out[1] > 0.9f && g_out[0] > 0.2f && g_out[0] < 0.5f, "%g %g", (double)g_out[0], (double)g_out[1]);
     const float *const middle[] = {behind, none, broken};
     for (int i = 0; i < 3; i++) {
-        fill(sound, one);
         tell(sound, SOUND_POSITION, middle[i], 12);
+        fill(sound, one);
         hook_sceAudioOut2ContextAdvance(CONTEXT);
         NEAR(g_out[0], 0.7071, 0.001);
         NEAR(g_out[1], 0.7071, 0.001);
     }
-    fill(sound, one);
     tell(sound, SOUND_EAR, &ear, 4);
+    fill(sound, one);
     hook_sceAudioOut2ContextAdvance(CONTEXT);
     CHECK(g_out[0] == 1 && g_out[1] == 0);
+}
+
+/* As Village does: always the same place, cleaned before the grain ends, and in its main port the size is the one
+ * of the samples. */
+static void cleaned(void)
+{
+    static float bed[GRAIN * 8], one[GRAIN];
+    const float *samples = bed;
+    start();
+    uint64_t main_port = port(0, FLOAT_8), sound = port(PORT_OBJECT, FLOAT_1);
+    for (int i = 1; i <= 3; i++) {
+        constant(one, 0.1f * (float)i, GRAIN);
+        fill(sound, one);
+        constant(one, 0, GRAIN);
+        hook_sceAudioOut2ContextAdvance(CONTEXT);
+        NEAR(g_out[0], 0.0707f * (float)i, 0.001f);
+    }
+    for (int i = 1; i <= 3; i++) {
+        constant(bed, 0.1f * (float)i, GRAIN * 8);
+        tell(main_port, 0, &samples, sizeof(bed));
+        constant(bed, 0, GRAIN * 8);
+        hook_sceAudioOut2ContextAdvance(CONTEXT);
+        CHECK(g_out[0] > 0.3f * (float)i && g_out[1] > 0.3f * (float)i, "grain %d: %g %g", i, (double)g_out[0], (double)g_out[1]);
+    }
 }
 
 static void old_sound(void)
@@ -201,6 +225,7 @@ int main(void)
     run_case("a game that leaves little memory", little_memory);
     run_case("a sound field, from every side", field);
     run_case("sounds with a place", sides);
+    run_case("samples cleaned right after they are given", cleaned);
     run_case("sounds that stopped", old_sound);
     run_case("ports that left with their context", gone);
     return finish("sound");

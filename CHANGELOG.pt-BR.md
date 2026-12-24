@@ -5,6 +5,15 @@
 O que mudou para quem joga, da mais nova para a mais antiga. Começa na 0.3.2; as versões anteriores estão descritas nas
 [releases](https://github.com/bps2414/othervisor/releases) (em inglês).
 
+## Próxima versão
+
+Só o PS5 muda.
+
+### Corrigido
+
+- **O som do Resident Evil Village chega ao headset.** Ele saía só na TV.
+- **Legendas, tutoriais e avisos aparecem também na TV**, um pouco menores que no headset, para caberem.
+
 ## 0.3.5 (23/12/2026)
 
 Atualize primeiro o PS5, depois o app do headset.

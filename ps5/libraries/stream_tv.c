@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  *
- * The VR picture on the TV, for who is watching: 16:9, straight, with an optional panel over it.
+ * The VR picture on the TV, for who is watching: 16:9, straight, with the layers of the game and an optional
+ * panel over it.
  *
  * The game's drawing thread only adds a dispatch to its own list (tv_draw). Memory and panels are the
  * video thread's (tv_update), which never touches what the GPU may still be reading. Without memory,
@@ -32,6 +33,8 @@ typedef struct {
     } job[IN_FLIGHT];
     uint32_t columns[TABLES][TV_WIDTH * TV_STEP], rows[TABLES][TV_HEIGHT * TV_STEP];
     uint32_t sheet[SHEETS][SHEET_PIXELS];
+    tv_over over[IN_FLIGHT][OVERS]; /* the layers of the game over each picture */
+    volatile uint32_t seen[IN_FLIGHT][OVERS]; /* written by the GPU: the layer had something */
 } tv_shared;
 _Static_assert(sizeof(tv_args) <= 256, "tv_args");
 
@@ -43,6 +46,7 @@ static image_layout g_layout; /* what g_table was made for */
 static uint32_t g_table, g_table_used[TABLES], g_sheet_used[SHEETS];
 static tv_panel g_panels[SHEETS][TV_PANELS];
 static uint32_t g_sheet;
+static uint32_t g_over_seen[OVERS]; /* g_sequence when each layer of the game last had something */
 static int g_lost; /* the GPU never gave it back: the memory stays */
 static os_memory g_images;   /* TV_IMAGES of them, for a game that gave none */
 static uint32_t g_images_width;
@@ -278,6 +282,7 @@ void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
         g_lens = gpu_place(GPU_LENS, (void *)(end + code));
         g_sequence = 0;
         g_layout.columns = 0;
+        memset(g_over_seen, 0, sizeof(g_over_seen));
         memset(g_table_used, 0, sizeof(g_table_used));
         memset(g_sheet_used, 0, sizeof(g_sheet_used));
         memset(g_panels, 0, sizeof(g_panels));
@@ -357,6 +362,34 @@ uint64_t tv_images(uint32_t *width)
     return at;
 }
 
+/* The layers of the game that go over this picture; how many. */
+static uint32_t find_overs(tv_shared *shared, uint32_t sequence, const image_layout *layout, int64_t flip_arg,
+                           const stream_image *image, uint32_t width, uint32_t height)
+{
+    uint32_t now = sequence % IN_FLIGHT, count = 0;
+    for (int n = 0; n < OVERS; n++) {
+        for (uint32_t i = 0; i < IN_FLIGHT; i++)
+            if (shared->seen[i][n])
+                g_over_seen[n] = sequence;
+        shared->seen[now][n] = 0;
+        if (sequence - g_over_seen[n] > OVER_RESTS && (sequence + (uint32_t)n) % OVER_LOOKS)
+            continue;
+        image_layout over;
+        image_over format;
+        float place[4];
+        if (!stream_over_layout(&over, layout, flip_arg, image, n) || !image_over_format(&image->over[n], &format))
+            continue;
+        image_tv_place(layout, &over, width, height, place);
+        const image_view *view = &over.view[0];
+        shared->over[now][count++] = (tv_over){
+            .source = format.source[0], .left = place[0], .across = place[1], .top = place[2], .down = place[3],
+            .x = view->x, .y = view->y, .width = view->width, .height = view->height, .columns = over.columns,
+            .red = format.red, .green = format.green, .blue = format.blue, .alpha = format.alpha, .number = (uint32_t)n,
+        };
+    }
+    return count;
+}
+
 int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t target, uint32_t width)
 {
     static gpu_submit submit;
@@ -405,6 +438,8 @@ int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t tar
         .columns = (uint64_t)shared->columns[g_table], .rows = (uint64_t)shared->rows[g_table],
         .source = image->base, .target = target, .red = format.red, .green = format.green,
         .blue = format.blue, .mask = format.mask, .width = width, .height = height,
+        .overs = find_overs(shared, sequence, &layout, flip_arg, image, width, height),
+        .over = (uint64_t)shared->over[sequence % IN_FLIGHT], .seen = (uint64_t)shared->seen[sequence % IN_FLIGHT],
     };
     memcpy(args->panel, g_panels[sheet], sizeof(args->panel));
     work[count++] = (gpu_work){&g_program, args, width / 8, height / 8};

@@ -16,7 +16,7 @@ Não há datas prometidas.
    - a poeira de luz enquanto o jogo carrega (conforto, tamanho do sol, som), os números sobre o jogo, o botão Marcar e a última
      imagem que fica enquanto o jogo carrega;
    - legendas e tutoriais do Horizon durante o jogo, e mais dele que o começo;
-   - as camadas do Resident Evil Village com algo dentro, e o lugar dos painéis planos dele;
+   - Resident Evil Village: as vozes e a vibração, as legendas durante o jogo, e o lugar dos painéis planos dele;
    - Beat Saber com uma música inteira, som e vibração;
    - como os quadros extras ficam em movimento.
 3. **Defeitos**: o que os dois passos acima mostrarem, a abertura do Beat Saber que fica preta e o texto dos menus do Resident
@@ -26,8 +26,8 @@ Não há datas prometidas.
 
 ## Limites conhecidos
 
-- Legendas e avisos que o jogo desenha numa camada própria não aparecem na TV, nem quando é o processador, e não o chip
-  gráfico, que converte o vídeo.
+- Legendas e avisos que o jogo desenha numa camada própria não aparecem quando é o processador, e não o chip gráfico, que
+  converte o vídeo.
 - Um só firmware testado (13.60) e um só headset (Quest 2): para os outros, faltam [relatos](HEADSETS.pt-BR.md).
 - A conexão por cabo USB nunca foi testada, e o vídeo mais espaçado num Wi-Fi ruim só foi medido com um simulado.
 - Beat Saber: em 120 ele desenha de 91 a 120 imagens por segundo. Uma abertura ficou

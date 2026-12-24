@@ -246,6 +246,27 @@ void image_tv_tables(const image_layout *layout, uint32_t width, uint32_t height
             view->curved ? view->lens[1] : 0, place_line);
 }
 
+/* The TV shows less above and below than the headset, and that is where the subtitles are: the layers go on it this
+ * much smaller, around the middle. */
+#define TV_OVER_FIT 1.55f
+
+void image_tv_place(const image_layout *under, const image_layout *over, uint32_t width, uint32_t height, float place[4])
+{
+    const image_view *below = &under->view[0], *view = &over->view[0];
+    tv_part part = tv_part_of(under, width, height);
+    for (int down = 0; down < 2; down++) {
+        /* over is told for the part of the eye that goes in the video: first back to the whole eye */
+        int cut = below->part[down] > 0.0f;
+        float size = view->part[down] / (cut ? below->part[down] : 1.0f);
+        float start = view->from[down] - (cut ? below->from[down] : 0.0f) * size;
+        float pixels = (float)(down ? view->height : view->width);
+        float seen = down ? part.down : part.across, middle = (down ? part.top : part.left) + seen / 2;
+        float step = seen * TV_OVER_FIT / (float)(down ? height : width) * size * pixels;
+        place[down * 2] = (start + (middle - seen * TV_OVER_FIT / 2) * size) * pixels + step / 2 - 0.5f;
+        place[down * 2 + 1] = step;
+    }
+}
+
 /* ---- the same tables on the GPU ---- */
 
 static lens_axis axis_of(const image_layout *layout, uint32_t eye, uint32_t line, uint32_t use, uint64_t out,

@@ -64,6 +64,24 @@ void stream_layout(image_layout *out, int64_t flip_arg, const stream_image *imag
     out->view[0] = (image_view){0, 0, eye, image->height, 0.55f, 0.5f, 0, {{0}}, {0}, {0}};
 }
 
+/* A layer of the game over it: which part of the eye it covers, 0 to 1. */
+static float g_over_from[2], g_over_size[2] = {1, 1};
+int stream_over_layout(image_layout *out, const image_layout *under, int64_t flip_arg, const stream_image *image, int n)
+{
+    (void)under, (void)flip_arg;
+    const layer_over *over = &image->over[n];
+    if (!over->type)
+        return 0;
+    memset(out, 0, sizeof(*out));
+    out->layout = AVR_STEREO, out->columns = (over->width + 127) / 128, out->rows = (over->height + 127) / 128, out->slices = 1;
+    out->view[0] = (image_view){0, 0, over->width, over->height, 0.5f, 0.5f, 0, {{0}}, {0}, {0}};
+    for (int down = 0; down < 2; down++) {
+        out->view[0].from[down] = -g_over_from[down] / g_over_size[down];
+        out->view[0].part[down] = 1 / g_over_size[down];
+    }
+    return 1;
+}
+
 static stream_image picture(uint8_t *data)
 {
     stream_image image = {(uint64_t)data, g_width, g_height, (g_width + 127) / 128, (g_height + 127) / 128,
@@ -125,6 +143,55 @@ static void straight(void)
         CHECK(!(v & 255), "%x", v);
     }
     free(data), free(target), free(columns), free(rows), free(out);
+}
+
+/* The second layer of the game: white on its left half, half dark on the right, nothing on its lower half. */
+static void layers(void)
+{
+    enum { SIDE = 1000, BLOCKS = 8 };
+    stream_image image = picture(0);
+    size_t bytes = (size_t)image.columns * image.rows << 16;
+    uint8_t *data = malloc(bytes), *target = malloc((size_t)TV_COLUMNS * 17 << 16), *layer = calloc(BLOCKS * BLOCKS, 1 << 16);
+    uint32_t *out = malloc(TV_WIDTH * TV_HEIGHT * 4);
+    for (size_t i = 0; i < bytes / 4; i++)
+        ((uint32_t *)data)[i] = 512u << 20 | 512u << 10 | 512u;
+    for (uint32_t y = 0; y < SIDE / 2; y++)
+        for (uint32_t x = 0; x < SIDE; x++)
+            *(uint32_t *)(layer + tv_address(lens_place(LENS_COLUMNS, BLOCKS, 0, 1, x), lens_place(LENS_LINES, BLOCKS, 0, 1, y))) =
+                x < SIDE / 2 ? 0xFFFFFFFF : 0x80000000;
+    image.base = (uint64_t)data;
+    image.over[1] = (layer_over){.type = LAYER_PANEL, .width = SIDE, .height = SIDE, .base = {(uint64_t)layer, (uint64_t)layer},
+                                 .words = {0, 0x38u << 20, 0, 0x1Bu << 20 | 4u | 5u << 3 | 6u << 6 | 7u << 9}};
+    for (int i = 0; i < 2; i++)
+        g_over_from[i] = 0.25f, g_over_size[i] = 0.5f;
+    g_config.tv = 1, g_device.tv = AVR_TV_CLEAN;
+    tv_update(3000000, 60, 30000);
+    CHECK(tv_draw(&image, &image, 0, (uint64_t)target, TV_WIDTH) == 1 && g_given->overs == 1);
+    show(out);
+    double part = 0.86 * (2000.0 / 2040) * 9 / 16;
+    for (uint32_t y = 60; y < TV_HEIGHT; y += 200)
+        for (uint32_t x = 70; x < TV_WIDTH; x += 90) {
+            double u = (0.55 + 0.86 * 1.55 * ((x + 0.5) / TV_WIDTH - 0.5) - 0.25) * 2, v = (0.5 + part * 1.55 * ((y + 0.5) / TV_HEIGHT - 0.5) - 0.25) * 2;
+            if (fabs(u) < 0.01 || fabs(u - 0.5) < 0.01 || fabs(u - 1) < 0.01 || fabs(v) < 0.01 || fabs(v - 0.5) < 0.01)
+                continue;
+            int there = u > 0 && u < 1 && v > 0 && v < 0.5;
+            NEAR(out[y * TV_WIDTH + x] & 255, !there ? 128 : u < 0.5 ? 255 : 64, 1.5);
+        }
+    const tv_shared *shared = g_memory.address;
+    CHECK(shared->seen[g_sequence % IN_FLIGHT][1] == 1 && !shared->seen[g_sequence % IN_FLIGHT][0]);
+    /* Empty from now on: looked at only once in a while, until it has something again. */
+    memset(layer, 0, (size_t)BLOCKS * BLOCKS << 16);
+    int looked = 0;
+    for (uint32_t i = 0; i < OVER_RESTS + IN_FLIGHT + 60; i++) {
+        CHECK(tv_draw(&image, &image, 0, (uint64_t)target, TV_WIDTH) == 1);
+        looked += i >= OVER_RESTS + IN_FLIGHT && g_given->overs;
+    }
+    CHECK(looked == 60 / OVER_LOOKS, "%d", looked);
+    ((tv_shared *)g_memory.address)->seen[g_sequence % IN_FLIGHT][1] = 1;
+    for (int i = 0; i < 10; i++)
+        CHECK(tv_draw(&image, &image, 0, (uint64_t)target, TV_WIDTH) == 1 && g_given->overs == 1);
+    tv_release();
+    free(data), free(target), free(layer), free(out);
 }
 
 static void life(void)
@@ -345,6 +412,7 @@ int main(int count, char **args)
     if (count == 7)
         return photo(args);
     run_case("straight picture, cut to 16:9", straight);
+    run_case("layers of the game over it", layers);
     run_case("memory, options and a slow GPU", life);
     run_case("images for a game that gave none", ours);
     run_case("panels", panels);

@@ -32,9 +32,10 @@ Without `/data/othervisor/config.ini`, `libOthervisorStream` is not loaded and n
 
 **Layers.** A game may list more layers to go over its picture, with opacity: one picture per eye (type `0x10`; Horizon puts
 its notices, subtitles and tutorials there) or a flat panel at some place in front of the person (`0x11`; Village lists three,
-seen only empty so far). The same shader mixes up to four of them, each point in the same direction. They are nearly always
+and one holds the captions of its menus). The same shader mixes up to four of them, each point in the same direction. They are nearly always
 empty, so one with nothing lately is only looked at every sixth picture. Panels are taken as fixed to the head and not turned.
-The CPU conversion and the picture of the TV show only the first layer.
+The picture of the TV mixes them too, two thirds of their size around the middle: it shows less above and below than the headset,
+and the captions are there. The CPU conversion, and the TV with `tv=0`, show only the first layer.
 
 **Pauses.** Games stop drawing for some seconds to load. The headset stays in the session for up to 20 seconds, with the last
 picture, unless the game turned VR off or the person asks for the PS5 screen.
@@ -95,6 +96,7 @@ to Android's package installer, through the only Java class of the project. The 
 | Another program held the good place of the video encoder when the game opened, and the video stayed at a fifth of the speed | try for it four times, and again after 5, 20 and 80 seconds |
 | A burst of packets did not fit the queue of a weak Wi-Fi | space the bursts more while packets are lost (200 to 800 µs) |
 | Village sends part of its sound as ambisonics, a port for each of 36 channels, and adding them up cancelled what came from some sides | use the first two channels as what they are, and the position of each other sound |
+| Village cleans its samples as soon as it has given them to a sound port, and says their size where others say that of a pointer: only silence reached the headset | mix each port when its samples are given, as the system does, and not when the block ends |
 | Some games call the headset through import tables of their own plugins, or load the tracker late | hook the import tables of loaded modules, again when new ones appear |
 | Unity draws one eye per texture slice and checks the Sense controllers in other places | handle both layouts; report the controllers connected |
 | A function a game needs was missing from the public lists | implement the graphics one it expects |
