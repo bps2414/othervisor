@@ -196,7 +196,10 @@ def main():
          path.relative_to(ROOT) if path.is_relative_to(ROOT) else path, out / f"{path.stem}.o") for path in sources])
 
     key, password = signing_key(jdk)
-    icon(out / "res/drawable-nodpi/icon.png")
+    drawn = Stamp(out / "icon.stamp", digest_of(ROOT / "brand/brand.py"), out / "res/drawable-nodpi/icon.png")
+    if not drawn.fresh():  # it takes seconds to draw
+        icon(out / "res/drawable-nodpi/icon.png")
+        drawn.write()
     java, final = HERE / "src/Updater.java", ROOT / "dist/Othervisor.apk"
     # The same sources, signed with the same key, are the same app: no need to put it together again.
     build_id = digest_of(*made, java, loader, out / "res/drawable-nodpi/icon.png", HERE / "AndroidManifest.xml",

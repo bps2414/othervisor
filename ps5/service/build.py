@@ -18,6 +18,7 @@ import re
 import subprocess
 import sys
 import tarfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
@@ -117,7 +118,10 @@ def main():
                         help="take updates from https://ADDRESS, whose certificate AUTHORITY signed; never release it")
     args = parser.parse_args()
     out = work_folder("service-host" if args.host else "service-update-test" if args.update_test else "service")
-    icon(out / "icon0.png")
+    drawn = Stamp(out / "icon0.stamp", digest_of(ROOT / "brand/brand.py"), out / "icon0.png")
+    if not drawn.fresh():  # it takes seconds to draw
+        icon(out / "icon0.png")
+        drawn.write()
     (out / "update_keys.h").write_text(keys_header(update_keys()))
     folder = args.host[1] if args.host else "/data/othervisor"
     authorities, test = fetch(AUTHORITIES_URL, AUTHORITIES_SHA256), []
@@ -177,8 +181,8 @@ def main():
     if args.host:
         link(target)
     else:
-        link(whole)
-        link(target, "-Wl,--strip-debug")
+        with ThreadPoolExecutor() as pool:
+            list(pool.map(lambda options: link(*options), ((whole,), (target, "-Wl,--strip-debug"))))
         if not args.update_test:
             keep_symbols("othervisor", build_id, whole)
     Stamp(out / "stamp", build_id, target).write()
