@@ -80,9 +80,14 @@ class PS5:
     def state(self, seconds=6):
         """What the page of the service shows, or None when it does not answer."""
         try:
-            return json.loads(self.get("/api/state", seconds))
+            state = json.loads(self.get("/api/state", seconds))
         except (OSError, ValueError):
             return None
+        # What the last game wrote stays on the console after it closes, also when the console restarts.
+        if state["now"] - int(state["state"].get("time") or 0) >= 10:
+            state["game"] = None
+            state["state"] |= {"connected": "0", "fps": "0"}
+        return state
 
     @contextlib.contextmanager
     def ftp(self):

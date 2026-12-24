@@ -13,12 +13,17 @@ STILL = 0.25    # mean change between two pictures below which it is the same on
 MOVED = 4.0     # and above which a part of it certainly changed
 
 
+def source(path):
+    """The input of ffmpeg: what the PS5 sends is recorded with no times in it, and a rate has to be told."""
+    return [*(["-framerate", "60"] if Path(path).suffix in (".h264", ".h265") else []), "-i", path]
+
+
 def frames(path, fps=5, seconds=60):
     """The pictures of a video or photo, small and gray, as bytes."""
     size = WIDTH * HEIGHT
     rate = [] if Path(path).suffix in (".png", ".jpg") else ["-t", seconds, "-vf"]
     scale = f"scale={WIDTH}:{HEIGHT}:flags=area,format=gray"
-    done = ffmpeg("-i", path, *(rate + [f"fps={fps},{scale}"] if rate else ["-vf", scale]), "-f", "rawvideo", "-")
+    done = ffmpeg(*source(path), *(rate + [f"fps={fps},{scale}"] if rate else ["-vf", scale]), "-f", "rawvideo", "-")
     data = done.stdout
     if len(data) < size:
         raise Problem(f"{Path(path).name}: no picture in it. {done.stderr.decode(errors='replace')[-300:]}")
@@ -98,5 +103,6 @@ def check(path, eyes=False, fps=5, still_is_wrong=True):
 
 def snapshot(video, target, at=None):
     """One picture of a video as a file, whole."""
-    done = ffmpeg(*(["-ss", at] if at else []), "-i", video, "-frames:v", "1", target)
+    # -ss after the input: without times in the file there is nowhere to jump to
+    done = ffmpeg(*source(video), *(["-ss", at] if at else []), "-frames:v", "1", target)
     return target if not done.returncode and Path(target).exists() else None
