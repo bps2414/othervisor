@@ -171,7 +171,14 @@ def install(ps5=None, quest=None):
                     quietly(othervisor.install_service, ftp, ps5.host)
     if quest and "Othervisor.apk" in sent:
         code, text = quest.adb("install", "-r", DIST / "Othervisor.apk", seconds=180)
-        if code or "Success" not in text:
+        if "UPDATE_INCOMPATIBLE" in text:  # a released one: another key, and Android only changes it by erasing its settings
+            there, here = quest.facts()["app"], (ROOT / "quest/VERSION").read_text().strip()
+            if there != here:
+                raise Problem(f"the app on the headset is the released {there}, signed with another key: install the released {here} "
+                              "over it, or uninstall it first, which erases its settings")
+            say(f"the headset stays with the released {there}, signed with another key: what changed here in the app is not in it")
+            sent.remove("Othervisor.apk")
+        elif code or "Success" not in text:
             raise Problem(f"the headset refused the app: {text}")
     say("sent: " + ", ".join(sent) if sent else "the devices already have this version")
     return sent

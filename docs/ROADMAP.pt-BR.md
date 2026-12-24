@@ -10,8 +10,8 @@ Não há datas prometidas.
    jogo. Junto: instalar, desinstalar, a migração da instalação antiga (AnyVR), queda de rede no meio de um jogo (uma vez,
    trocar o cabo do console o travou), jogo suspenso e retomado, e a gravação automática de clipes do console ligada.
    Visto em 23/12/2026: achar os dois, `send` para o PS5, fotos da tela dele, e rodadas curtas do Horizon e do Beat Saber com o
-   headset simulado. Uma rodada ainda chama de defeito o preto de um jogo que carrega, e o `send` não atualiza um headset cujo
-   app veio de uma versão publicada, porque as chaves são diferentes.
+   headset simulado. Ainda não visto: uma rodada com o próprio headset, e o `send` deixando em paz um app que veio de uma versão
+   publicada, cuja chave é outra.
 2. **Uma pessoa com o headset na cabeça**:
    - a poeira de luz enquanto o jogo carrega (conforto, tamanho do sol, som), os números sobre o jogo, o botão Marcar e a última
      imagem que fica enquanto o jogo carrega;

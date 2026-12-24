@@ -10,8 +10,8 @@ No dates are promised.
    game. With it: install, uninstall, the move from the old AnyVR installation, a network drop in the middle of a game (once,
    swapping the console's cable froze it), a suspended and resumed game, and the console's automatic clip recording on.
    Seen on 2026-12-23: finding both, `send` to the PS5, photos of its screen, and short rounds of Horizon and Beat Saber with the
-   fake headset. A round still calls the black of a game that loads a fault, and `send` cannot update a headset whose app
-   came from a release, because the keys differ.
+   fake headset. Not seen yet: a round with the headset itself, and `send` leaving alone an app that came from a release, whose
+   key is another.
 2. **A person with the headset on**:
    - the dust of light while a game loads (comfort, the size of the sun, its sound), the numbers over the game, the Mark button
      and the last picture staying while a game loads;

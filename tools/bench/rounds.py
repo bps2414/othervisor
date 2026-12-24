@@ -321,9 +321,12 @@ def play(ps5, headset, title, seconds, folder, enter=150, settings=(), on_sample
             except (Exception, SystemExit) as error:
                 say(f"while putting things back: {error}")
     facts_after = headset.facts()
-    for video in headset.videos():
+    videos = headset.videos()
+    for video in videos:
         with contextlib.suppress(Problem, subprocess.TimeoutExpired):
-            problems += pictures.check(video, eyes=True)["problems"]
+            told = pictures.check(video, eyes=True)
+            problems += [one for one in told["problems"]
+                         if not loading(one, told["pictures"] / 5, video == videos[-1])]
     if (folder / "headset.png").exists():
         problems += pictures.check(folder / "headset.png")["problems"]
     metrics = measure(samples, started, first, facts_before, facts_after, seconds)
@@ -333,6 +336,12 @@ def play(ps5, headset, title, seconds, folder, enter=150, settings=(), on_sample
               "settings": list(settings), "version": None}
     (folder / "samples.json").write_text(json.dumps(samples), encoding="utf-8")
     return result
+
+
+def loading(problem, seconds, last):
+    """The black before the first picture of a game: in the PS5 screen, recorded before the game is in VR, or at the start
+    of the video of the game. One that lasts until its end is still a fault."""
+    return problem["kind"] == "black" and (not last or problem["at"] < 1 and problem["at"] + problem["seconds"] < seconds - 1)
 
 
 def problems_of_silence(problems):
