@@ -485,6 +485,7 @@ def explain(args):
 
 def pc_arguments(p):
     p.add_argument("--video", type=Path, help="H.264 or H.265 the fake PS5 shows (default: a test picture)")
+    p.add_argument("--loading", action="store_true", help="the game loads in the dark first, and twice more later on")
     p.add_argument("--calls", type=Path, help="calls recorded from a game: plays them with the real libraries of the PS5")
     p.add_argument("--network", default="good", help="good, weak-wifi, busy-router, cable-pulled, or loss=2,delay=20,jitter=10")
     p.add_argument("--profile", default="quest2", help="headset to look like: quest2, quest3, quest3s, questpro")

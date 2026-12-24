@@ -19,7 +19,7 @@ constexpr uint32_t PS = 1u << 16, CREATE = 1u << 0, OPTIONS = 1u << 3, TOUCHPAD 
 enum : uint32_t { // widget numbers; the same plus MOVING for a second animation of the widget
     TABS = 1, LANGUAGE = 10, CLOSE = 11, PADS = 20, SHOW = 30, STICK = 40, SIZE = 50, FAR, CURVE, CENTER, RESET,
     LEVELS = 60, HERTZ = 70, TEST = 80, BACK = 81, PROGRESS = 82, SWAPS = 100, AROUND = 110,
-    FRAME = 120, POWER = 130, SHARP = 140, SMOOTH = 145, TV = 150, UPDATE = 160, MARK = 161, NUMBERS = 170, CORNER = 180, MOVING = 1000,
+    FRAME = 120, POWER = 130, SHARP = 140, SMOOTH = 145, TV = 150, UPDATE = 160, MARK = 161, NUMBERS = 170, CORNER = 180, LOADING = 190, MOVING = 1000,
 };
 
 std::string meters(float value, char comma)
@@ -114,10 +114,10 @@ void Panel::slider(uint32_t id, float y, const std::string &name, const std::str
             blend(ACCENT, ACCENT_LIGHT, lit));
 }
 
-void Panel::row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &chosen)
+void Panel::row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &chosen, float tall)
 {
-    ui_.text(LEFT, y + 38, text_(name), 28, 600, TEXT, Align::Left, 280);
-    int picked = choice(id, {LEFT + 300, y, WIDE - 300, 58}, options, chosen);
+    ui_.text(LEFT, y + tall / 2 + 9, text_(name), 28, 600, TEXT, Align::Left, 280);
+    int picked = choice(id, {LEFT + 300, y, WIDE - 300, tall}, options, chosen);
     if (picked >= 0)
         chosen = picked;
 }
@@ -451,7 +451,7 @@ void Panel::page_picture(const PanelView &view)
     float each = (WIDE - 32) / 3;
     for (int i = 0; i < 3; i++) {
         uint32_t id = LEVELS + static_cast<uint32_t>(i);
-        Box at = {LEFT + (each + 16) * static_cast<float>(i), TOP - 8, each, 214};
+        Box at = {LEFT + (each + 16) * static_cast<float>(i), TOP - 8, each, 196};
         bool chosen = level == LEVEL[i].name;
         if (touch(id, at, ready) && !chosen) {
             ask_.level = level_asked_ = LEVEL[i].name;
@@ -462,15 +462,15 @@ void Panel::page_picture(const PanelView &view)
         std::string name = std::string("level.") + LEVEL[i].name;
         ui_.box(at, 24, fill, blend(fill, NIGHT, 0.35f), blend(blend(LINE, STRONG, lit), ACCENT, on), 2 + on);
         float x = at.x + 26;
-        ui_.text(x, at.y + 58, LEVEL[i].size, 44, 700, ready ? TEXT : FAINT);
-        ui_.text(x, at.y + 98, text_(name), 28, 650, ready ? blend(TEXT, ACCENT_LIGHT, on) : FAINT, Align::Left, each - 48);
-        ui_.paragraph(x, at.y + 134, each - 48, text_(name + "_d"), 22, 450, SOFT);
+        ui_.text(x, at.y + 53, LEVEL[i].size, 44, 700, ready ? TEXT : FAINT);
+        ui_.text(x, at.y + 91, text_(name), 28, 650, ready ? blend(TEXT, ACCENT_LIGHT, on) : FAINT, Align::Left, each - 48);
+        ui_.paragraph(x, at.y + 123, each - 48, text_(name + "_d"), 22, 450, SOFT);
         if (on > 0) {
             ui_.box({at.x + each - 58, at.y + 24, 34, 34}, 17, ACCENT.fade(on));
             ui_.icon(Icon::Good, at.x + each - 41, at.y + 41, 24, ON_ACCENT.fade(on));
         }
     }
-    ui_.paragraph(LEFT, TOP + 242, WIDE,
+    ui_.paragraph(LEFT, TOP + 224, WIDE,
                   text_(!ready ? "p.level_no_ps5" : level == "custom" ? "p.level_custom" : "p.level_help"),
                   23, 450, SOFT);
 
@@ -487,24 +487,27 @@ void Panel::page_picture(const PanelView &view)
             chosen = static_cast<int>(i);
     }
     int before = chosen;
-    row(HERTZ, TOP + 290, "p.hz", names, chosen);
+    constexpr float ROWS = TOP + 266, EACH = 56, TALL = 52;
+    row(HERTZ, ROWS, "p.hz", names, chosen, TALL);
     if (chosen != before)
         settings_.hz = rates[static_cast<size_t>(chosen)];
-    row(POWER, TOP + 352, "p.performance", {text_("p.automatic"), text_("p.performance.1"), text_("p.performance.2")}, settings_.power);
-    row(SMOOTH, TOP + 414, "p.smooth", {text_("p.smooth.0"), text_("p.smooth.1")}, settings_.smooth);
-    row(SHARP, TOP + 476, "p.sharp", {text_("p.sharp.0"), text_("p.sharp.1"), text_("p.sharp.2")}, settings_.sharp);
-    row(TV, TOP + 538, "p.tv", {text_("p.tv.0"), text_("p.tv.1"), text_("p.tv.2"), text_("p.tv.3")}, settings_.tv);
+    row(POWER, ROWS + EACH, "p.performance", {text_("p.automatic"), text_("p.performance.1"), text_("p.performance.2")}, settings_.power, TALL);
+    row(SMOOTH, ROWS + 2 * EACH, "p.smooth", {text_("p.smooth.0"), text_("p.smooth.1")}, settings_.smooth, TALL);
+    row(SHARP, ROWS + 3 * EACH, "p.sharp", {text_("p.sharp.0"), text_("p.sharp.1"), text_("p.sharp.2")}, settings_.sharp, TALL);
+    row(TV, ROWS + 4 * EACH, "p.tv", {text_("p.tv.0"), text_("p.tv.1"), text_("p.tv.2"), text_("p.tv.3")}, settings_.tv, TALL);
+    row(LOADING, ROWS + 5 * EACH, "p.loading", {text_("p.loading.0"), text_("p.loading.1"), text_("p.loading.2")}, settings_.loading, TALL);
     // What the option under the pointer does.
     static const struct {
         uint32_t id;
         const char *text;
-    } HELP[] = {{HERTZ, "p.hz_help"}, {POWER, "p.performance_d"}, {SMOOTH, "p.smooth_d"}, {SHARP, "p.sharp_d"}, {TV, "p.tv_d"}};
+    } HELP[] = {{HERTZ, "p.hz_help"}, {POWER, "p.performance_d"}, {SMOOTH, "p.smooth_d"}, {SHARP, "p.sharp_d"}, {TV, "p.tv_d"},
+                {LOADING, "p.loading_d"}};
     const char *help = nullptr;
     for (const auto &one : HELP)
         if (hovered_ > one.id && hovered_ < one.id + 5)
             help = one.text;
     std::string now = view.rate ? " " + phrase("p.hz_now", std::to_string(view.rate)) : "";
-    ui_.paragraph(LEFT, TOP + 624, WIDE, help ? text_(help) : text_(view.cooling ? "p.hot" : "p.point") + now, 23, 450,
+    ui_.paragraph(LEFT, TOP + 626, WIDE, help ? text_(help) : text_(view.cooling ? "p.hot" : "p.point") + now, 23, 450,
                   view.cooling && !help ? WARN : SOFT);
 }
 

@@ -11,7 +11,7 @@ Comece por `othervisor.py status --host ENDERECO_DO_PS5` e pelo teste da aba de 
 | O app não abre a rede | Outro app está usando a porta 9777 (por exemplo o app antigo, AnyVR). Feche ou remova, reinicie o headset. |
 | A página não responde | O serviço não subiu: rode `install` de novo, ou reinicie o console e o homebrew. |
 | O jogo diz que não há PS VR2 | Bibliotecas não carregadas: o `status` tem de mostrá-las como nossas, com as bibliotecas falsas globais do ShadowMount+ ligadas. Feche o jogo por completo e abra de novo. |
-| Imagem preta | Os jogos carregam no escuro: o Horizon Call of the Mountain leva uns 45 segundos, e o app avisa que o jogo está carregando. Passado um minuto, feche o jogo no PS5 e abra de novo. |
+| Imagem preta | Os jogos carregam no escuro: o Horizon Call of the Mountain leva uns 45 segundos, e o app mostra uma poeira de luz e avisa que o jogo está carregando (**Ao carregar**, na aba Imagem do painel, deixa tudo preto). Passado um minuto, feche o jogo no PS5 e abra de novo. |
 | Imagem parada, ou ainda preta | Desligue **Todos os recursos de vídeo** (em Avançado, na página) ou escolha Economia. |
 | O jogo não abre | Use Recomendado em vez de Máximo; `extra_memory` tira memória do jogo. Se continuar, desinstale e abra uma issue. |
 | Engasgos, atraso crescendo | A página e a aba Conexão dizem se a causa é a rede ou o jogo. Se for a rede: baixe o nível ou o `bitrate`, deixe **Ajustar à rede** ligado; PS5 no cabo; Quest em 5 GHz perto do roteador. Acima de uns 30 Mbit/s o atraso pode se acumular num Wi-Fi comum. |

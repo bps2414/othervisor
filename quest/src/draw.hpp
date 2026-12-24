@@ -20,6 +20,8 @@ struct Area { // of the picture of one eye, from 0 to 1, from the top left
     float left = 0, top = 0, width = 1, height = 1;
 };
 
+GLuint make_program(const char *vertex, const char *fragment); // 0 = did not build, and the log says why
+
 class Draw {
 public:
     bool start(); // creates the context and makes it current on this thread
@@ -47,6 +49,9 @@ public:
     static constexpr int PATCH = 128;
     bool patch(std::vector<uint8_t> &pixels, avr_frame &info);
 
+    // Looks at the whole open picture; answers with the brightest point of the one of the call before, 0 to 255, or -1.
+    int brightest();
+
 private:
     void mesh(float *vertices, const avr_frame &info, int eye);
     void copy_patch(const avr_frame &info);
@@ -65,6 +70,14 @@ private:
         bool full = false;
     } patches_[2];
     int patch_next_ = 0;
+
+    static constexpr int LOOK_WIDTH = 64, LOOK_HEIGHT = 32;
+    GLuint look_ = 0, look_target_ = 0;
+    struct {
+        GLuint buffer = 0;
+        bool full = false;
+    } looks_[2];
+    int look_next_ = 0;
 
     EGLImageKHR image_ = EGL_NO_IMAGE_KHR;
     avr_frame info_{};

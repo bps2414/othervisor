@@ -19,8 +19,8 @@ undefined-behaviour sanitizers, and checks: poses and prediction, buttons, the s
 network thread and the game's threads, the video being turned on and off, the reading of a game's
 files, the fake headset library, configuration, the mix of the game's sound, memory, encoder
 setup, bitrate control, packets on both sides, the network and the fake devices talking to each other, picture
-pacing, TV picture, lens correction, the layers a game puts over its picture, the numbers over the game and the headset
-panel.
+pacing, TV picture, lens correction, the layers a game puts over its picture, the numbers over the game, what shows
+and sounds while a game loads, and the headset panel.
 
 Each test runs in a folder of its own, and those of the network in a network of their own. Those that measure time get the
 processors they need, and the others wait. What waits for a clock only to see it pass uses a made-up clock.

@@ -39,7 +39,9 @@ analógicos.
 - **PS5**: controles do console e, com um jogo em VR, a troca entre o jogo e a tela do PS5.
 - **Tela**: tamanho, distância, curvatura, cenário e moldura do telão. Vale também para jogos que desenham fora
   do VR.
-- **Imagem**: nível de qualidade, taxa da tela, nitidez, desempenho do headset e o que a TV mostra durante o VR.
+- **Imagem**: nível de qualidade, taxa da tela, nitidez, desempenho do headset, o que a TV mostra durante o VR e o
+  que você vê enquanto o jogo carrega: uma poeira de luz (com um som suave só na primeira vez que o jogo entra em VR), sem som ou
+  tudo preto.
 - **Conexão**: estado da rede e o teste que confere o Wi-Fi, o console e a rede e escolhe a qualidade. A versão e as
   atualizações também ficam aqui: veja [INSTALL.pt-BR.md](INSTALL.pt-BR.md#atualizar).
 - **Números**: como o jogo está indo, por cima dele, no canto que você escolher ou embaixo, no meio. **Simples** mostra quadros por segundo,

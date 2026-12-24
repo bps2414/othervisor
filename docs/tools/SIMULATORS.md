@@ -22,4 +22,5 @@ uv run --no-project python tools/simulators/fake_ps5.py video.h264 --host HEADSE
 ```
 
 The video must be H.264 or H.265 in Annex B, with no B-frames and frequent whole pictures. It also sends a
-440 Hz tone, and rumble while a trigger is pulled.
+440 Hz tone, and rumble while a trigger is pulled. With `--loading BLACK`, a black video of the same size, it plays a game that
+loads in the dark, plays, loads again and stops on a picture, without the tone; `othervisor.py pc --loading` makes that video.

@@ -101,7 +101,7 @@ private:
     void version(const PanelView &view, float y);
 
     // A name on the left, the options on the right.
-    void row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &chosen);
+    void row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &chosen, float tall = 58);
     void menu_mark(float x, float y, float size, const Tint &color); // the three lines of the menu button
     void controllers(float x, float y, float scale); // 904 x 240 points, times scale
     void combinations(float x, float y, float wide, float height, float size);

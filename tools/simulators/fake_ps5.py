@@ -54,6 +54,8 @@ BODY = {
 BODY[ASK_CLOCK], BODY[ANNOUNCE] = BODY[CLOCK], BODY[JOIN]
 CHUNK_HEAD = struct.Struct("<IHHIQ")        # avr_video, without the header
 FRAME = struct.Struct("<I4B2H2Qi3f4f8f2HI")  # avr_frame
+# What a game does with --loading, over and over: loads in the dark, plays, loads again, plays and stops on a picture.
+LOADING = ((14, "black"), (23, "plays"), (7, "black"), (4, "plays"), (5, "stopped"), (4, "plays"))
 BUTTONS = ("A", "B", "X", "Y", "L3", "R3", "MENU", "L2", "R2", "OPTIONS", "CREATE")
 
 
@@ -237,8 +239,9 @@ def crop(b, width, height, chroma, fields):
 # ---- console ----
 
 class Console:
-    def __init__(self, options, frames, width, height):
+    def __init__(self, options, frames, width, height, black=()):
         self.options, self.frames, self.width, self.height = options, frames, width, height
+        self.black = black
         self.socket = open_socket()
         try:
             self.announces = open_socket(PORT_SERVICE)
@@ -355,7 +358,7 @@ class Console:
         while self.running:
             due += SOUND_FRAMES / 48000
             time.sleep(max(0.0, due - time.perf_counter()))
-            if not self.session:
+            if not self.session or self.black:  # no tone from a game that loads
                 continue
             tone = [int(8000 * math.sin((sample + i) * 440 * math.tau / 48000))
                     for i in range(SOUND_FRAMES)]
@@ -400,6 +403,7 @@ class Console:
         number = at = 0
         due = shown = time.perf_counter()
         limit = self.options.seconds
+        frames, joined, begun = self.frames, 0, 0
         while not limit or time.perf_counter() - self.start < limit:
             due = max(due + 1 / self.options.fps, time.perf_counter() - 0.1)
             time.sleep(max(0.0, due - time.perf_counter()))
@@ -408,13 +412,29 @@ class Console:
                 self.report()
             if not self.session:
                 continue
+            if self.black:
+                if joined != self.joined:
+                    joined, begun = self.joined, time.perf_counter()
+                does = self.does(time.perf_counter() - begun)
+                if does == "stopped":
+                    continue
+                if (does == "black") != (frames is self.black):
+                    frames, at, self.want_key = self.black if does == "black" else self.frames, 0, True
             if self.want_key:
                 self.want_key = False
-                while not self.frames[at][0]:
-                    at = (at + 1) % len(self.frames)
+                while not frames[at][0]:
+                    at = (at + 1) % len(frames)
             number += 1
-            self.send_frame(number, *self.frames[at])
-            at = (at + 1) % len(self.frames)
+            self.send_frame(number, *frames[at])
+            at = (at + 1) % len(frames)
+
+    @staticmethod
+    def does(seconds):
+        seconds %= sum(long for long, _ in LOADING)
+        for long, what in LOADING:
+            if seconds < long:
+                return what
+            seconds -= long
 
     def report(self):
         c, s = self.count, self.state
@@ -477,6 +497,7 @@ def main():
     p.add_argument("--picture", choices=("eyes", "flat"), default="eyes", help="eyes side by side or cinema")
     p.add_argument("--size", help="if the file does not say: 2560x1440")
     p.add_argument("--title", default="FAKE00000", help="game title id sent to the headset")
+    p.add_argument("--loading", metavar="BLACK", help="a black video of the same size: plays a game that loads in the dark")
     p.add_argument("--loss", type=float, default=0, help="%% of packets thrown away on purpose")
     p.add_argument("--seconds", type=float, default=0, help="stops by itself; 0 = until Ctrl+C")
     options = p.parse_args()
@@ -496,7 +517,11 @@ def main():
     print(f"video: {len(frames)} pictures, {keys} whole, {size[0]}x{size[1]}", flush=True)
     if len(frames) > keys * options.fps:
         print("  few whole pictures: each request from the headset jumps far ahead (use -g 30)")
-    return Console(options, frames, *size).run()
+    black = ()
+    if options.loading:
+        with open(options.loading, "rb") as f:
+            black = split_frames(f.read(), hevc)
+    return Console(options, frames, *size, black).run()
 
 
 if __name__ == "__main__":

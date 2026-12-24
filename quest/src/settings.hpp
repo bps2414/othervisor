@@ -24,6 +24,7 @@ struct Settings {
     int tv = 0;                                     // AVR_TV_*
     int smooth = 0;                                 // 1 = makes the pictures between the ones of the game
 
+    int loading = 2;                                // while a game loads: 0 = black, 1 = dust of light, 2 = and its sound
     int numbers = 0;                                // over the game: 0 = none, 1 = three of them, 2 = all
     int corner = 0;                                 // where: 0 and 1 = above, 2 and 3 = below, left and right; 4 = below, middle
 
@@ -94,6 +95,7 @@ private:
         {"frame", &Settings::frame, 2}, {"power", &Settings::power, 2},
         {"sharp", &Settings::sharp, 2}, {"tv", &Settings::tv, 3},
         {"smooth", &Settings::smooth, 1}, {"numbers", &Settings::numbers, 2},
+        {"loading", &Settings::loading, 2},
         {"corner", &Settings::corner, 4}};
 
     static void number(const char *text, float low, float high, float &out)

@@ -84,6 +84,7 @@ def through_wsl(args):
         if value := getattr(args, name):
             line += [f"--{name.replace('_', '-')}", linux_path(value)]
     line += ["--hidden"] if args.hidden else []
+    line += ["--loading"] if args.loading else []
     line += ["--json"] if args.json else []
     line += ["--script", *args.script] if args.script else []
     done = subprocess.run(line, cwd=ROOT, stdout=subprocess.PIPE if args.json else None)
@@ -106,6 +107,16 @@ def test_video(folder):
                       "ultrafast", "-bf", "0", "-g", "30", "-b:v", "20M", "-pix_fmt", "yuv420p", path)
         if done.returncode:
             raise Problem(done.stderr.decode(errors="replace")[-500:])
+    return path
+
+
+def black_video(folder, source):
+    """Half a second of nothing in the size of that video: what a game that loads sends."""
+    path = folder / "black.h264"
+    done = ffmpeg("-r", "60", "-i", source, "-frames:v", "30", "-vf", "drawbox=t=fill:c=black", "-c:v", "libx264", "-preset",
+                  "ultrafast", "-bf", "0", "-g", "30", "-pix_fmt", "yuv420p", path)
+    if done.returncode:
+        raise Problem(done.stderr.decode(errors="replace")[-500:])
     return path
 
 
@@ -252,7 +263,9 @@ def inside(args, folder):
         ps5 = start("ps5", [sys.executable, "tools/bench/calls.py", "--play", args.calls, "--program", work / "calls",
                               *(["--once"] if args.hidden else [])])
     else:
-        ps5 = start("ps5", [sys.executable, "tools/simulators/fake_ps5.py", args.video or test_video(work)])
+        video = args.video or test_video(work)
+        ps5 = start("ps5", [sys.executable, "tools/simulators/fake_ps5.py", video,
+                            *(["--loading", black_video(folder, video)] if args.loading else [])])
     app = start("app", [work / "app"], env=env)
     began = time.monotonic()
     try:

@@ -31,6 +31,9 @@ A sensação da imagem em movimento, o conforto e o som continuam precisando de 
   vivo da página.
 - Os números sobre o jogo, o botão Marcar e a última imagem que fica enquanto o jogo carrega, dentro de um headset: o desenho
   foi visto num PC, e o lado do console foi testado com o headset simulado.
+- A poeira de luz enquanto o jogo carrega, dentro de um headset: só foi vista no app rodando no PC, com um PS5 falso que carrega no
+  escuro. Falta ver o conforto, o tamanho do sol, quanto ela pede de um Quest 2, o som junto com o de um jogo e se um jogo de
+  verdade, fechado e aberto de novo, ganha a sua abertura.
 - Legendas e tutoriais do Horizon durante o jogo: o que se viu voltar foi um aviso do menu.
 - As camadas do Resident Evil Village com algo dentro, e o lugar dos painéis planos dele.
 - Como os quadros extras ficam em movimento, e os passos contra o calor.

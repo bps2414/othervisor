@@ -37,7 +37,8 @@ In the panel you can make the left stick a D-pad and swap A with B, trigger with
 - **PS5**: controls of the console and, with a game in VR, a switch between the game and the PS5 screen.
 - **Screen**: size, distance, curve, scenery and frame of the virtual screen. It also applies to games that
   draw outside VR.
-- **Picture**: quality level, display rate, sharpness, headset performance, and what the TV shows during VR.
+- **Picture**: quality level, display rate, sharpness, headset performance, what the TV shows during VR, and what
+  you see while a game loads: a dust of light (with a soft sound only the first time a game goes into VR), without sound, or all black.
 - **Connection**: network state and **Test and set up**, which checks the Wi-Fi, the console and the network
   and picks a quality level. The version and its updates are here too: see [INSTALL.md](INSTALL.md#update).
 - **Numbers**: how the game is going, over it, in the corner you choose or low in the middle. **Simple** shows pictures per second, delay and

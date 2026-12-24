@@ -4,8 +4,10 @@
 #include "log.hpp"
 
 #include <EGL/eglext.h>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <string>
 
 namespace {
 constexpr int GRID = 48; // squares per side: the distortion is smooth
@@ -75,6 +77,25 @@ void main() {
 }
 )";
 
+// The brightest of 8 by 8 places of each piece of the video, both eyes at once.
+const char BRIGHTEST[] = R"(#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+uniform samplerExternalOES video;
+uniform vec2 crop;
+in vec2 inside;
+out vec4 color;
+void main() {
+    vec2 piece = 1.0 / vec2(LOOK_WIDTH, LOOK_HEIGHT), from = inside - piece * 0.5;
+    float most = 0.0;
+    for (int i = 0; i < 64; i++) {
+        vec3 c = texture(video, (from + piece * (vec2(i & 7, i >> 3) + 0.5) / 8.0) * crop).rgb;
+        most = max(most, max(c.r, max(c.g, c.b)));
+    }
+    color = vec4(most, 0.0, 0.0, 1.0);
+}
+)";
+
 // The picture before as the head of now would have seen it: what still moves is the game.
 const char TURNED[] = R"(#version 300 es
 precision highp float;
@@ -133,17 +154,6 @@ GLuint compile(GLenum kind, const char *source)
     return shader;
 }
 
-GLuint program(const char *vertex, const char *fragment)
-{
-    GLuint made = glCreateProgram();
-    glAttachShader(made, compile(GL_VERTEX_SHADER, vertex));
-    glAttachShader(made, compile(GL_FRAGMENT_SHADER, fragment));
-    glLinkProgram(made);
-    GLint ok = 0;
-    glGetProgramiv(made, GL_LINK_STATUS, &ok);
-    return ok ? made : 0;
-}
-
 GLuint plain_texture(GLenum format, int width, int height)
 {
     GLuint made = 0;
@@ -158,6 +168,17 @@ GLuint plain_texture(GLenum format, int width, int height)
     return made;
 }
 } // namespace
+
+GLuint make_program(const char *vertex, const char *fragment)
+{
+    GLuint made = glCreateProgram();
+    glAttachShader(made, compile(GL_VERTEX_SHADER, vertex));
+    glAttachShader(made, compile(GL_FRAGMENT_SHADER, fragment));
+    glLinkProgram(made);
+    GLint ok = 0;
+    glGetProgramiv(made, GL_LINK_STATUS, &ok);
+    return ok ? made : 0;
+}
 
 bool Draw::start()
 {
@@ -177,10 +198,21 @@ bool Draw::start()
     if (!eglMakeCurrent(display_, surface_, surface_, context_))
         return false;
 
-    program_ = program(VERTEX, FRAGMENT);
-    gray_ = program(VERTEX, GRAY);
-    turned_ = program(VERTEX, TURNED);
-    calm_ = program(VERTEX, CALM);
+    program_ = make_program(VERTEX, FRAGMENT);
+    gray_ = make_program(VERTEX, GRAY);
+    turned_ = make_program(VERTEX, TURNED);
+    calm_ = make_program(VERTEX, CALM);
+    std::string brightest = BRIGHTEST;
+    for (const auto &[name, value] : {std::pair<std::string, int>{"LOOK_WIDTH", LOOK_WIDTH}, {"LOOK_HEIGHT", LOOK_HEIGHT}})
+        brightest.replace(brightest.find(name), name.size(), std::to_string(value) + ".0");
+    look_ = make_program(VERTEX, brightest.c_str());
+    look_target_ = plain_texture(GL_RGBA8, LOOK_WIDTH, LOOK_HEIGHT);
+    for (auto &look : looks_) {
+        glGenBuffers(1, &look.buffer);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, look.buffer);
+        glBufferData(GL_PIXEL_PACK_BUFFER, LOOK_WIDTH * LOOK_HEIGHT * 4, nullptr, GL_STREAM_READ);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     const char *offered = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
     if (offered && strstr(offered, "GL_QCOM_motion_estimation"))
         estimate_ = reinterpret_cast<EstimateMotion>(eglGetProcAddress("glTexEstimateMotionQCOM"));
@@ -310,6 +342,40 @@ bool Draw::patch(std::vector<uint8_t> &pixels, avr_frame &info)
     }
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     return data != nullptr;
+}
+
+int Draw::brightest()
+{
+    if (image_ == EGL_NO_IMAGE_KHR || !look_)
+        return -1;
+    const float corners[] = {0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 1, 1, 1, 1};
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, look_target_, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_EXTERNAL_OES, texture_);
+    use(look_, 0, WHOLE, -1);
+    glViewport(0, 0, LOOK_WIDTH, LOOK_HEIGHT);
+    glBindBuffer(GL_ARRAY_BUFFER, corners_);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(corners), corners, GL_STREAM_DRAW);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 16, nullptr);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, looks_[look_next_].buffer);
+    glReadPixels(0, 0, LOOK_WIDTH, LOOK_HEIGHT, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    looks_[look_next_].full = true;
+    look_next_ ^= 1;
+    int most = -1;
+    if (auto &older = looks_[look_next_]; older.full) {
+        constexpr int SIZE = LOOK_WIDTH * LOOK_HEIGHT * 4;
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, older.buffer);
+        if (auto *data = static_cast<const uint8_t *>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, SIZE, GL_MAP_READ_BIT))) {
+            for (int i = 0; i < SIZE; i += 4)
+                most = std::max<int>(most, data[i]);
+            glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+        }
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    return most;
 }
 
 void Draw::close()

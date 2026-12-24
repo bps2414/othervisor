@@ -5,6 +5,17 @@
 O que mudou para quem joga, da mais nova para a mais antiga. Começa na 0.3.2; as versões anteriores estão descritas nas
 [releases](https://github.com/bps2414/othervisor/releases) (em inglês).
 
+## Próxima
+
+Só o app do headset muda.
+
+### Novo
+
+- **Luz no lugar do preto enquanto o jogo carrega.** Na primeira vez que um jogo entra em VR, uma corrente de poeira de luz se
+  abre em volta de você e forma o sol do Othervisor, com um som suave, até o jogo ter imagem. Os carregamentos no meio do jogo
+  ganham só alguns grãos calmos, sem som. Nunca atrasa o jogo, e a aba Imagem do painel tem **Ao carregar** para deixar sem som ou
+  tudo preto.
+
 ## 0.3.4 (23/12/2026)
 
 Atualize primeiro o PS5, depois o app do headset.

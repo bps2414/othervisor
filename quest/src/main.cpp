@@ -5,16 +5,19 @@
 #include "android.hpp"
 #include "client.hpp"
 #include "draw.hpp"
+#include "dust.hpp"
 #include "heat.hpp"
 #include "jitter.hpp"
 #include "judder.hpp"
 #include "lobby.hpp"
 #include "log.hpp"
 #include "menu.hpp"
+#include "opening_sound.hpp"
 #include "panel.hpp"
 #include "parallax.hpp"
 #include "sound.hpp"
 #include "video.hpp"
+#include "waiting.hpp"
 #include "texts.hpp" // made by build.py
 
 #include <aaudio/AAudio.h>
@@ -137,7 +140,8 @@ constexpr uint64_t SLOW_US = 12000000; // still searching after this: say what t
 constexpr uint64_t HINT_US = 7000000;
 constexpr uint64_t PLAIN_US = 5000000;      // black for this long: say that the game is loading
 constexpr uint64_t PLAIN_LONG_US = 90000000; // and this long: say what to do
-constexpr uint64_t FROZEN_US = 1500000;     // no new picture from a game still there: it is loading too
+constexpr uint64_t FROZEN_US = Waiting::FROZEN_US; // no new picture from a game still there: it is loading too
+constexpr int BLACK = 16;                   // of 255: a picture with nothing brighter has nothing to see
 constexpr uint64_t FROZEN_LONG_US = 10000000; // it may be waiting for something on the PS5 screen
 constexpr uint64_t HOLD_US = 25000000;      // the last picture stays this long; the PS5 gives up on the game before
 constexpr uint64_t MARKED_US = 3000000;     // the panel says that the moment was marked
@@ -208,6 +212,7 @@ struct Screen { // an OpenXR swapchain
 class Speaker {
 public:
     SoundRing ring;
+    OpeningSound opening;
 
     void start()
     {
@@ -257,8 +262,9 @@ public:
 private:
     static aaudio_data_callback_result_t play(AAudioStream *, void *self, void *data, int32_t frames)
     {
-        static_cast<Speaker *>(self)->ring.read(static_cast<int16_t *>(data),
-                                                static_cast<uint32_t>(frames));
+        auto *speaker = static_cast<Speaker *>(self);
+        speaker->ring.read(static_cast<int16_t *>(data), static_cast<uint32_t>(frames));
+        speaker->opening.mix(static_cast<int16_t *>(data), static_cast<uint32_t>(frames));
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 
@@ -317,6 +323,7 @@ private:
     void measure_jitter();
     void test_hands(avr_state &state);
     void trace(XrTime display);
+    bool paint_dust(XrTime display, const XrView seen[2], XrCompositionLayerProjectionView views[2]);
     void show_lobby(XrTime display);
     const char *text(const std::string &key);
     void pick_rate();
@@ -433,6 +440,15 @@ private:
     uint64_t hint_at_ = 0; // when it showed up; 0 = not yet
     bool loading_ = false; // the game sends only black
     uint64_t loading_at_ = 0;
+    Waiting waiting_;
+    DustDrawing dust_;
+    Screen dust_screen_;
+    XrPosef dust_pose_ = IDENTITY; // where the head was when it began, looking to the horizon
+    int dust_told_ = 0; // what the log said last: 0 = nothing, 1 = calm, 2 = the opening
+    XrTime dust_at_ = 0;
+    XrVector3f aimed_[2] = {}; // where the hands pointed then, and how much each stirs the dust
+    float push_[2] = {};
+    bool dusty_ = false, dust_placed_ = false, black_ = false; // dusty = it can be drawn; black = nothing to see in shown_
     DeviceFacts facts_;
     uint64_t facts_at_ = 0, searching_since_ = 0, lost_at_ = 0;
     bool network_ = false, was_linked_ = false;
@@ -609,6 +625,7 @@ bool App::create()
         LOG("panel: the drawing did not start");
     if (around)
         sky_.create(session_, 4096, 2048);
+    dusty_ = dust_.start();
     return to_timespec_ && create_actions();
 }
 
@@ -713,6 +730,7 @@ void App::destroy()
     beam_.destroy();
     sky_.destroy();
     frame_.destroy();
+    dust_screen_.destroy();
     if (session_)
         xrDestroySession(session_);
     if (g_instance)
@@ -743,6 +761,7 @@ void App::events()
                 running_ = false;
                 awake_ = false;
                 java_.hold_wifi(false);
+                speaker_.opening.want = Waiting::Sound::None;
                 XR(xrEndSession(session_));
             } else if (state_ == XR_SESSION_STATE_EXITING ||
                        state_ == XR_SESSION_STATE_LOSS_PENDING) {
@@ -750,7 +769,7 @@ void App::events()
             }
         } else if (event.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             recenter_at_ = reinterpret_cast<XrEventDataReferenceSpaceChangePending *>(&event)->changeTime;
-            cinema_placed_ = card_placed_ = false;
+            cinema_placed_ = card_placed_ = dust_placed_ = false;
             panel_at_ = 0;
         } else if (event.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             quit_ = true;
@@ -801,7 +820,7 @@ void App::recenter_here(XrTime now)
         return;
     xrDestroySpace(room_);
     room_ = placed;
-    cinema_placed_ = card_placed_ = false;
+    cinema_placed_ = card_placed_ = dust_placed_ = false;
     panel_at_ = 0;
 }
 
@@ -1350,7 +1369,8 @@ void App::show_hint(const char *key)
         return;
     hint_text_ = text(key);
     hint_ui_.begin();
-    hint_ui_.box({0, 0, HINT_WIDTH, HINT_HEIGHT}, HINT_HEIGHT / 2.0f, tint(0x12272f, 0.94f), tint(0x0b1a20, 0.94f),
+    float wide = strcmp(key, "loading_short") ? HINT_WIDTH : 480; // this one is seen often: small
+    hint_ui_.box({(HINT_WIDTH - wide) / 2, 0, wide, HINT_HEIGHT}, HINT_HEIGHT / 2.0f, tint(0x12272f, 0.94f), tint(0x0b1a20, 0.94f),
                  tint(0x46656f, 0.8f), 2);
     hint_ui_.text(HINT_WIDTH / 2.0f, 53, hint_text_, 30, 520, tint(0xeaf3f4), Align::Center, HINT_WIDTH - 60);
     hint_.paint([&](GLuint target) {
@@ -1675,6 +1695,12 @@ void App::take_picture(XrTime display)
     has_picture_ = had_picture_ = true;
     picture_at_ = local_us();
     measure_jitter();
+    if (info.layout != AVR_STEREO) {
+        black_ = false;
+    } else if (client_.plain_us() || waiting_.dust().on || info.frame % 8 == 0) { // seldom, while the game is playing
+        int brightest = draw_.brightest();
+        black_ = brightest >= 0 && brightest < BLACK;
+    }
 
     if (!at)
         return;
@@ -1775,6 +1801,64 @@ XrPosef App::front(XrTime time, float distance)
 }
 
 // ---- waiting ----
+
+// The dust of light over the game's picture, for where the eyes are now. False = there is nothing to show.
+bool App::paint_dust(XrTime display, const XrView seen[2], XrCompositionLayerProjectionView views[2])
+{
+    if (!dust_placed_)
+        dust_pose_ = front(display, 0);
+    dust_placed_ = true;
+    avr_pose unused;
+    XrPosef head = IDENTITY;
+    if (!locate(view_, display, unused, &head))
+        return false;
+    DustEye eyes[2];
+    float wide = 0, tall = 0;
+    const XrQuaternionf &place = dust_pose_.orientation, back = {-place.x, -place.y, -place.z, place.w};
+    auto put = [](float out[3], const XrVector3f &v) { out[0] = v.x, out[1] = v.y, out[2] = v.z; };
+    for (int eye = 0; eye < 2; eye++) {
+        const XrPosef &pose = seen[eye].pose;
+        const XrQuaternionf &a = head.orientation, &b = pose.orientation;
+        views[eye] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
+        views[eye].fov = seen[eye].fov;
+        views[eye].pose.position = head.position + rotate(a, pose.position);
+        views[eye].pose.orientation = {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+                                       a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+        const XrQuaternionf &q = views[eye].pose.orientation, to = {-q.x, -q.y, -q.z, q.w};
+        put(eyes[eye].at, rotate(back, views[eye].pose.position - dust_pose_.position));
+        for (int axis = 0; axis < 3; axis++)
+            put(eyes[eye].turn + axis * 3, rotate(to, rotate(place, {axis == 0 ? 1.0f : 0, axis == 1 ? 1.0f : 0, axis == 2 ? 1.0f : 0})));
+        const float sides[4] = {std::tan(seen[eye].fov.angleLeft), std::tan(seen[eye].fov.angleRight),
+                                std::tan(seen[eye].fov.angleDown), std::tan(seen[eye].fov.angleUp)};
+        memcpy(eyes[eye].sides, sides, sizeof(sides));
+        wide = std::max(wide, sides[1] - sides[0]), tall = std::max(tall, sides[3] - sides[2]);
+    }
+    float points = hot_ ? OUTER_LIGHT : OUTER;
+    int width = (static_cast<int>(points * wide) & ~7) * 2, height = static_cast<int>(points * tall) & ~7;
+    if (width < 16 || height < 8 || ((dust_screen_.width != width || dust_screen_.height != height) &&
+                                     !dust_screen_.create(session_, width, height)))
+        return false;
+    DustHand hands[2];
+    int count = 0;
+    float passed = std::clamp(static_cast<float>(display - dust_at_) / 1e9f, 0.001f, 0.1f);
+    dust_at_ = display;
+    for (int hand = 0; hand < 2; hand++) {
+        XrVector3f way = rotate(aim_pose_[hand].orientation, {0, 0, -1}), went = way - aimed_[hand];
+        aimed_[hand] = way;
+        float speed = aims_[hand] && !panel_open_ ? std::min(std::sqrt(dot(went, went)) / passed / 1.5f, 1.0f) : 0; // rad/s
+        push_[hand] += (speed - push_[hand]) * std::min(passed / (speed > push_[hand] ? 0.15f : 0.9f), 1.0f);
+        if (push_[hand] < 0.01f)
+            continue; // held still, it only points
+        put(hands[count].from, rotate(back, aim_pose_[hand].position - dust_pose_.position));
+        put(hands[count].to, rotate(back, way));
+        hands[count++].push = push_[hand];
+    }
+    for (int eye = 0; eye < 2; eye++)
+        views[eye].subImage = {dust_screen_.chain, {{eye * width / 2, 0}, {width / 2, height}}, 0};
+    return dust_screen_.paint([&](GLuint target) {
+        return dust_.draw(target, width, height, waiting_.dust(), eyes, hands, count, hot_ ? 0.6f : 1.0f);
+    });
+}
 
 // The language of the headset; without it, another variant of the same one; without any, English.
 const char *App::text(const std::string &key)
@@ -1971,6 +2055,8 @@ void App::frame()
     // The last picture stays on the screen, with its own pose: the system corrects the rest.
     XrCompositionLayerProjection world{XR_TYPE_COMPOSITION_LAYER_PROJECTION}, middle{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
     XrCompositionLayerProjectionView views[2], middles[2];
+    XrCompositionLayerProjection dust_layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    XrCompositionLayerProjectionView dust_views[2];
     XrCompositionLayerSettingsFB settings{XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB};
     int sharp = sharpness();
     settings.layerFlags = sharp > 1 ? XR_COMPOSITION_LAYER_SETTINGS_QUALITY_SHARPENING_BIT_FB
@@ -2136,7 +2222,25 @@ void App::frame()
     XrCompositionLayerSettingsFB smooth{XR_TYPE_COMPOSITION_LAYER_SETTINGS_FB};
     smooth.layerFlags = XR_COMPOSITION_LAYER_SETTINGS_NORMAL_SUPER_SAMPLING_BIT_FB; // small text
     uint64_t plain = in_game && alive ? client_.plain_us() : 0;
-    bool loading = plain > PLAIN_US || (frozen > FROZEN_US && alive);
+    // While there is nothing to see, light in place of the black. It ends by itself when the game has a picture.
+    const Dust &dust = waiting_.step({now, in_game && alive, black_, frozen, shown_.drawn}, dusty_ && settings_.loading);
+    speaker_.opening.want = settings_.loading == 2 ? waiting_.sound() : Waiting::Sound::None;
+    if (int shows = !dust.on ? 0 : dust.calm ? 1 : 2; shows != dust_told_) {
+        LOG("loading: %s", !shows ? "over" : shows == 1 ? "calm dust" : "opening");
+        dust_told_ = shows;
+    }
+    if (!dust.on)
+        dust_placed_ = false;
+    if (dust.on && state.shouldRender && paint_dust(display, eyes, dust_views)) {
+        if (dust.cover >= 1)
+            layers.clear(); // the game is all behind it
+        dust_layer.space = room_;
+        dust_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        dust_layer.viewCount = 2;
+        dust_layer.views = dust_views;
+        layers.push_back(as_layer(dust_layer));
+    }
+    bool loading = dust.on ? waiting_.notice() : (plain > PLAIN_US && black_) || (frozen > FROZEN_US && alive);
     if (loading != loading_) {
         loading_ = loading;
         loading_at_ = now;
@@ -2144,9 +2248,14 @@ void App::frame()
     }
     uint64_t hint_at = loading ? loading_at_ : hint_at_;
     if (state.shouldRender && hint_at > 1 && (loading || now - hint_at < HINT_US) && !panel_open_ && alive) {
-        show_hint(!loading ? "hint" : frozen > FROZEN_LONG_US ? "frozen" : plain > PLAIN_LONG_US ? "loading_long" : "loading");
+        show_hint(!loading ? "hint" : frozen > FROZEN_LONG_US ? "frozen" : plain > PLAIN_LONG_US ? "loading_long" :
+                  dust.on ? "loading_short" : "loading");
         if (!hint_placed_)
             hint_pose_ = front(display, 1.4f);
+        if (!hint_placed_ && dust.on && dust_placed_) { // under the dust, wherever the head is by now
+            hint_pose_ = dust_pose_;
+            hint_pose_.position = dust_pose_.position + rotate(dust_pose_.orientation, {0, 0, -1.4f});
+        }
         hint_placed_ = true;
         const XrPosef &head = hint_pose_;
         hint.space = room_;
@@ -2155,7 +2264,7 @@ void App::frame()
         hint.next = sharpen_ ? &smooth : nullptr;
         hint.subImage = {hint_.chain, {{0, 0}, {HINT_WIDTH, HINT_HEIGHT}}, 0};
         hint.pose = head;
-        hint.pose.position.y -= 0.42f;
+        hint.pose.position.y -= dust.on ? 0.52f : 0.42f;
         hint.pose.orientation = tilted(head.orientation, -0.28f);
         // Grows in and shrinks out.
         float age = static_cast<float>(now - hint_at) / 1e6f, left = loading ? 1.0f : static_cast<float>(HINT_US) / 1e6f - age;

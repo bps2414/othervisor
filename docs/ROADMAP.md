@@ -31,6 +31,9 @@ did not accept once. What the picture feels like in motion, comfort and sound st
   screens of the page.
 - The numbers over the game, the Mark button and the last picture staying while a game loads, inside a headset: the drawing was
   looked at on a PC, and the console side was tried with the fake headset.
+- The dust of light while a game loads, inside a headset: it was only seen in the app on a PC, with a fake PS5 that loads in the
+  dark. Left to look at: comfort, the size of the sun, how much it asks of a Quest 2, the sound together with that of a game, and
+  whether a real game closed and opened again gets its opening.
 - Subtitles and tutorials of Horizon during play: a notice of its menu was seen to come back.
 - The layers of Resident Evil Village with something in them, and the place of its flat panels.
 - How the extra frames look in motion, and the steps against heat.

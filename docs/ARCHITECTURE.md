@@ -61,6 +61,15 @@ The app sends poses, velocities, buttons and sticks at the display rate. The str
 predicts to the time the picture will be seen (measured delay, or `prediction`), and the tracker and controller
 functions answer the game with it.
 
+## While a game loads
+
+The app looks at the brightest point of the picture (`Draw::brightest`): only a picture with nothing in it, or none for a second
+and a half, counts as loading, so a still menu or a notice is never covered. `waiting.hpp` decides what shows. The opening
+is for the first load of a game, told by the count of pictures in `avr_frame.drawn`, which starts again with
+each game; twenty seconds of picture end it for good. `dust.cpp` draws one layer over the game, with all of its grains computed by the
+GPU from their number and the time, and `opening_sound.hpp` adds its sound to that of the game and goes silent when the game
+plays anything.
+
 ## Path of an update
 
 The service reads `update.txt` (version, hash and size of each file) from GitHub every six hours, and

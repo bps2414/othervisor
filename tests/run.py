@@ -70,6 +70,7 @@ OBJECTS = {
     "t_jitter": ("tests/jitter.cpp", []), "t_tv": ("tests/tv.c", []), "t_image": ("tests/image.c", []),
     "t_lens": ("tests/lens.c", []), "t_menu": ("tests/menu.cpp", []), "t_over": ("tests/over.c", []),
     "t_numbers": ("tests/numbers.cpp", []),
+    "t_waiting": ("tests/waiting.cpp", []),
 }
 
 
@@ -164,6 +165,7 @@ TESTS = {
     "lens": Test("t_lens"),
     "menu": Test("t_menu"),
     "numbers": Test("t_numbers"),
+    "waiting": Test("t_waiting"),
     "over": Test("t_over", "image", "common", "host"),
     "web": Test(run=lambda program, own: [sys.executable, str(ROOT / "tests/service_web.py"), str(WORK / "service"),
                                           str(WORK / "web")], files=("tests/service_web.py",), network=True, prepare=make_service),
