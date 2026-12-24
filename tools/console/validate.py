@@ -25,7 +25,7 @@ LOGS = ("libOthervisorStream", "libSceHmd2", "othervisor")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--host", required=True, help="address of the PS5")
+    parser.add_argument("--host", help="address of the PS5 (default: the one remembered)")
     parser.add_argument("--title", required=True, type=open_game.title_id, help="title id of the game")
     parser.add_argument("--seconds", type=int, default=60, help="how long the fake headset watches (min. 30)")
     parser.add_argument("--press", nargs="+", default=[], metavar="BUTTON",
@@ -34,6 +34,7 @@ def main():
     parser.add_argument("--output", type=Path, help="folder for the results (default: logs/validate/TITLE)")
     parser.add_argument("settings", nargs="*", help="key=value lines for config.ini")
     args = parser.parse_args()
+    args.host = open_game.devices.console(host=args.host)
     if args.seconds < 30:
         parser.error("--seconds needs at least 30")
     out = args.output or ROOT / "logs/validate" / args.title

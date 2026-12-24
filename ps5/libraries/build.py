@@ -18,13 +18,14 @@ import re
 import struct
 import subprocess
 import sys
-import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SOURCES = Path(__file__).resolve().parent
 ROOT = SOURCES.parents[1]
 LINK = ROOT / "ps5/link"
-sys.path.insert(0, str(LINK))
+sys.path[:0] = [str(LINK), str(ROOT / "tools")]
+from objects import Objects, Stamp, digest_of, keep_symbols, work_folder  # noqa: E402
 from prxinfo import IDS, Prx  # noqa: E402
 
 INSTALLER_MARK = b"Othervisor: %s loaded in %s"  # MARK in othervisor.py
@@ -49,7 +50,7 @@ MODULES = {
     "libOthervisorStream": {
         "source": "stream_main.c",
         "extra": ["stream_gpu.c", "stream_image.c", "stream_net.c", "stream_os.c", "stream_pad.c",
-                  "stream_pose.c", "stream_sound.c", "stream_tv.c", "stream_venc.c"],
+                  "stream_pose.c", "stream_record.c", "stream_sound.c", "stream_tv.c", "stream_venc.c"],
         "shaders": {"stream_nv12.cl": "nv12", "stream_tv.cl": "tv", "stream_lens.cl": "lens"},
         "defaults": [],
         "lib_defaults": [],
@@ -97,8 +98,11 @@ CRT_SYMBOLS = {
 CFLAGS = [
     "-std=c11", "-O2", "-fPIC", "-fplt", "-ffreestanding", "-fno-builtin",
     "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
-    "-fvisibility=hidden", "-Wall", "-Wextra",
+    "-fvisibility=hidden", "-Wall", "-Wextra", "-g",
+    f"-ffile-prefix-map={ROOT}=.",  # no paths of this computer
 ]
+OBJECTS = Objects()
+SHARED = ("common.c", "trampoline.S")  # in every module
 
 
 def run(*args):
@@ -203,9 +207,9 @@ def shader_header(source, name, out):
     """Compiles the shader and keeps its code and registers in a .h."""
     flags = ("-target", "amdgcn-amd-amdhsa", "-mcpu=gfx1013", "-O3", "-nogpulib",
              "-cl-std=CL2.0", "-mcode-object-version=5")
-    run("/usr/lib/llvm-18/bin/clang", *flags, "-c", source, "-o", out / "shader.o")
-    run(find_tool("ld.lld"), "-shared", out / "shader.o", "-o", out / "shader.elf")
-    data = (out / "shader.elf").read_bytes()
+    run("/usr/lib/llvm-18/bin/clang", *flags, "-c", source, "-o", out / f"{name}.o")
+    run(find_tool("ld.lld"), "-shared", out / f"{name}.o", "-o", out / f"{name}.elf")
+    data = (out / f"{name}.elf").read_bytes()
     sections = section_table(data)
     at, size = sections[".text"]
     code = data[at:at + size]
@@ -334,7 +338,12 @@ def verify(path, module, libs, first_lib):
     return prx
 
 
-def build(module, build_id):
+def short(path):
+    """From the repository root when it is inside, so that another checkout finds the same objects."""
+    return path.relative_to(ROOT) if path.is_relative_to(ROOT) else path
+
+
+def build(module):
     config = MODULES[module]
     libs = load_exports(module)
     source = SOURCES / config["source"]
@@ -343,14 +352,10 @@ def build(module, build_id):
     if implemented - known:
         raise SystemExit(f"{module}: functions that do not exist:{sorted(implemented - known)}")
 
-    out = ROOT / "build" / module
-    out.mkdir(parents=True, exist_ok=True)
-    objects = []
+    out = work_folder(module)
 
-    def compile_one(path, *extra):
-        target = out / (path.stem + ".o")
-        run(CLANG, *extra, "-c", path, "-o", target)
-        return target
+    def job(path, *extra):
+        return CLANG, extra, short(path), out / (path.stem + ".o")
 
     # {library: (symbol suffix, functions)}; the extra ones use the same number for library and
     # module.
@@ -364,68 +369,91 @@ def build(module, build_id):
     (out / "exports.S").write_text(asm)
     markers = [*imported, module + ".prx", *libs]
     (out / "markers.S").write_text(marker_asm(markers))
-    crt = {n: compile_one(LINK / "crt" / n, *(CFLAGS if n.endswith("c") else []))
-           for n in ("crti.S", "crtbeginS.c", "crtendS.c", "crtn.S")}
-    build_flag = f'-DOTHERVISOR_BUILD="{build_id}"'
     extra = [SOURCES / name for name in config.get("extra", [])]
     hooked = [n for path in extra
               for n in re.findall(r"^ +(?:HOOK|OPTIONAL|KNOWN)\((\w+)\)", path.read_text(), re.M)]
     (out / "nids.h").write_text("".join(f'#define NID_{n} "{nid(n)}"\n' for n in hooked))
-    for shader, name in config.get("shaders", {}).items():
-        shader_header(SOURCES / shader, name, out)
-    objects = [compile_one(source, *CFLAGS, build_flag),
-               *(compile_one(path, *CFLAGS, build_flag, f"-I{out}") for path in extra),
-               compile_one(SOURCES / "common.c", *CFLAGS, build_flag),
-               compile_one(SOURCES / "trampoline.S"), compile_one(out / "exports.S")]
+    with ThreadPoolExecutor() as pool:
+        list(pool.map(lambda item: shader_header(SOURCES / item[0], item[1], out), config.get("shaders", {}).items()))
+    crt_names = ("crti.S", "crtbeginS.c", "crtendS.c", "crtn.S")
+    made = OBJECTS.compile_all([
+        *(job(LINK / "crt" / n, *(CFLAGS if n.endswith("c") else [])) for n in crt_names), job(out / "markers.S"),
+        job(source, *CFLAGS), *(job(path, *CFLAGS, f"-I{out}") for path in extra),
+        *(job(SOURCES / name, *(CFLAGS if name.endswith("c") else [])) for name in SHARED), job(out / "exports.S")])
+    crt, marked, objects = dict(zip(crt_names, made)), made[4], made[5:]
 
-    # Imports become NIDs; any symbol outside the list is an error, not a surprise on the console.
-    nm, objcopy, lld = find_tool("llvm-nm"), find_tool("llvm-objcopy"), find_tool("ld.lld")
-    everything = [*objects, crt["crtbeginS.c"], crt["crtendS.c"]]
-    undefined, defined = set(), set()
-    for obj in everything:
-        undefined |= set(run(nm, "-u", "-j", obj).split())
-        defined |= set(run(nm, "-U", "-g", "-j", obj).split())
-    offered = set().union(*(functions for _, functions in imported.values()))
-    missing = undefined - defined - CRT_SYMBOLS - offered
-    if missing:
-        raise SystemExit(f"{module}: symbols with no owner:{sorted(missing)}")
-    imports = {n: nid(n) + suffix for suffix, functions in imported.values() for n in functions
-               if n in undefined or functions is LIBC_IMPORTS}
-    for obj in everything:
-        run(objcopy, *(f"--redefine-sym={a}={b}" for a, b in imports.items()), obj)
-
-    stubs = []
-    for lib, (suffix, _) in imported.items():
-        path = out / f"{lib}.S"
-        path.write_text(stub_asm(sorted(s for s in imports.values() if s.endswith(suffix))))
-        obj = compile_one(path)
-        run(lld, "-m", "elf_x86_64", "-shared", "--hash-style=sysv", "-soname", f"{lib}.prx",
-            "-o", out / f"{lib}.so", obj)
-        stubs.append(out / f"{lib}.so")
-
-    (out / "prx.script").write_text(link_script(len(libs), len(imported) - 2))
-    visible = "".join(f'    "{n}";\n' for n in [*export_names, *markers])
-    (out / "version.map").write_text("{\n  global:\n" + visible + "  local: *;\n};\n")
-    prx_path = out / f"{module}.prx"
-    run(lld, "-m", "elf_x86_64", "--shared", "--eh-frame-hdr", "-T", out / "prx.script",
-        "--hash-style=sysv", "--build-id=sha1", "-z", "relro", "-z", "max-page-size=0x4000",
-        "-z", "common-page-size=0x4000", f"--version-script={out / 'version.map'}",
-        "-o", prx_path, crt["crti.S"], crt["crtbeginS.c"], *objects,
-        compile_one(out / "markers.S"), crt["crtendS.c"], crt["crtn.S"], "--no-as-needed", *stubs)
-
-    data = bytearray(prx_path.read_bytes())
-    finalize(data, module, libs, list(imported))
-    prx_path.write_bytes(data)
-    prx = verify(prx_path, module, libs, first_lib)
-    if INSTALLER_MARK not in data:
-        raise SystemExit(f"{module}: without the text othervisor.py recognizes it by")
-
+    # What the log says was loaded: the same sources always give the same name, and the same file.
     dist = ROOT / "dist"
-    dist.mkdir(exist_ok=True)
-    run(sys.executable, LINK / "make_fself.py",prx_path, dist / f"{module}.sprx",
-        "--ptype", "fake", "--app-version", FSELF_VERSION, "--fw-version", FSELF_VERSION)
+    final = dist / f"{module}.sprx"
+    tools = [LINK / "make_fself.py", LINK / "prx.script", LINK / "prxinfo.py", Path(__file__).resolve()]
+    build_id = digest_of(*made, *tools)[:12]
+    prx_path, whole = out / f"{module}.prx", out / f"{module}.debug"
+    stamp = Stamp(out / "stamp", build_id, final, prx_path, whole) if final.exists() and whole.exists() else None
+    done = stamp and stamp.fresh()
+    if not done:
+        (out / "build_id.c").write_text(f'const char othervisor_build[] = "{build_id}";\n')
+        objects.append(OBJECTS.compile(CLANG, CFLAGS, short(out / "build_id.c"), out / "build_id.o"))
+
+        # Imports become NIDs; any symbol outside the list is an error, not a surprise on the console.
+        nm, objcopy, lld = find_tool("llvm-nm"), find_tool("llvm-objcopy"), find_tool("ld.lld")
+        everything = [*objects, crt["crtbeginS.c"], crt["crtendS.c"]]
+
+        def names(*options):  # each file starts with a line of its own name and a colon
+            return {line for line in run(nm, "--quiet", *options, "-j", *everything).split() if line[-1] != ":"}
+
+        undefined, defined = names("-u"), names("-U", "-g")
+        offered = set().union(*(functions for _, functions in imported.values()))
+        missing = undefined - defined - CRT_SYMBOLS - offered
+        if missing:
+            raise SystemExit(f"{module}: symbols with no owner:{sorted(missing)}")
+        imports = {n: nid(n) + suffix for suffix, functions in imported.values() for n in sorted(functions)
+                   if n in undefined or functions is LIBC_IMPORTS}
+        renamed = [f"--redefine-sym={a}={b}" for a, b in imports.items()]
+        stub_paths = []
+        for lib, (suffix, _) in imported.items():
+            path = out / f"{lib}.S"
+            path.write_text(stub_asm(sorted(s for s in imports.values() if s.endswith(suffix))))
+            stub_paths.append(path)
+
+        def stub(path):
+            obj = OBJECTS.compile(*job(path))
+            run(lld, "-m", "elf_x86_64", "-shared", "--hash-style=sysv", "-soname", f"{path.stem}.prx",
+                "-o", path.with_suffix(".so"), obj)
+            return path.with_suffix(".so")
+
+        with ThreadPoolExecutor() as pool:
+            renames = [pool.submit(run, objcopy, *renamed, obj) for obj in everything]
+            stubs = list(pool.map(stub, stub_paths))
+            for one in renames:
+                one.result()
+
+        (out / "prx.script").write_text(link_script(len(libs), len(imported) - 2))
+        visible = "".join(f'    "{n}";\n' for n in [*export_names, *markers])
+        (out / "version.map").write_text("{\n  global:\n" + visible + "  local: *;\n};\n")
+
+        def link(target, *options):
+            run(lld, "-m", "elf_x86_64", "--shared", "--eh-frame-hdr", "-T", out / "prx.script",
+                "--hash-style=sysv", "--build-id=sha1", "-z", "relro", "-z", "max-page-size=0x4000",
+                "-z", "common-page-size=0x4000", f"--version-script={out / 'version.map'}", *options,
+                "-o", target, crt["crti.S"], crt["crtbeginS.c"], *objects,
+                marked, crt["crtendS.c"], crt["crtn.S"], "--no-as-needed", *stubs)
+
+        with ThreadPoolExecutor() as pool:  # the second, with the lines of the source, stays here: it explains crashes
+            list(pool.map(lambda args: link(*args), ((prx_path, "--strip-debug"), (whole,))))
+        data = bytearray(prx_path.read_bytes())
+        finalize(data, module, libs, list(imported))
+        prx_path.write_bytes(data)
+        if INSTALLER_MARK not in data:
+            raise SystemExit(f"{module}: without the text othervisor.py recognizes it by")
+    prx = verify(prx_path, module, libs, first_lib)
+    if not done:
+        dist.mkdir(exist_ok=True)
+        run(sys.executable, LINK / "make_fself.py", prx_path, final,
+            "--ptype", "fake", "--app-version", FSELF_VERSION, "--fw-version", FSELF_VERSION)
+        keep_symbols(module, build_id, whole)
+        Stamp(out / "stamp", build_id, final, prx_path, whole).write()
     print(f"{module}.sprx: {len(export_names)} exports in {len(libs)} libraries, "
-          f"{len(implemented)} with behaviour of their own, {len(imports)} imports")
+          f"{len(implemented)} with behaviour of their own, build {build_id}{', nothing changed' if done else ''}")
     return prx
 
 
@@ -447,8 +475,9 @@ def main():
     parser = argparse.ArgumentParser(description="Build the PS5 libraries into dist/.")
     parser.add_argument("--check", nargs="*", default=[], help="game ELFs to check the VR imports of")
     args = parser.parse_args()
-    build_id = time.strftime("%Y%m%d-%H%M%S")
-    built = {module: build(module, build_id) for module in MODULES}
+    with ThreadPoolExecutor() as pool:
+        built = dict(zip(MODULES, pool.map(build, MODULES)))
+    OBJECTS.clean()
     for path in args.check:
         check(path, built)
 

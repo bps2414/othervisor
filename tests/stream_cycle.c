@@ -191,6 +191,8 @@ int sceVideoOutRegisterBuffers2(int a, int b, int c, const void *d, int e, const
 int sceVideoOutIsFlipPending(int a) { return (void)a, 0; }
 int sceVideoOutUnregisterBuffers(int a, int b) { return (void)a, (void)b, -1; }
 int sceVideoOutSubmitFlip(int a, int b, uint32_t c, int64_t d) { return (void)a, (void)b, (void)c, (void)d, -1; }
+void record_start(stream_api *api) { (void)api; }
+void record_stop(void) {}
 void sound_mix(uint32_t source, const float *stereo, uint32_t frames) { (void)source, (void)stereo, (void)frames; }
 int pose_tracker(int device, uint32_t system, uint8_t *result) { (void)device, (void)system, (void)result; return 0; }
 int pose_locate(uint32_t system, uint32_t current, float pose[8]) { (void)system, (void)current, (void)pose; return 0; }

@@ -29,7 +29,7 @@ from build import update_keys  # noqa: E402
 BUILT = ("Othervisor.apk", "othervisor.elf", "libSceHmd2.sprx", "libSceVrTracker2.sprx",
          "libSceVrSetupDialog.sprx", "libOthervisorStream.sprx")
 # Go in the zip beside the installer.
-TEXTS = ("Install-Windows.bat", "othervisor.py", "installer/ui.py", "installer/page.html", "brand/brand.py",
+TEXTS = ("Install-Windows.bat", "othervisor.py", "installer/devices.py", "installer/ui.py", "installer/page.html", "brand/brand.py",
          "brand/Onest.woff2", "locales/en.json", "locales/pt-BR.json", "locales/es.json", "LICENSE", "NOTICE.md", "README.md", "README.pt-BR.md", "SECURITY.md",
          "docs/INSTALL.md", "docs/INSTALL.pt-BR.md", "docs/USAGE.md", "docs/USAGE.pt-BR.md",
          "docs/TROUBLESHOOTING.md", "docs/TROUBLESHOOTING.pt-BR.md", "docs/SETTINGS.md", "docs/SETTINGS.pt-BR.md",

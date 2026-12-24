@@ -1,5 +1,7 @@
 # A tag vX.Y.Z builds, signs and publishes the release with its SHA256SUMS.txt; 0.x versions are marked as
 # pre-releases. This is the only workflow that reads the signing secrets; it never runs for pull requests.
+# The tests are not repeated: it waits for the ones CI ran on the same commit. It builds from nothing, with no
+# cache, and only the last job may write to the repository.
 name: Release
 
 on:
@@ -10,12 +12,44 @@ permissions:
   contents: read
 
 jobs:
-  release:
-    name: Release
+  tested:
+    name: CI passed on this commit
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
-      contents: write
+      actions: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 170); do
+            found=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA&per_page=1" \
+              --jq '.workflow_runs[0] | if . then .status + " " + (.conclusion // "") + " " + .html_url else "none" end')
+            echo "$found"
+            case "$found" in
+            "completed success"*) exit 0 ;;
+            completed*) echo "CI did not pass: run it again on this commit, and then this" >&2; exit 1 ;;
+            none) [ "$i" -lt 13 ] || { echo "no CI for this commit: push it to main first" >&2; exit 1; } ;;
+            esac
+            sleep 10
+          done
+          exit 1
+
+  long:
+    name: Long tests, with new random input
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash tools/ci_setup.sh tests
+      - run: python3 tests/run.py --long packets network config
+
+  build:
+    name: Build and sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,17 +58,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: PS5 payload SDK, compiler, ffmpeg and Android NDK
-        run: bash tools/ci_setup.sh
-      - name: Tests
-        run: |
-          sudo apt-get install -y -qq ffmpeg
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bash tests/run.sh
-          python3 tests/installer.py
-          python3 tests/installer_ui.py
-          python3 tests/translations.py
-          python3 tools/privacy_scan.py
+      - name: PS5 payload SDK, compiler and Android NDK
+        run: bash tools/ci_setup.sh ps5 quest
       - name: PS5 libraries and service
         run: |
           python3 ps5/libraries/build.py
@@ -68,10 +93,37 @@ jobs:
           python3 tools/privacy_scan.py release
           (cd release && sha256sum -c SHA256SUMS.txt)
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs release/Othervisor.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: # what turns the addresses of a crash of this version into lines: goes in build/symbols
+          name: symbols
+          path: build/symbols
+          retention-days: 90
+
+  publish:
+    name: Publish
+    needs: [tested, long, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          (cd release && sha256sum -c SHA256SUMS.txt)
           case "$GITHUB_REF_NAME" in v0.*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" $pre --verify-tag \
             --title "Othervisor ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md

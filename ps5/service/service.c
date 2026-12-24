@@ -8,6 +8,7 @@
  *   headsets.txt   "ip id time name"   written here, read by the game
  *   paired.txt     "id name"           both write it
  *   request.txt    "id name"           written by the game: waiting to be allowed
+ *   identity.txt   a random number, for a computer to know this console by
  *   view.txt       "outer nose up down"   what the last headset shows, in thousandths; read by the game
  *   state.txt      "key=value"         written by the game every 2 s
  *   config.ini and profiles/<title>.ini   written here */
@@ -25,6 +26,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -33,7 +35,9 @@
 #include "settings.h"
 #include "screen.h"
 #include "update.h"
-#include "page.h" /* made by build.py: the whole page */
+#include "embedded.h" /* made by build.py: the whole page */
+
+extern const char othervisor_build[]; /* made by build.py */
 
 #ifndef FOLDER
 #define FOLDER "/data/othervisor"
@@ -239,6 +243,45 @@ static void viewed(const avr_view *view)
         memcpy(before, now, sizeof(now));
 }
 
+/* ---- a computer looking for the PS5 ---- */
+
+static uint64_t identity(void)
+{
+    static uint64_t known;
+    char line[32];
+    if (known)
+        return known;
+    if (read_file(FOLDER "/identity.txt", line, sizeof(line)) > 0)
+        known = strtoull(line, 0, 16);
+    if (!known) {
+        int fd = open("/dev/urandom", O_RDONLY);
+        if (fd < 0 || read(fd, &known, sizeof(known)) != sizeof(known))
+            known = 0;
+        if (fd >= 0)
+            close(fd);
+        if (known)
+            write_file(FOLDER "/identity.txt", line, (size_t)snprintf(line, sizeof(line), "%llx\n", (unsigned long long)known));
+    }
+    return known;
+}
+
+/* Only to the network at home: whoever is outside has no business here. */
+static int nearby(uint32_t address)
+{
+    uint32_t ip = ntohl(address);
+    return ip >> 24 == 10 || ip >> 24 == 127 || ip >> 20 == 0xAC1 || ip >> 16 == 0xC0A8 || ip >> 16 == 0xA9FE;
+}
+
+static void found_by(int fd, const struct sockaddr_in *who)
+{
+    avr_here here = {.header = {AVR_MAGIC, AVR_VERSION, AVR_HERE, sizeof(here), 0}, .identity = identity(), .web = PORT};
+    if (!nearby(who->sin_addr.s_addr))
+        return;
+    snprintf(here.version, sizeof(here.version), "%s", OTHERVISOR_VERSION);
+    snprintf(here.build, sizeof(here.build), "%s", othervisor_build);
+    sendto(fd, &here, sizeof(here), MSG_DONTWAIT, (const struct sockaddr *)who, sizeof(*who));
+}
+
 static void receive_announce(int fd)
 {
     union {
@@ -266,6 +309,8 @@ static void receive_announce(int fd)
         screen_hub(&data.hub);
     else if (IS(AVR_ASK_PROBE, avr_ask_probe))
         screen_probe(&data.probe, from.sin_addr.s_addr, fd);
+    else if (IS(AVR_FIND, avr_header))
+        found_by(fd, &from);
 }
 
 /* ---- games ---- */
@@ -591,7 +636,11 @@ static void send_state(int fd)
     if (folder)
         closedir(folder);
     struct stat info;
-    add(&out, "],\"shortcut\":%s,\"screen\":",
+    struct statvfs disk = {0};
+    statvfs(FOLDER, &disk);
+    add(&out, "],\"identity\":\"%llx\",\"build\":\"%s\",\"free_mb\":%llu,\"web\":%d,\"shortcut\":%s,\"screen\":",
+        (unsigned long long)identity(), othervisor_build,
+        (unsigned long long)disk.f_bavail * (disk.f_frsize ? disk.f_frsize : disk.f_bsize) >> 20, PORT,
         stat(SHORTCUT_FOLDER "/sce_sys/param.json", &info) ? "false" : "true");
     out.used += screen_status(out.data + out.used, out.size - out.used);
     add(&out, ",\"update\":");
@@ -731,7 +780,7 @@ static int make_shortcut(void)
     mkdir(SHORTCUT_FOLDER, 0777);
     mkdir(SHORTCUT_FOLDER "/sce_sys", 0777);
     if (write_file(SHORTCUT_FOLDER "/sce_sys/param.json", json, sizeof(json) - 1) ||
-        write_file(SHORTCUT_FOLDER "/sce_sys/icon0.png", icon_png, sizeof(icon_png)))
+        write_file(SHORTCUT_FOLDER "/sce_sys/icon0.png", icon_png, icon_png_size))
         result = errno ? errno : -1;
     else
         result = shortcut_register();
@@ -915,7 +964,7 @@ static void serve(int fd)
     } else if (strcmp(method, "GET")) {
         reply_text(fd, 405, "only GET and POST");
     } else if (!strcmp(path, "/")) {
-        reply(fd, 200, "text/html; charset=utf-8", page_html, sizeof(page_html), 0);
+        reply(fd, 200, "text/html; charset=utf-8", page_html, page_html_size, 0);
     } else if (!strcmp(path, "/api/state")) {
         send_state(fd);
     } else if (!strncmp(path, "/api/summary", 12)) {

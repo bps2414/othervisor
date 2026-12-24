@@ -116,6 +116,8 @@ class Console:
 
 
 class Ftp(socketserver.StreamRequestHandler):
+    disable_nagle_algorithm = True  # or each answer waits 40 ms for the one before to be acknowledged
+
     def say(self, text):
         self.wfile.write(f"{text}\r\n".encode())
 
@@ -204,7 +206,7 @@ def main():
     othervisor.ROOT = Path(folder.name)
     dist = othervisor.ROOT / "dist"
     dist.mkdir()
-    othervisor.START_TIMEOUT = 5
+    othervisor.START_TIMEOUT, othervisor.POLL = 5, 0.02
     othervisor.adb = lambda *_: (0, "List of devices attached\nabc device model:Pixel_8")
 
     ps5 = Console(b"x\n")
@@ -222,7 +224,7 @@ def main():
                             ("with no break at the end", b"repo/etaHEN\n!3000"),
                             ("CRLF and stray bytes", b"repo/a\r\n\xff\xfe \r\n\r\nlocal/b\r\n"),
                             ("empty", b""), ("missing", None)):
-        for rename in (True, False):
+        for rename in (True, False) if original else (True,):  # sending directly does not look at the autoload
             ps5 = Console(original)
             ps5.dirs.add(LOGS)
             ps5.files[f"{LOGS}/config.ini"] = b"video=1\n"

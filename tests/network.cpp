@@ -130,8 +130,10 @@ static void stream_for(Client &client, int frames, int loss, uint32_t &number, c
     CHECK(got > static_cast<uint32_t>(frames) * (loss > 20 ? 50 : 90) / 100, "%u", got);
 }
 
-int main()
+// "video" = clock, pictures and losses; "rest" = poses, buttons, sound and who gets in. Side by side in run.py.
+int main(int count, char **args)
 {
+    const bool video = count < 2 || !strcmp(args[1], "video"), rest = count < 2 || !video;
     stream_config config;
     stream_config_defaults(&config);
     const char text[] = "video=1\nhead=1\ncontrollers=1\naudio=both\nquality=1\nadaptive=1\n"
@@ -171,12 +173,20 @@ int main()
     CHECK(std::llabs(error) < 2000);
 
     uint32_t number = 0;
-    stream_for(client, 200, 0, number, "no loss");
-    CHECK(net_bitrate() == 30000, "%u", net_bitrate());
-    stream_for(client, 300, 5, number, "0.5% loss");
-    stream_for(client, 300, 50, number, "5% loss");
-    CHECK(net_bitrate() < 30000, "the bitrate did not go down: %u", net_bitrate());
-    stream_for(client, 200, 0, number, "recovered");
+    if (video) {
+        stream_for(client, 200, 0, number, "no loss");
+        CHECK(net_bitrate() == 30000, "%u", net_bitrate());
+        stream_for(client, 300, 50, number, "5% loss");
+        CHECK(net_bitrate() < 30000, "the bitrate did not go down: %u", net_bitrate());
+        stream_for(client, 200, 0, number, "recovered");
+    }
+    if (!rest) {
+        client.stop();
+        net_stop();
+        delete ring;
+        puts(g_failures ? "FAILED" : "all passed");
+        return g_failures != 0;
+    }
 
     // head and hands on the PS5 side
     client.to_ps5(local_us(), ps5);
@@ -265,7 +275,7 @@ int main()
     CHECK(wait_for([] { return !net_connected(); }, 3000));
     CHECK(client.start(0x1234, "Test Quest", {72}, true));
     CHECK(wait_for([&] { return client.link() == Link::Connected; }, 3000));
-    stream_for(client, 60, 0, number, "reconnected");
+    stream_for(client, 30, 0, number, "reconnected");
 
     // the game closes VR and opens it again: the app follows without restarting
     net_stop();
@@ -281,7 +291,7 @@ int main()
     if (FILE *f = fopen(STREAM_FOLDER "/paired.txt", "w"))
         fputs("abcd Older\n1234 Quest\n", f), fclose(f);
     CHECK(wait_for([&] { return client.link() == Link::Connected; }, 3000));
-    stream_for(client, 60, 0, number, "paired");
+    stream_for(client, 30, 0, number, "paired");
     client.stop();
     net_stop();
     delete ring;

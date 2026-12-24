@@ -12,23 +12,21 @@ import argparse
 import contextlib
 import ftplib
 import http.server
-import ipaddress
 import json
 import locale
 import re
 import secrets
-import socket
 import sys
 import threading
 import time
 import webbrowser
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "brand"))
 import othervisor  # noqa: E402
+import devices  # noqa: E402  (beside this file)
 from brand import css, languages, logo  # noqa: E402
 
 FONT = HERE.parent / "brand/Onest.woff2"
@@ -47,52 +45,10 @@ STEPS = {
 }
 
 
-def own_networks():
-    """The private /24 networks this computer is on."""
-    addresses = []
-    with contextlib.suppress(OSError), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        probe.connect(("192.0.2.1", 9))  # sends nothing: only asks which address would be used
-        addresses.append(probe.getsockname()[0])
-    with contextlib.suppress(OSError):
-        addresses += socket.gethostbyname_ex(socket.gethostname())[2]
-    networks = []
-    for address in addresses:
-        ip = ipaddress.ip_address(address)
-        network = ipaddress.ip_network(f"{address}/24", strict=False)
-        if ip.is_private and not ip.is_loopback and not ip.is_link_local and network not in networks:
-            networks.append(network)
-    return networks[:3]
-
-
-def port_open(host, port):
-    try:
-        socket.create_connection((host, port), timeout=0.8).close()
-        return True
-    except OSError:
-        return False
-
-
-def is_console(host):
-    """An FTP server with the folders of a PS5."""
-    try:
-        ftp = othervisor.connect(host)
-    except SystemExit:
-        return False
-    try:
-        return othervisor.listing(ftp, "/user/app") is not None
-    except ftplib.all_errors:
-        return False
-    finally:
-        ftp.close()
-
-
 def find_consoles(hosts=None):
-    if hosts is None:
-        hosts = [str(host) for network in own_networks() for host in network.hosts()]
-    with ThreadPoolExecutor(64) as pool:
-        answering = [host for host, good in zip(hosts, pool.map(lambda h: port_open(h, othervisor.FTP_PORT), hosts))
-                     if good]
-    return [host for host in answering if is_console(host)]
+    """The ones whose service answers at once; with none, every address of the network is tried."""
+    found = [one["address"] for one in devices.search(hosts or ())]
+    return found or devices.scan(hosts, othervisor.FTP_PORT)
 
 
 def check_console(host):

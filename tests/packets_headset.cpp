@@ -79,7 +79,7 @@ static void sizes()
     Test t;
     uint8_t data[2048] = {};
     for (int kind = 0; kind < 256; kind++)
-        for (size_t size = 0; size <= sizeof(data); size += kind < 40 ? 1 : 97)
+        for (size_t size = 0; size <= sizeof(data); size += kind < 40 && size < sizeof(avr_sound) + 8 ? 1 : 97)
             for (int honest = 0; honest < 2; honest++) {
                 avr_header head{AVR_MAGIC, AVR_VERSION, static_cast<uint8_t>(kind),
                                 static_cast<uint16_t>(honest ? size : sizeof(avr_sound)), SESSION};
@@ -169,12 +169,14 @@ static void memory_limit()
 static void random_packets()
 {
     Test t;
-    srand(5);
+    const char *seed = getenv("OTHERVISOR_RANDOM"); /* run.py --long */
+    const int count = seed ? 200000 : 20000;
+    srand(seed ? (unsigned)atoi(seed) : 5u);
     const struct { uint8_t type; size_t size; } kinds[] = {
         {AVR_HELLO, sizeof(avr_hello)}, {AVR_SESSION, sizeof(avr_session)}, {AVR_SOUND, sizeof(avr_sound)},
         {AVR_RUMBLE, sizeof(avr_rumble)}, {AVR_CLOCK, sizeof(avr_clock)}, {AVR_BYE, sizeof(avr_header)}};
     uint32_t delivered = 0;
-    for (int n = 0; n < 200000; n++) {
+    for (int n = 0; n < count; n++) {
         t.now += static_cast<uint64_t>(rand() % 3000);
         if (rand() % 3) {
             uint32_t count = static_cast<uint32_t>(rand() % 6), frame = t.client.last_seen_ + static_cast<uint32_t>(rand() % 7) - 3;
@@ -227,6 +229,6 @@ int main()
     run_case("last fragment shorter than declared", short_end);
     run_case("another PS5, session and version", strangers);
     run_case("pictures that never end", memory_limit);
-    run_case("200 thousand random packets", random_packets);
+    run_case("random packets", random_packets);
     return finish("packets on the headset");
 }

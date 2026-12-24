@@ -31,6 +31,7 @@ _Static_assert(offsetof(game_layer, position) == 0x68, "position");
 _Static_assert(offsetof(game_layer, orientation) == 0x74, "orientation");
 _Static_assert(offsetof(game_layer, time) == 0x88, "time");
 _Static_assert(sizeof(game_layer) <= PICTURE_LAYER_STEP * 4, "game_layer");
+_Static_assert(sizeof(game_layer) == LAYER_KNOWN, "LAYER_KNOWN");
 
 #define LAYERS 16
 static struct {
@@ -1277,8 +1278,8 @@ static void *video_thread(void *arg)
 size_t stream_status(char *out, size_t size)
 {
     return vr_text(out, size, "fps=%u\nconvert_us=%u\nencode_us=%u\ndropped=%u\n"
-                   "width=%u\nheight=%u\ncodec=%u\n", g_last_fps, g_last_convert, g_last_encode,
-                   g_last_dropped, g_width, g_height, g_codec);
+                   "width=%u\nheight=%u\ncodec=%u\nlog_ms=%u\n", g_last_fps, g_last_convert, g_last_encode,
+                   g_last_dropped, g_width, g_height, g_codec, (uint32_t)(vr_time_us() / 1000)); /* the time of the logs */
 }
 
 /* ---- the game starts and ends VR ---- */
@@ -1320,6 +1321,7 @@ static void stream_stop(void)
 {
     if (!__atomic_exchange_n(&g_running, 0, __ATOMIC_ACQ_REL))
         return;
+    record_stop();
     if (g_thread)
         scePthreadJoin(g_thread, 0);
     if (g_helper)
@@ -1379,6 +1381,8 @@ int module_start(size_t args, const void *argp)
     api->hand = pad_hand;
     api->rumble = net_rumble;
     api->sound = sound_mix;
+    if (c->calls)
+        record_start(api);
     __atomic_store_n(&api->stop, stream_stop, __ATOMIC_RELEASE);
     return 0;
 }

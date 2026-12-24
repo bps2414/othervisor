@@ -175,6 +175,12 @@ extern int net_source;           /* AVR_FROM_* */
  * the headset. When it becomes 0, the session ends. */
 int net_may_call(void);
 
+/* ---- stream_record.c ---- */
+
+#define LAYER_KNOWN 0x98 /* bytes of a listed layer that stream_main.c reads */
+void record_start(stream_api *api); /* after every function of ours is there */
+void record_stop(void);
+
 /* ---- stream_main.c ---- */
 
 void stream_mark(void); /* the person marked the moment; network thread */

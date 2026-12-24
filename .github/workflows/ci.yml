@@ -1,5 +1,5 @@
 # Tests and builds on every push and pull request. It has no access to any secret: the app it builds is
-# signed with a throwaway key made on the runner.
+# signed with a throwaway key made on the runner. What only touches texts for people skips tests and builds.
 name: CI
 
 on:
@@ -10,60 +10,116 @@ on:
 permissions:
   contents: read
 
+concurrency: # a new push takes the place of the one before
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  checks:
-    name: Tests, translations and privacy
+  texts:
+    name: Translations, privacy and what changed
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      code: ${{ steps.changed.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Translations
+        run: python3 tests/translations.py
+      - name: Privacy scan of the repository
+        run: python3 tools/privacy_scan.py
+      - name: Is there anything to build
+        id: changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Against the last commit of main that passed, and not the one before: that one may have failed or
+          # been left half way, and its code would never be tested.
+          base=${PULL_BASE:-$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty' || true)}
+          code=true
+          if [ -n "$base" ] && files=$(git diff --name-only "$base" HEAD --); then
+            echo "since $base:"; echo "$files"
+            grep -qvE '^$|^docs/|\.md$' <<< "$files" || code=false
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests (${{ matrix.part }})
+    needs: texts
+    if: needs.texts.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: others, setup: tests }
+          - { part: timed, setup: network }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: # each file is checked against its hash when it is used
-          path: build/downloads
-          key: downloads-checks-${{ hashFiles('quest/build.py', 'ps5/service/build.py') }}
-      - name: Install the compiler and ffmpeg
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq clang-18 llvm-18 lld-18 ffmpeg
+        with: # downloads are checked against their hash, and objects are found by what went into them
+          path: |
+            build/downloads
+            ~/.cache/othervisor/objects
+          key: tests-${{ matrix.part }}-${{ github.sha }}
+          restore-keys: tests-${{ matrix.part }}-
+      - name: Compiler
+        run: bash tools/ci_setup.sh ${{ matrix.setup }}
       - name: Tests on the PC
-        run: |
-          # the network tests use a network namespace of their own
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          bash tests/run.sh
-      - name: Installer against a fake console
-        run: python3 tests/installer.py
-      - name: Installer window
-        run: python3 tests/installer_ui.py
-      - name: Translations
-        run: python3 tests/translations.py
-      - name: Privacy scan of the repository
-        run: python3 tools/privacy_scan.py
+        run: python3 tests/run.py ${{ matrix.part }}
 
   build:
-    name: PS5 and headset builds
+    name: Build (${{ matrix.part }})
+    needs: texts
+    if: needs.texts.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: ps5, commands: python3 ps5/libraries/build.py && python3 ps5/service/build.py }
+          - { part: quest, commands: python3 quest/build.py }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.part == 'quest'
         with:
           distribution: temurin
           java-version: "17"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: # each file is checked against its hash when it is used
-          path: build/downloads
-          key: downloads-build-${{ hashFiles('quest/build.py', 'ps5/service/build.py') }}
-      - name: PS5 payload SDK, compiler and Android NDK
-        run: bash tools/ci_setup.sh
-      - name: PS5 libraries
-        run: python3 ps5/libraries/build.py
-      - name: PS5 service
-        run: python3 ps5/service/build.py
-      - name: Headset app
-        run: python3 quest/build.py
+        with:
+          path: |
+            build/downloads
+            ~/.cache/othervisor/objects
+          key: build-${{ matrix.part }}-${{ github.sha }}
+          restore-keys: build-${{ matrix.part }}-
+      - name: Compiler and SDK
+        run: bash tools/ci_setup.sh ${{ matrix.part }}
+      - name: Build
+        run: ${{ matrix.commands }}
       - name: Privacy scan of what was built
         run: python3 tools/privacy_scan.py dist
+
+  passed: # the one name to look at, whether or not there was anything to build
+    name: Passed
+    needs: [texts, tests, build]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo '${{ toJSON(needs.*.result) }}'
+          ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}

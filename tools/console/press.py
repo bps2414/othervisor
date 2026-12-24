@@ -17,7 +17,8 @@ import urllib.request
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "simulators"))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "simulators"), str(Path(__file__).resolve().parents[2] / "installer")]
+import devices  # noqa: E402
 import fake_ps5 as proto  # noqa: E402
 
 BUTTONS = {"create": 0, "l3": 1, "r3": 2, "options": 3, "up": 4, "right": 5, "down": 6, "left": 7,
@@ -27,10 +28,11 @@ BUTTONS = {"create": 0, "l3": 1, "r3": 2, "options": 3, "up": 4, "right": 5, "do
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--host", required=True, help="address of the PS5")
+    parser.add_argument("--host", help="address of the PS5 (default: the one remembered)")
     parser.add_argument("--screen", action="store_true", help="asks for the PS5 screen even with a game in VR")
     parser.add_argument("buttons", nargs="+", help=f"wait, {', '.join(BUTTONS)}")
     args = parser.parse_args()
+    args.host = devices.console(host=args.host)
     for word in args.buttons:
         if word.partition(":")[0] not in ("wait", *BUTTONS):
             parser.error(f"unknown button: {word}")

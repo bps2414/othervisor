@@ -16,11 +16,12 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--host", required=True, help="address of the PS5")
+    parser.add_argument("--host", help="address of the PS5 (default: the one remembered)")
     parser.add_argument("--seconds", type=int, default=12, help="how long to record")
     parser.add_argument("--size", type=int, default=4, help="3 = 720p, 4 = 1080p, 5 = 1440p, 6 = 4K")
     parser.add_argument("--output", type=Path, default=ROOT / "logs/screen.h264", help="file for the video")
     args = parser.parse_args()
+    args.host = open_game.devices.console(host=args.host)
     open_game.compile_payload(
         f"-O1 -Wall -Wno-unused-function -DGV_AVCAP_KERNEL_FW -DSECONDS={args.seconds} -DSIZE={args.size} "
         "tools/console/screen_probe.c ps5/service/controller.c ps5/service/capture/gv_avcap.c "

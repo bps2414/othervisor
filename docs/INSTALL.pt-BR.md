@@ -76,6 +76,9 @@ na página, nas opções avançadas.
 uv run --no-project python othervisor.py status --host ENDERECO_DO_PS5
 ```
 
+Depois da 0.3.4, `othervisor.py remember` guarda o seu PS5 e o seu headset, e aí nenhum comando precisa de `--host`.
+`othervisor.py find` mostra os que estão por perto.
+
 ## Atualizar
 
 A partir da 0.2.0, não precisa de computador nem de cabo:

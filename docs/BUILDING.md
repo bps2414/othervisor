@@ -2,6 +2,10 @@
 
 Run everything from the repository root. The results go to `dist/`.
 
+Only what changed is compiled again: each object is kept by the content of what made it, in `~/.cache/othervisor` (`build/cache` on
+Windows, or where `OTHERVISOR_CACHE` says), so changing branches and back costs nothing. The function names of each build stay in `build/symbols/`, to read crashes
+with `othervisor.py explain`. `python othervisor.py build` runs all three builds, and [tools/WORKBENCH.md](tools/WORKBENCH.md) has the rest.
+
 ## PS5 libraries and service
 
 Linux x86-64 (tested on Ubuntu 24.04, also under WSL):
@@ -39,6 +43,9 @@ uv run --no-project python quest/build.py
 The Khronos OpenXR loader is downloaded from Maven Central on the first build and checked against a pinned
 SHA-256. `OTHERVISOR_OPENXR` can point to an already unpacked copy. The PS5 service gets Mbed TLS and the certificate
 authorities of Mozilla the same way, into `build/`.
+
+`quest/build.py --desktop OUTPUT` builds the same app for a window on Linux, with `clang-18` and nothing of Android;
+`othervisor.py pc` does it by itself.
 
 The number of the version is in the file `VERSION`. The headset app has its own in `quest/VERSION`: raise it, to
 the number in `VERSION`, only when something in the app changed. That is what makes headsets ask for an update.
@@ -86,9 +93,10 @@ key there is no `update.txt`.
 
 ## GitHub Actions
 
-- `.github/workflows/ci.yml` runs the tests and all builds on every push and pull request, with a throwaway key
-  and no secrets.
-- `.github/workflows/release.yml` runs only on a tag `v*`, signs with the repository secrets
+- `.github/workflows/ci.yml` runs on every push and pull request, with a throwaway key and no secrets. The tests and the
+  builds go side by side, in parts, with what they download and compile kept from one run to the next. A change of only
+  texts gets the translations and the privacy scan, and no builds. **Passed** is the one to require.
+- `.github/workflows/release.yml` runs only on a tag `v*`, does not repeat the tests that passed on that same commit, signs with the repository secrets
   `OTHERVISOR_KEYSTORE_BASE64`, `OTHERVISOR_KEY_PASSWORD` and `OTHERVISOR_UPDATE_KEY_PEM`, and publishes the
   release (a pre-release for 0.x), with the text of `.github/release-notes.md`. It fails without the update key,
   or if the key is not one of the two the service trusts. The `copy.yml` workflow of

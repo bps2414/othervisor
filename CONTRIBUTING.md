@@ -21,11 +21,9 @@ also when everything worked. What is missing, and where to start with another he
 ## Before a pull request
 
 ```sh
-bash tests/run.sh
-python3 tests/installer.py
-python3 tests/installer_ui.py
-python3 tests/translations.py
+python3 tests/run.py
 python3 tools/privacy_scan.py
 ```
 
-See [docs/TESTS.md](docs/TESTS.md) and [docs/BUILDING.md](docs/BUILDING.md).
+See [docs/TESTS.md](docs/TESTS.md), [docs/BUILDING.md](docs/BUILDING.md) and [docs/tools/WORKBENCH.md](docs/tools/WORKBENCH.md),
+which also runs the headset app in a window, without any device.

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  *
  * What stream_venc.c does when the console says no: too little memory, an encoder that refuses the rate
- * or never answers. The system libraries here are fake and count what was not given back. */
+ * or never answers. The system libraries here are fake and count what was not given back, and so is the clock:
+ * a pause only moves it, so that seconds of waiting take no time. */
 #include <string.h>
 #include "../ps5/libraries/stream_venc.c"
 
@@ -12,6 +13,10 @@
 static stream_config g_config;
 static stream_api g_table = {.config = &g_config, .title = "TEST"};
 stream_api *g_api = &g_table;
+
+static uint64_t g_clock = 1000000;
+uint64_t sceKernelGetProcessTime(void) { return g_clock; }
+int sceKernelUsleep(uint32_t us) { g_clock += us; return 0; }
 
 static int64_t g_left;       /* memory the console still has */
 static int g_blocks, g_encoders, g_maps, g_running;

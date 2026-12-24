@@ -12,6 +12,7 @@ The settings go into config.ini; with none it stays as it is. Needs WSL (or Linu
 
 import argparse
 import ftplib
+import hashlib
 import io
 import json
 import os
@@ -19,11 +20,15 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "installer"))
+import devices  # noqa: E402
+
 LOG = "/data/othervisor/libOthervisorStream.log"
 
 
@@ -39,9 +44,13 @@ def compile_payload(arguments):
 
 
 def build(title, launch):
-    compile_payload(f"-O1 -Wall '-DTITLE=\"{title}\"' {'-DLAUNCH' if launch else ''} tools/console/launch.c "
-                    "-Wl,--no-as-needed -lSceIpmi -lSceUserService -lSceSystemService -o build/launch.elf")
-    return (ROOT / "build/launch.elf").read_bytes()
+    source = (ROOT / "tools/console/launch.c").read_bytes()
+    made = ROOT / f"build/launch-{title}-{'open' if launch else 'close'}-{hashlib.sha256(source).hexdigest()[:8]}.elf"
+    if not made.exists():
+        compile_payload(f"-O1 -Wall '-DTITLE=\"{title}\"' {'-DLAUNCH' if launch else ''} tools/console/launch.c "
+                        f"-Wl,--no-as-needed -lSceIpmi -lSceUserService -lSceSystemService -o build/{made.name}.new")
+        made.with_name(made.name + ".new").replace(made)
+    return made.read_bytes()
 
 
 def send(host, elf):
@@ -82,12 +91,13 @@ def read_log(host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--host", required=True, help="address of the PS5")
+    parser.add_argument("--host", help="address of the PS5 (default: the one remembered)")
     parser.add_argument("--title", required=True, type=title_id, help="title id of the game")
     parser.add_argument("--seconds", type=int, default=60, help="how long to let the game run")
     parser.add_argument("--close", action="store_true", help="only closes the game")
     parser.add_argument("settings", nargs="*", help="key=value lines for config.ini")
     args = parser.parse_args()
+    args.host = devices.console(host=args.host)
     if args.close:
         return send(args.host, build(args.title, False))
     if args.settings:

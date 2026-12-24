@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "https.h"
 
-#include "authorities.h" /* made by build.py */
+#include "embedded.h" /* made by build.py */
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -219,7 +219,7 @@ static int start_tls(connection *c, const char *host)
     if (!result)
         result = mbedtls_ctr_drbg_seed(&c->random, mbedtls_entropy_func, &c->entropy, 0, 0);
     if (!result)
-        result = mbedtls_x509_crt_parse(&c->authorities, authorities_pem, sizeof(authorities_pem)) < 0;
+        result = mbedtls_x509_crt_parse(&c->authorities, authorities_pem, authorities_pem_size) < 0;
     if (!result)
         result = mbedtls_ssl_config_defaults(&c->config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                              MBEDTLS_SSL_PRESET_DEFAULT);

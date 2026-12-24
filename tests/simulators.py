@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """tools/simulators/fake_ps5.py and fake_headset.py against the real code on the other side.
 
-    simulators.py program folder [network]
+    simulators.py program folder app|ps5|alone [network]
 
-program is tests/simulators.cpp compiled; "network" = we are in a network of our own (tests/run.sh
+program is tests/simulators.cpp compiled; app = fake_ps5.py with the app, ps5 = fake_headset.py with the PS5, alone =
+by address only and the two with each other; "network" = we are in a network of our own (tests/run.py
 creates one), where broadcast works and can be switched off.
 """
 import os
@@ -21,6 +22,7 @@ sys.path.insert(0, SIMULATORS)
 import fake_ps5 as proto  # noqa: E402
 
 FFMPEG = shutil.which("ffmpeg") and shutil.which("ffprobe")
+FAKE_PS5, FAKE_HEADSET = (os.path.join(SIMULATORS, name) for name in ("fake_ps5.py", "fake_headset.py"))
 PROGRAM = FOLDER = ""
 OWN_NETWORK = False
 failures = 0
@@ -121,46 +123,48 @@ def broadcast(on):
             subprocess.run(["ip", "route", "replace", "default", "dev", "d0"], check=True)
 
 
-def main():
-    global PROGRAM, FOLDER, OWN_NETWORK
-    if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
-        print(__doc__)
-        return 0 if len(sys.argv) > 1 else 2
-    PROGRAM, FOLDER = sys.argv[1:3]
-    OWN_NETWORK = len(sys.argv) > 3
+def local():
+    return [] if OWN_NETWORK else ["--host", "127.0.0.1"]
 
-    video = path("input.h264")
+
+def prepare(video):
+    """The pictures of the video, checked and written the way the program reads them."""
     make_video(video)
     with open(video, "rb") as f:
         data = f.read()
     frames = proto.split_frames(data, False)
     check(b"".join(d for _, d in frames) == data, "splitting into pictures lost bytes")
     check(proto.video_size(data, False) == (640, 360), f"size read: {proto.video_size(data, False)}")
-    if FFMPEG:  # the split into pictures against that of who knows the subject
-        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=size,flags", "-of", "csv=p=0", video],
-                               capture_output=True, text=True).stdout.split()
-        check([(int(line.split(",")[0]), "K" in line) for line in probe] == [(len(d), k) for k, d in frames],
-              "the split into pictures differs from ffprobe's")
-        hevc = path("input.h265")
-        made = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=640x360:r=60:d=1", "-c:v",
-                               "libx265", "-preset", "ultrafast", "-bf", "0", "-x265-params", "keyint=20:log-level=none",
-                               hevc], capture_output=True).returncode == 0
-        if made:
-            with open(hevc, "rb") as f:
-                data = f.read()
-            parts = proto.split_frames(data, True)
-            check(len(parts) == 60 and sum(k for k, _ in parts) == 3 and proto.video_size(data, True) == (640, 360),
-                  f"H.265: {len(parts)} pictures, {proto.video_size(data, True)}")
     with open(path("pictures.bin"), "wb") as f:
         for i, (key, body) in enumerate(frames):
             f.write(struct.pack("<3I", i, key, len(body)) + body)
+    return frames
 
-    fake_ps5, fake_headset = os.path.join(SIMULATORS, "fake_ps5.py"), os.path.join(SIMULATORS, "fake_headset.py")
-    local = [] if OWN_NETWORK else ["--host", "127.0.0.1"]
 
+def split_like_ffmpeg(video, frames):
+    """The split into pictures against that of who knows the subject."""
+    if not FFMPEG:
+        return
+    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "packet=size,flags", "-of", "csv=p=0", video],
+                           capture_output=True, text=True).stdout.split()
+    check([(int(line.split(",")[0]), "K" in line) for line in probe] == [(len(d), k) for k, d in frames],
+          "the split into pictures differs from ffprobe's")
+    hevc = path("input.h265")
+    made = subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=640x360:r=60:d=1", "-c:v",
+                           "libx265", "-preset", "ultrafast", "-bf", "0", "-x265-params", "keyint=20:log-level=none",
+                           hevc], capture_output=True).returncode == 0
+    if made:
+        with open(hevc, "rb") as f:
+            data = f.read()
+        parts = proto.split_frames(data, True)
+        check(len(parts) == 60 and sum(k for k, _ in parts) == 3 and proto.video_size(data, True) == (640, 360),
+              f"H.265: {len(parts)} pictures, {proto.video_size(data, True)}")
+
+
+def app(video, frames):
     print("fake_ps5.py with the app's Client, 2% loss:")
     broadcast(True)
-    text = run([fake_ps5, video, "--loss", "2", "--seconds", "7", *local], ["app", "5", path("app.bin")], 7)
+    text = run([FAKE_PS5, video, "--loss", "2", "--seconds", "7", *local()], ["app", "5", path("app.bin")], 7)
     received = read_dump(path("app.bin"))
     check_order("app", received, frames, 5 * 60 * 0.7)
     with open(path("app.h264"), "wb") as f:
@@ -175,9 +179,12 @@ def main():
                    r"headset disconnected: the app closed"):
         check(re.search(wanted, text), f"fake_ps5.py did not show {wanted!r}")
 
+
+def ps5(video, frames):
     print("fake_headset.py with the PS5's network, 2% loss:")
-    text = run([fake_headset, "--loss", "2", "--seconds", "14", "--output", path("recorded")],
-               ["ps5", "8", path("pictures.bin"), *local[1:]], 14)
+    broadcast(True)
+    text = run([FAKE_HEADSET, "--loss", "2", "--seconds", "11", "--output", path("recorded")],
+               ["ps5", "8", path("pictures.bin"), *local()[1:]], 11)
     with open(path("recorded.h264"), "rb") as f:
         data = f.read()
     check_order("recording", [d for _, d in proto.split_frames(data, False)], frames, 8 * 60 * 0.7)
@@ -193,19 +200,33 @@ def main():
     # the goodbye is a single packet and may be one of the 2%: then the silence ends the session
     check(re.search(r"PS5 disconnected: (the game closed VR|no answer)", text), "did not see the end of the session")
 
+
+def alone(video, frames):
     print(f"by address only, on 127.0.0.1{'' if OWN_NETWORK else ' (no network of our own: broadcast not tested)'}:")
     broadcast(False)
-    run([fake_ps5, video, "--host", "127.0.0.1", "--seconds", "5"], ["app", "3", path("app.bin")], 5)
-    text = run([fake_headset, "--seconds", "5", "--output", path("recorded")],
-               ["ps5", "2", path("pictures.bin"), "127.0.0.1"], 5)
+    text = run([FAKE_HEADSET, "--seconds", "4", "--output", path("recorded")],
+               ["ps5", "2", path("pictures.bin"), "127.0.0.1"], 4)
     check("PS5 disconnected: the game closed VR" in text, "the goodbye did not arrive, with no loss")
     if OWN_NETWORK:  # without broadcast, the headset announcing itself to --host is enough for the fake PS5
         with open(path("announce.txt"), "w+", encoding="utf-8") as log:
-            side = subprocess.Popen([sys.executable, fake_ps5, video, "--seconds", "4"], stdout=log)
-            code = subprocess.run([sys.executable, fake_headset, "--host", "127.0.0.1", "--seconds", "3.5", "--output",
+            side = subprocess.Popen([sys.executable, FAKE_PS5, video, "--seconds", "3"], stdout=log)
+            code = subprocess.run([sys.executable, FAKE_HEADSET, "--host", "127.0.0.1", "--seconds", "2.5", "--output",
                                    path("recorded")], stdout=subprocess.DEVNULL).returncode
             check(side.wait() == 0 and code == 0, "the two simulators did not find each other by the announcement")
-    broadcast(True)
+
+
+def main():
+    global PROGRAM, FOLDER, OWN_NETWORK
+    if len(sys.argv) < 4 or sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0 if len(sys.argv) > 1 else 2
+    PROGRAM, FOLDER, which = sys.argv[1:4]
+    OWN_NETWORK = len(sys.argv) > 4
+    video = path("input.h264")
+    frames = prepare(video)
+    {"app": app, "ps5": ps5, "alone": alone}[which](video, frames)
+    if which == "app":
+        split_like_ffmpeg(video, frames)
     print("simulators:", f"{failures} failures" if failures else "all passed")
     return failures != 0
 

@@ -9,6 +9,7 @@
  *   BYE.
  *   headset -> service (port AVR_PORT_DAEMON): ANNOUNCE by broadcast, HUB, ASK_PROBE and VIEW.
  *   game -> service (the same port, inside the PS5): GAME.
+ *   computer -> service: FIND, by broadcast; the service answers HERE to who asked.
  *
  * The one who talks to the headset is the game, while it is in VR, or the service, which sends the PS5
  * screen (AVR_FROM_SCREEN) the rest of the time. The switch is a new session from the same address.
@@ -35,6 +36,7 @@ enum {
     AVR_RUMBLE,
     AVR_CLOCK,
     AVR_PROBE,
+    AVR_HERE,
     AVR_GAME = 16,
     AVR_JOIN = 32,
     AVR_STATE,
@@ -52,6 +54,7 @@ enum {
     AVR_PACE,
     AVR_STALL,
     AVR_MARK,
+    AVR_FIND, /* only the header */
 };
 
 #pragma pack(push, 1)
@@ -68,6 +71,15 @@ typedef struct {
     avr_header header;
     char title[16];
 } avr_hello;
+
+/* Which console this is. The identity is a random number the service made for itself: it says nothing about the
+ * console and stays the same when its address changes. */
+typedef struct {
+    avr_header header;
+    uint64_t identity;
+    uint16_t web; /* port of the page */
+    char version[16], build[16];
+} avr_here;
 
 enum { AVR_H264 = 1, AVR_H265, AVR_H265_10 /* 10 bits a colour: only for who said so in JOIN */ };
 enum { AVR_REFUSED, AVR_ACCEPTED };

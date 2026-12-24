@@ -19,24 +19,18 @@ The app reads the system property debug.othervisor.input (test_input in quest/sr
 """
 
 import argparse
-import os
-import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "installer"))
+from devices import find_adb  # noqa: E402
 
 BUTTONS = {name: 1 << bit for bit, name in enumerate(("a", "b", "x", "y", "l3", "r3", "menu"))}
 STICK = {"up": (0, 1), "down": (0, -1), "left": (-1, 0), "right": (1, 0)}
 ANALOG = {"lt": 4, "rt": 5, "lg": 6, "rg": 7}
 MENU = BUTTONS["menu"]
-
-
-def find_adb():
-    """adb from ANDROID_HOME, else from PATH."""
-    home = os.environ.get("ANDROID_HOME")
-    if home:
-        return str(Path(home) / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb"))
-    return shutil.which("adb") or "adb"
 
 
 class Hands:

@@ -8,7 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STREAM_API_VERSION 11
+#define STREAM_API_VERSION 12
 #define TV_WIDTH 3840u
 #define TV_HEIGHT 2160u
 #define TV_COLUMNS (TV_WIDTH / 128u) /* blocks of 128x128 */
@@ -70,6 +70,7 @@ typedef struct {
     int hand_ahead;  /* ms a hand is predicted at most, with hand_steady */
     int trace;       /* writes every head pose to pose.bin, for tools/measure/pose_trace.py */
     int photos;      /* writes three raw images of the game to photo1..3.bin, for the tests */
+    int calls;       /* seconds; writes what the game asks to calls.bin, for tools/bench/calls.py; 0 = off */
     int screen;        /* the service shows the whole PS5 outside VR */
     int screen_height; /* 720 to 2160 */
     int screen_bitrate; /* kbit/s */

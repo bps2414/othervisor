@@ -3,9 +3,10 @@
 """The web page of the service while a client takes its time: the headsets that announce themselves are
 still heard, and the client has an end.
 
-    python3 tests/service_web.py SERVICE FOLDER     (built with ps5/service/build.py --host; see run.sh)
+    python3 tests/service_web.py SERVICE FOLDER     (built with ps5/service/build.py --host; see run.py)
 """
 
+import json
 import os
 import socket
 import struct
@@ -38,6 +39,21 @@ def request(path, limit):
             return answer
     except OSError:
         return None
+
+
+def find(limit=1.0):
+    """What the service tells a computer that looks for it: (identity, port of the page, version)."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as radio:
+        radio.settimeout(limit)
+        radio.sendto(struct.pack("<IBBHI", 0x31525641, 2, 48, 12, 0), ("127.0.0.1", RADIO))
+        try:
+            data = radio.recv(200)
+        except OSError:
+            return None
+    if len(data) != 54 or data[5] != 8:
+        return None
+    identity, web, version = struct.unpack_from("<QH16s", data, 12)
+    return identity, web, version.rstrip(b"\0").decode()
 
 
 def announce(device):
@@ -88,6 +104,13 @@ def main():
         else:
             check("the service answers", False)
             return 1
+        found = find()
+        check("answers a computer that looks for it", found and found[0] and found[1] == WEB and found[2], found)
+        check("always with the same identity", found == find() and found
+              and (folder / "identity.txt").read_text().strip() == f"{found[0]:x}")
+        state_now = json.loads(request("/api/state", 3).partition(b"\r\n\r\n")[2])
+        check("the state tells the same identity and the free space",
+              found and state_now["identity"] == f"{found[0]:x}" and state_now["free_mb"] > 0, state_now.get("identity"))
         download = threading.Thread(target=slow_download, args=(state,), daemon=True)
         started = time.monotonic()
         download.start()

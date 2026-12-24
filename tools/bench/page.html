@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1a20">
+<title>Othervisor</title>
+<style>
+@font-face { font-family: Onest; font-weight: 100 900; font-display: swap; src: url(/font) format("woff2"); }
+:root { /*COLORS*/ --one: #e0703f; --other: #3a9fd0; --ease: cubic-bezier(.16, 1, .3, 1); }
+* { box-sizing: border-box; }
+html { background: var(--night); color-scheme: dark; }
+body { margin: 0; color: var(--text); font: 400 .9375rem/1.5 Onest, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol { margin: 0; padding: 0; }
+button, input, select { font: inherit; color: inherit; }
+button, select, label, summary { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.hidden { display: none !important; }
+.wide { max-width: 1240px; margin: 0 auto; padding: 0 24px; }
+.top { display: flex; align-items: center; justify-content: space-between; padding-top: 18px; padding-bottom: 18px; }
+.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 1.125rem; letter-spacing: -.02em; }
+.logo { width: 32px; height: 32px; }
+main { display: grid; gap: 16px; padding-bottom: 56px !important; }
+.pair { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); }
+.card { background: var(--area); border-radius: 16px; padding: 18px 20px; min-width: 0; }
+.card h2 { font-size: 1.0625rem; font-weight: 650; letter-spacing: -.01em; }
+.card h3 { font-size: .9375rem; font-weight: 600; margin-top: 16px; }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.soft { color: var(--soft); }
+.small { font-size: .8125rem; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: end; }
+.button { border: 0; border-radius: 10px; background: transparent; box-shadow: inset 0 0 0 1px var(--strong); padding: 7px 14px; min-height: 38px; font-weight: 550; }
+.button:hover { background: var(--line); }
+.button.main { background: var(--accent); color: var(--on-accent); box-shadow: none; font-weight: 650; }
+.button.main:hover { background: var(--accent-light); }
+.button:disabled { background: transparent; color: var(--faint); box-shadow: inset 0 0 0 1px var(--line); cursor: default; }
+.field { display: grid; gap: 4px; flex: 1 1 130px; min-width: 0; font-size: .8125rem; color: var(--soft); }
+input:not([type=checkbox]), select { width: 100%; background: var(--field); color: var(--text); border: 1px solid var(--strong); border-radius: 10px; padding: 7px 10px; min-height: 38px; font-size: .9375rem; }
+.top select { width: auto; }
+.facts { list-style: none; display: grid; gap: 4px; margin-top: 10px; }
+.facts li { display: flex; gap: 10px; align-items: baseline; overflow-wrap: anywhere; }
+.dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--strong); }
+.dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.screen { margin-top: 12px; aspect-ratio: 16 / 9; background: var(--field); border-radius: 10px; overflow: hidden; display: grid; place-items: center; text-align: center; color: var(--soft); padding: 0 16px; }
+.screen.on { padding: 0; }
+.screen img { width: 100%; height: 100%; object-fit: contain; }
+.keys .button { min-width: 42px; padding: 7px 10px; }
+.notice { margin-top: 12px; border-left: 4px solid var(--warn); background: var(--field); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice.good { border-color: var(--good); } .notice.bad { border-color: var(--bad); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: var(--field); border-radius: 10px; padding: 10px 12px; font-size: .75rem; line-height: 1.55; margin: 10px 0 0; }
+.log div { padding: 0 4px; border-radius: 4px; cursor: pointer; }
+.log div.near { background: var(--line); }
+.charts { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); margin-top: 12px; }
+.chart { position: relative; min-width: 0; }
+.chart figcaption { display: flex; justify-content: space-between; gap: 8px; font-size: .8125rem; color: var(--soft); }
+.chart figcaption b { color: var(--text); font-weight: 600; }
+.chart svg { display: block; width: 100%; height: 130px; margin-top: 4px; }
+.chart text { fill: var(--soft); font-size: 11px; }
+figure { margin: 0; }
+.tip { position: absolute; top: 24px; pointer-events: none; background: var(--night); border: 1px solid var(--strong); border-radius: 8px; padding: 5px 9px; font-size: .75rem; white-space: nowrap; z-index: 2; }
+.key { display: inline-flex; align-items: center; gap: 6px; margin-right: 14px; }
+.key i { width: 14px; height: 3px; border-radius: 2px; }
+.scroll { overflow-x: auto; margin-top: 12px; }
+table { border-collapse: collapse; width: 100%; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+th { text-align: left; font-weight: 550; color: var(--soft); white-space: nowrap; }
+th, td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+td button { background: none; border: 0; padding: 0; text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+tr[aria-selected=true] td { background: var(--field); }
+.photos { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.photos img { height: 150px; border-radius: 8px; background: var(--field); }
+.spinner { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s; } }
+</style>
+</head>
+<body>
+<header class="wide top">
+  <div class="brand"><!--LOGO--><span data-t="bench.title"></span></div>
+  <select id="language" aria-label="Language"></select>
+</header>
+<main class="wide">
+  <p class="notice bad hidden" id="gone" data-t="bench.gone"></p>
+
+  <section class="card hidden" id="job" aria-live="polite">
+    <div class="head"><h2 id="job-title"></h2><button class="button" id="stop" data-t="bench.stop"></button></div>
+    <p class="notice hidden" id="job-result"></p>
+    <pre id="job-said"></pre>
+  </section>
+
+  <div class="pair">
+    <section class="card">
+      <div class="head"><h2>PS5</h2><button class="button" id="live-tv"></button></div>
+      <ul class="facts" id="ps5"></ul>
+      <div class="screen" id="screen-tv"><span data-t="bench.screen_off"></span></div>
+      <div class="row keys" id="pad"></div>
+      <div class="row">
+        <label class="field"><span data-t="bench.sequence"></span><input id="ps5-words" placeholder="up cross wait:2 ps:1.2" autocomplete="off" spellcheck="false"></label>
+        <button class="button" id="ps5-do" data-t="bench.do"></button>
+      </div>
+    </section>
+    <section class="card">
+      <div class="head"><h2 data-t="bench.headset"></h2><button class="button" id="live-headset"></button></div>
+      <ul class="facts" id="headset"></ul>
+      <div class="screen" id="screen-headset"><span data-t="bench.screen_off"></span></div>
+      <div class="row">
+        <button class="button" id="panel" data-t="bench.panel"></button>
+        <button class="button" id="wifi" data-t="bench.wifi"></button>
+        <button class="button" id="photo" data-t="bench.photo"></button>
+      </div>
+      <div class="row">
+        <label class="field"><span data-t="bench.sequence"></span><input id="headset-words" placeholder="panel at:446,220 wait:2" autocomplete="off" spellcheck="false"></label>
+        <button class="button" id="headset-do" data-t="bench.do"></button>
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2 data-t="bench.live"></h2>
+    <p class="soft small" id="live-none" data-t="bench.live_none"></p>
+    <div class="charts" id="live"></div>
+  </section>
+
+  <div class="pair">
+    <section class="card">
+      <h2 data-t="bench.build"></h2>
+      <p class="soft small" id="build-now"></p>
+      <div class="row">
+        <button class="button main" id="build" data-t="bench.build_button"></button>
+        <button class="button" id="send" data-t="bench.send"></button>
+        <button class="button" id="test" data-t="bench.test"></button>
+        <button class="button" id="rollback" data-t="bench.rollback"></button>
+        <button class="button" id="report" data-t="bench.report"></button>
+      </div>
+      <div class="scroll"><table id="versions"></table></div>
+    </section>
+    <section class="card">
+      <h2 data-t="bench.pc"></h2>
+      <p class="soft small" data-t="bench.pc_help"></p>
+      <div class="row">
+        <label class="field"><span data-t="bench.profile"></span><select id="profile"></select></label>
+        <label class="field"><span data-t="bench.network"></span><select id="network"></select></label>
+      </div>
+      <div class="row">
+        <label class="field"><span data-t="bench.calls_file"></span><input id="calls" autocomplete="off" spellcheck="false"></label>
+        <button class="button main" id="pc" data-t="bench.pc_button"></button>
+      </div>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2 data-t="bench.round"></h2>
+    <p class="soft small" data-t="bench.round_help"></p>
+    <div class="row">
+      <label class="field"><span data-t="bench.game"></span><input id="game" list="games" autocomplete="off" spellcheck="false"><datalist id="games"></datalist></label>
+      <label class="field"><span data-t="bench.seconds"></span><input id="seconds" type="number" min="10" max="7200" value="60"></label>
+      <label class="field"><span data-t="bench.settings"></span><input id="settings" placeholder="fps=72" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span data-t="bench.settings_b"></span><input id="settings-b" placeholder="bitrate=60000" autocomplete="off" spellcheck="false"></label>
+    </div>
+    <div class="row">
+      <button class="button main" id="round" data-t="bench.round_button"></button>
+      <button class="button" id="ab" data-t="bench.ab"></button>
+      <button class="button" id="soak" data-t="bench.soak"></button>
+      <button class="button" id="record-calls" data-t="bench.calls"></button>
+      <button class="button" id="open" data-t="bench.open"></button>
+      <button class="button" id="close" data-t="bench.close"></button>
+      <label><input type="checkbox" id="fake"> <span data-t="bench.fake"></span></label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2 data-t="bench.history"></h2>
+      <div class="row" style="margin:0"><label class="field"><span data-t="bench.game"></span><select id="history-game"></select></label></div></div>
+    <p class="soft" id="history-none" data-t="bench.history_none"></p>
+    <div class="charts" id="trend"></div>
+    <div class="scroll"><table id="rounds"></table></div>
+  </section>
+
+  <section class="card hidden" id="detail">
+    <div class="head"><h2 id="detail-title"></h2>
+      <div class="row" style="margin:0"><label class="field"><span data-t="bench.against"></span><select id="against"></select></label></div></div>
+    <p class="notice hidden" id="detail-verdict"></p>
+    <p style="margin-top:12px" id="keys"></p>
+    <div class="charts" id="seconds-charts"></div>
+    <div class="scroll"><table id="numbers"></table></div>
+    <div class="photos" id="photos"></div>
+    <h3 data-t="bench.faults" id="faults-title"></h3>
+    <ul class="facts" id="faults"></ul>
+    <h3 data-t="bench.log"></h3>
+    <p class="soft small" data-t="bench.log_help"></p>
+    <div class="row" style="margin-top:6px"><label class="field"><span data-t="bench.find"></span><input id="find" autocomplete="off" spellcheck="false"></label></div>
+    <pre class="log" id="log"></pre>
+  </section>
+</main>
+
+<script>
+"use strict";
+const token = location.hash.slice(1) || sessionStorage.getItem("bench") || "";
+sessionStorage.setItem("bench", token);
+history.replaceState(null, "", "/");
+const $ = id => document.getElementById(id);
+const show = (id, yes) => $(id).classList.toggle("hidden", !yes);
+let tables = {}, table = {}, now = null, facts = null, job = 0, told = 0, chosen = null, other = null;
+const watching = {tv: false, headset: false};
+const t = (key, values = {}) => (table[key] || key).replace(/\{(\w+)\}/g, (all, name) => values[name] ?? all);
+const has = key => key in table;
+
+function make(tag, text, attributes = {}) {
+  const element = document.createElement(tag);
+  if (text !== undefined && text !== null) element.textContent = text;
+  for (const [name, value] of Object.entries(attributes))
+    if (name.startsWith("on")) element[name] = value; else element.setAttribute(name, value);
+  return element;
+}
+async function api(path, body) {
+  const answer = await fetch(path, {method: body ? "POST" : "GET", headers: {"X-Bench": token}, body: body ? JSON.stringify(body) : undefined});
+  if (!answer.ok) throw new Error(answer.status);
+  return answer.json();
+}
+const run = (command, ...args) => api("/api/run", {command, args: args.map(String)}).then(poll);
+const words = id => $(id).value.trim().split(/[\s,]+/).filter(Boolean);
+const number = value => value === undefined || value === null ? "–" : value.toLocaleString(document.documentElement.lang, {maximumFractionDigits: 1});
+const when = time => new Date(time * 1000).toLocaleString(document.documentElement.lang, {dateStyle: "short", timeStyle: "short"});
+
+/* ---- charts: one measure each, so one axis each ---- */
+
+function svg(tag, attributes, text) {
+  const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+/* series: [{name, color, points: [[x, y, more]]}]; label(x, more) says where the pointer is; pick(x, more) on a click */
+function chart(title, unit, series, {label, pick, dots, whole} = {}) {
+  const figure = make("figure", null, {class: "chart"}), caption = make("figcaption");
+  const all = series.flatMap(one => one.points).filter(point => Number.isFinite(point[1]));
+  const last = series[0].points.at(-1);
+  caption.append(make("span", title), make("b", last ? number(last[1]) + (unit ? " " + unit : "") : "–"));
+  figure.append(caption);
+  if (!all.length) return figure;
+  const wide = 600, high = 130, left = 40, right = 8, up = 8, down = 8;
+  const x0 = Math.min(...all.map(p => p[0])), x1 = Math.max(...all.map(p => p[0]), x0 + (whole ? 1 : 1e-6));
+  const y1 = Math.max(...all.map(p => p[1]), 1) * 1.08;
+  const X = x => left + (x - x0) / (x1 - x0) * (wide - left - right), Y = y => high - down - y / y1 * (high - up - down);
+  const plot = svg("svg", {viewBox: `0 0 ${wide} ${high}`, preserveAspectRatio: "none", role: "img", "aria-label": title});
+  const labels = [];
+  for (const part of [0, .5, 1]) {
+    const y = y1 / 1.08 * part;
+    plot.append(svg("line", {x1: left, x2: wide - right, y1: Y(y), y2: Y(y), stroke: "var(--line)", "vector-effect": "non-scaling-stroke"}));
+    labels.push([Y(y), y]);
+  }
+  for (const one of series) {
+    const points = one.points.filter(point => Number.isFinite(point[1]));
+    plot.append(svg("path", {d: points.map((p, i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join(""), fill: "none",
+      stroke: one.color, "stroke-width": 2, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke"}));
+    /* a line of no length with round ends stays a circle however wide the chart is */
+    if (dots || points.length === 1) for (const p of points)
+      for (const [color, size] of [["var(--area)", 12], [one.color, 8]])
+        plot.append(svg("path", {d: `M${X(p[0]).toFixed(1)} ${Y(p[1]).toFixed(1)}h.01`, stroke: color, "stroke-width": size, "stroke-linecap": "round", "vector-effect": "non-scaling-stroke"}));
+  }
+  const cross = svg("line", {y1: up, y2: high - down, stroke: "var(--strong)", "vector-effect": "non-scaling-stroke", visibility: "hidden"});
+  plot.append(cross);
+  figure.append(plot);
+  for (const [y, value] of labels)
+    figure.append(make("span", number(value >= 1000 ? Math.round(value) : value), {class: "small soft", style: `position:absolute;left:0;font-size:.6875rem;line-height:1;bottom:${high - y - 5}px;background:var(--area);padding-right:4px`}));
+  const tip = make("div", null, {class: "tip hidden"});
+  figure.append(tip);
+  const nearest = (points, x) => points.reduce((best, p) => Math.abs(p[0] - x) < Math.abs(best[0] - x) ? p : best, points[0]);
+  const at = event => {
+    const box = plot.getBoundingClientRect(), x = x0 + ((event.clientX - box.left) / box.width * wide - left) / (wide - left - right) * (x1 - x0);
+    return nearest(series[0].points.length ? series[0].points : all, x);
+  };
+  plot.onpointermove = event => {
+    const point = at(event), place = X(point[0]) / wide * 100;
+    cross.setAttribute("x1", X(point[0])); cross.setAttribute("x2", X(point[0])); cross.setAttribute("visibility", "visible");
+    tip.replaceChildren(make("div", label ? label(point[0], point[2]) : number(point[0]), {class: "soft"}), ...series.filter(one => one.points.length).map(one =>
+      make("div", (series.length > 1 ? one.name + ": " : "") + number(nearest(one.points, point[0])[1]) + (unit ? " " + unit : ""))));
+    tip.classList.remove("hidden");
+    tip.style.left = place > 60 ? "auto" : `calc(${place}% + 10px)`;
+    tip.style.right = place > 60 ? `calc(${100 - place}% + 10px)` : "auto";
+  };
+  plot.onpointerleave = () => { tip.classList.add("hidden"); cross.setAttribute("visibility", "hidden"); };
+  if (pick) { plot.style.cursor = "pointer"; plot.onclick = event => { const point = at(event); pick(point[0], point[2]); }; }
+  return figure;
+}
+
+/* ---- what is on now ---- */
+
+function line(kind, text) {
+  const item = make("li");
+  item.append(make("i", null, {class: "dot " + kind}), make("span", text));
+  return item;
+}
+function devices() {
+  const ps5 = now.ps5, headset = now.headset, lines = [];
+  if (!now.looked) lines.push(line("", t("bench.looking")));
+  else if (!ps5) lines.push(line("bad", t("bench.no_ps5")));
+  else if (!ps5.service) lines.push(line("bad", t("bench.no_service", {address: ps5.address})));
+  else {
+    lines.push(line("good", t("bench.ps5_on", {address: ps5.address, version: ps5.version || ps5.build || "?"})));
+    lines.push(ps5.game && ps5.game.title ? line(ps5.numbers.connected ? "good" : "warn", t(ps5.numbers.connected ? "bench.in_vr" : "bench.game_open", {game: name(ps5.game.title)})) : line("", t("bench.no_game")));
+    if (ps5.free_mb !== undefined && ps5.free_mb !== null) lines.push(line(ps5.free_mb < 2048 ? "warn" : "", t("bench.free", {free: number(ps5.free_mb / 1024)})));
+  }
+  $("ps5").replaceChildren(...lines);
+  $("headset").replaceChildren(...(!now.looked ? [line("", t("bench.looking"))] : !headset ? [line("bad", t("bench.no_headset"))] : [
+    line("good", t(headset.cable ? "bench.by_cable" : "bench.by_wifi", {model: headset.model || t("bench.headset"), battery: headset.battery ?? "?"})),
+    line(headset.app ? "" : "bad", headset.app ? t("bench.app", {version: headset.app}) : t("bench.no_app")),
+    line((headset.heat || 0) > 1 ? "warn" : "", t("bench.heat", {heat: number(headset.temperature)}))]));
+}
+const name = title => facts && facts.games[title] && facts.games[title].name || title;
+
+function live() {
+  const points = now.history.filter(one => one.connected), wanted = [["fps", "", "fps", 1], ["delay_ms", "ms", "latency_us", 1000], ["kbits", "Mbit/s", "kbits", 1000]];
+  show("live-none", !points.length);
+  $("live").replaceChildren(...(points.length ? wanted.map(([key, unit, field, part]) => chart(t("bench.metric." + key), unit,
+    [{name: "", color: "var(--one)", points: points.map(one => [one.time, one[field] / part])}], {label: x => new Date(x * 1000).toLocaleTimeString(document.documentElement.lang)})) : []));
+}
+
+function screens() {
+  for (const which of ["tv", "headset"]) {
+    const there = which === "tv" ? now.ps5 && now.ps5.service && !now.job.running : now.headset;
+    if (watching[which] && !there) look(which, false);
+    $("live-" + which).disabled = !there;
+    $("live-" + which).textContent = t(watching[which] ? "bench.screen_stop" : "bench.screen_show");
+  }
+}
+function look(which, yes) {
+  watching[which] = yes;
+  const place = $("screen-" + which);
+  place.classList.toggle("on", yes);
+  const old = place.querySelector("img");
+  if (old) old.src = "";  /* or the pictures go on arriving */
+  place.replaceChildren(yes ? make("img", null, {src: `/live/${which}?${Date.now()}`, alt: t("bench.screen_alt"), onerror: () => look(which, false)}) : make("span", t("bench.screen_off")));
+  screens();
+}
+
+function working() {
+  const it = now.job;
+  show("job", it.number > 0);
+  if (!it.number) return;
+  $("job-title").replaceChildren(...(it.running ? [make("i", null, {class: "spinner"})] : []), make("span", t(has("bench.job." + it.command) ? "bench.job." + it.command : "bench.job.other", {command: it.command})));
+  show("stop", it.running);
+  $("stop").disabled = it.stopping;
+  $("job-said").textContent = it.said.join("\n");
+  if (job !== it.number || it.running) $("job-said").scrollTop = $("job-said").scrollHeight;
+  job = it.number;
+  show("job-result", !it.running);
+  if (it.running) return;
+  const result = it.result || {}, good = it.code === 0, place = $("job-result");
+  place.className = "notice " + (good ? "good" : "bad");
+  place.replaceChildren(make("span", good ? t("bench.done") : it.error || t("bench.failed")));
+  if (result.verdict) place.append(make("div", result.verdict));
+  const files = [result.file, ...["headset", "tv"].map(which => result[which] && result[which].file)].filter(Boolean);
+  for (const file of files) {
+    const parts = file.replaceAll("\\", "/").split("logs/bench/")[1];
+    place.append(make("div", file, {class: "small soft"}));
+    if (parts && parts.endsWith(".png")) { const photos = make("div", null, {class: "photos"}); photos.append(make("img", null, {src: "/media/" + parts, alt: ""})); place.append(photos); }
+  }
+}
+function buttons() {
+  const busy = now.job.running, ps5 = Boolean(now.ps5 && now.ps5.service), headset = Boolean(now.headset), game = Boolean($("game").value.trim());
+  const need = {build: true, test: true, report: ps5 || headset, send: ps5, rollback: ps5, pc: true, photo: ps5 || headset, panel: headset, "headset-do": headset, "ps5-do": ps5, wifi: headset && now.headset.cable,
+    round: ps5, soak: ps5 && game, "record-calls": ps5 && game, ab: ps5 && game && words("settings-b").length > 0, open: ps5 && game, close: ps5 && game};
+  for (const [id, possible] of Object.entries(need)) $(id).disabled = busy || !possible;
+  for (const key of $("pad").children) key.disabled = busy || !ps5;
+}
+
+/* ---- versions and history ---- */
+
+function rows(id, titles, lines) {
+  const head = make("tr");
+  head.append(...titles.map(title => make("th", title)));
+  $(id).replaceChildren(...(lines.length ? [head, ...lines] : []));
+}
+function mark(good) {
+  const cell = make("td");
+  cell.append(make("i", null, {class: "dot " + (good === true ? "good" : good === false ? "bad" : ""), style: "display:inline-block;margin-right:6px"}),
+    make("span", t(good === true ? "bench.good" : good === false ? "bench.bad" : "bench.unknown")));
+  return cell;
+}
+function known() {
+  $("build-now").textContent = facts.now ? t("bench.built", {version: facts.now}) : t("bench.not_built");
+  rows("versions", [t("bench.version"), t("bench.when"), t("bench.result")], facts.versions.slice(0, 6).map(one => {
+    const row = make("tr");
+    row.append(make("td", one.name + (one.commit ? " · " + String(one.commit).slice(0, 7) : "")), make("td", when(one.time)), mark(one.good));
+    return row;
+  }));
+  $("games").replaceChildren(...Object.entries(facts.games).map(([title, one]) => make("option", one.name || title, {value: title})));
+  for (const [id, options] of [["profile", Object.entries(facts.profiles)], ["network", facts.networks.map(one => [one, t("bench.network." + one)])]]) {
+    const before = $(id).value;
+    $(id).replaceChildren(...options.map(([value, text]) => make("option", text, {value})));
+    if (before) $(id).value = before;
+  }
+  const played = [...new Set(facts.rounds.map(one => one.game))], before = $("history-game").value;
+  $("history-game").replaceChildren(...played.map(title => make("option", name(title), {value: title})));
+  if (played.includes(before)) $("history-game").value = before;
+  past();
+}
+function past() {
+  const mine = facts.rounds.filter(one => one.game === $("history-game").value), oldest = [...mine].reverse();
+  show("history-none", !mine.length);
+  $("trend").replaceChildren(...(mine.length > 1 ? ["fps", "delay_ms", "lost_minute"].filter(key => mine.some(one => key in one.metrics)).map(key =>
+    chart(t("bench.metric." + key), facts.metrics[key].unit, [{name: "", color: "var(--one)", points: oldest.map((one, i) => [i, one.metrics[key], one]).filter(p => p[1] !== undefined)}],
+      {dots: true, whole: true, label: (x, one) => `#${one.id} · ${when(one.time)}`, pick: (x, one) => detail(one.id)})) : []));
+  rows("rounds", ["#", t("bench.when"), t("bench.result"), ...["fps", "delay_ms", "lost_minute", "kbits"].map(key => t("bench.metric." + key)), t("bench.version"), t("bench.settings")], mine.slice(0, 25).map(one => {
+    const row = make("tr", null, {"aria-selected": Boolean(chosen && chosen.id === one.id)}), first = make("td");
+    first.append(make("button", "#" + one.id, {onclick: () => detail(one.id)}));
+    row.append(first, make("td", when(one.time)), mark(one.good), ...["fps", "delay_ms", "lost_minute", "kbits"].map(key => make("td", number(one.metrics[key]))),
+      make("td", one.version || "–"), make("td", (one.settings || []).join(" ") || "–"));
+    return row;
+  }));
+}
+
+/* ---- one round, and another behind it ---- */
+
+async function detail(id, against) {
+  chosen = await api("/api/round?id=" + id);
+  const wanted = against === undefined ? chosen.before : against;
+  other = wanted ? await api("/api/round?id=" + wanted) : null;
+  past();
+  drawn();
+  if (against === undefined) $("detail").scrollIntoView({behavior: "smooth"});
+}
+function better(key, a, b) {
+  const metric = facts.metrics[key];
+  if (a === undefined || b === undefined || Math.abs(b - a) < Math.max(metric.least, Math.abs(a) * metric.part)) return 0;
+  return (b > a) === metric.more ? 1 : -1;
+}
+function drawn() {
+  if (!chosen) return;
+  show("detail", true);
+  $("detail-title").textContent = t("bench.round_title", {number: chosen.id, game: chosen.name || chosen.game});
+  $("against").replaceChildren(make("option", t("bench.nothing"), {value: ""}), ...facts.rounds.filter(one => one.game === chosen.game && one.id !== chosen.id)
+    .map(one => make("option", `#${one.id} · ${when(one.time)}${one.settings && one.settings.length ? " · " + one.settings.join(" ") : ""}`, {value: one.id})));
+  $("against").value = other ? other.id : "";
+  show("detail-verdict", chosen.problems.length > 0);
+  $("detail-verdict").className = "notice bad" + (chosen.problems.length ? "" : " hidden");
+  $("detail-verdict").textContent = chosen.problems.map(one => one.text).join("\n");
+  const key = (color, one) => { const item = make("span", null, {class: "key"}); item.append(make("i", null, {style: "background:" + color}), make("span", "#" + one.id + (one.settings && one.settings.length ? " · " + one.settings.join(" ") : ""))); return item; };
+  $("keys").replaceChildren(...(other ? [key("var(--one)", chosen), key("var(--other)", other)] : []));
+  const both = [[chosen, "var(--one)"], ...(other ? [[other, "var(--other)"]] : [])];
+  $("seconds-charts").replaceChildren(...[["fps", "", "fps", 1], ["delay_ms", "ms", "latency_us", 1000], ["decode_ms", "ms", "decode_us", 1000], ["kbits", "Mbit/s", "kbits", 1000]].map(([metric, unit, field, part]) =>
+    chart(t("bench.metric." + metric), unit, both.map(([one, color]) => ({name: "#" + one.id, color, points: one.samples.map(s => [s.at, s[field] / part, s])})),
+      {label: x => t("bench.second", {second: number(x)}), pick: (x, sample) => near(sample.log_ms)})));
+  rows("numbers", ["", "#" + chosen.id, ...(other ? ["#" + other.id, ""] : [])], Object.keys(facts.metrics).filter(key => key in chosen.metrics).map(key => {
+    const row = make("tr"), unit = facts.metrics[key].unit;
+    row.append(make("td", t("bench.metric." + key)), make("td", number(chosen.metrics[key]) + (unit ? " " + unit : "")));
+    if (other) {
+      const change = better(key, other.metrics[key], chosen.metrics[key]), cell = make("td");
+      if (change) cell.append(make("i", null, {class: "dot " + (change > 0 ? "good" : "bad"), style: "display:inline-block;margin-right:6px"}), make("span", t(change > 0 ? "bench.better" : "bench.worse")));
+      row.append(make("td", number(other.metrics[key]) + (unit ? " " + unit : "")), cell);
+    }
+    return row;
+  }));
+  const folder = chosen.folder.replaceAll("\\", "/").split("/").at(-1);
+  $("photos").replaceChildren(...chosen.photos.map(photo => make("img", null, {src: `/media/${folder}/${photo}`, alt: photo})));
+  show("faults-title", chosen.faults.length > 0);
+  $("faults").replaceChildren(...chosen.faults.map(one => line(one.serious ? "bad" : "warn", t("bench.fault." + one.id) + ". " + t(`bench.fault.${one.id}.try`))));
+  $("log").replaceChildren(...chosen.log.map(one => make("div", `${(one.ms / 1000).toFixed(3)}  ${one.text}`, {onclick: event => {
+    for (const old of $("log").querySelectorAll(".near")) old.classList.remove("near");
+    event.currentTarget.classList.add("near");
+  }})));
+  filter();
+}
+function filter() {
+  const wanted = $("find").value.trim().toLowerCase();
+  [...$("log").children].forEach((one, i) => one.classList.toggle("hidden", Boolean(wanted) && !chosen.log[i].text.toLowerCase().includes(wanted)));
+}
+/* The log beside a moment of a chart. */
+function near(ms) {
+  if (!ms) return;
+  const lines = [...$("log").children], place = $("log");
+  let first = null;
+  chosen.log.forEach((one, i) => {
+    const close = Math.abs(one.ms - ms) <= 1000;
+    lines[i].classList.toggle("near", close);
+    if (close || (!first && one.ms > ms)) first = first || lines[i];
+  });
+  if (first) place.scrollTop = first.offsetTop - place.offsetTop - place.clientHeight / 3;
+}
+
+/* ---- all of it ---- */
+
+function render() {
+  if (!now || !facts) return;
+  devices(); live(); screens(); working(); buttons();
+}
+function translate(code) {
+  table = tables[code];
+  document.documentElement.lang = code;
+  localStorage.setItem("language", code);
+  document.querySelectorAll("[data-t]").forEach(element => element.textContent = t(element.dataset.t));
+  $("calls").placeholder = "logs/bench/*.calls";
+  if (facts) known();
+  drawn();
+  render();
+}
+let misses = 0, timer = 0;
+async function poll() {
+  clearTimeout(timer);
+  try {
+    now = await api("/api/now");
+    if (!facts || (now.job.number !== told && !now.job.running)) { facts = await api("/api/facts"); told = now.job.number; known(); }
+    misses = 0;
+    render();
+  } catch (error) {
+    misses++;
+  }
+  show("gone", misses > 2);
+  timer = setTimeout(poll, document.hidden ? 5000 : 1500);
+}
+
+const settings = () => { const list = words("settings"); return list.length ? ["--set", ...list] : []; };
+const fake = () => $("fake").checked ? ["--fake"] : [];
+const game = () => $("game").value.trim();
+$("build").onclick = () => run("build");
+$("send").onclick = () => run("send");
+$("test").onclick = () => run("test");
+$("rollback").onclick = () => run("rollback");
+$("report").onclick = () => run("report");
+$("photo").onclick = () => run("photo");
+$("wifi").onclick = () => run("wifi");
+$("ps5-do").onclick = () => words("ps5-words").length && run("press", ...$("ps5-words").value.trim().split(/\s+/));
+$("headset-do").onclick = () => words("headset-words").length && run("press", "--quest", ...$("headset-words").value.trim().split(/\s+/));
+$("find").oninput = filter;
+$("panel").onclick = () => run("press", "--quest", "panel");
+$("round").onclick = () => run("round", ...(game() ? [game()] : []), "--seconds", $("seconds").value, ...fake(), ...settings());
+$("ab").onclick = () => { const a = words("settings"); run("ab", game(), "--seconds", $("seconds").value, ...fake(), ...(a.length ? ["--a", ...a] : []), "--b", ...words("settings-b")); };
+$("soak").onclick = () => run("soak", game(), "--minutes", Math.max(30, Math.round($("seconds").value / 60)), ...fake());
+$("record-calls").onclick = () => run("calls", game(), "--seconds", $("seconds").value);
+$("open").onclick = () => run("open", game());
+$("close").onclick = () => run("close", game());
+$("pc").onclick = () => { const file = $("calls").value.trim(); run("pc", "--profile", $("profile").value, "--network", $("network").value, ...(file ? ["--calls", file] : [])); };
+$("stop").onclick = () => api("/api/stop", {}).then(poll);
+$("live-tv").onclick = () => look("tv", !watching.tv);
+$("live-headset").onclick = () => look("headset", !watching.headset);
+$("history-game").onchange = past;
+$("against").onchange = event => detail(chosen.id, event.target.value ? Number(event.target.value) : null);
+$("game").oninput = $("settings-b").oninput = () => now && buttons();
+$("language").onchange = event => translate(event.target.value);
+for (const [text, key] of [["↑", "up"], ["↓", "down"], ["←", "left"], ["→", "right"], ["✕", "cross"], ["○", "circle"], ["△", "triangle"], ["□", "square"], ["Options", "options"], ["PS", "ps"]])
+  $("pad").append(make("button", text, {class: "button", "aria-label": key, onclick: () => run("press", key)}));
+
+api("/api/texts").then(answer => {
+  tables = answer;
+  for (const [code, texts] of Object.entries(tables)) $("language").append(make("option", texts._name, {value: code}));
+  const wanted = localStorage.getItem("language") || navigator.language;
+  const code = tables[wanted] ? wanted : Object.keys(tables).find(c => c.slice(0, 2) === wanted.slice(0, 2)) || "en";
+  $("language").value = code;
+  translate(code);
+  poll();
+}).catch(() => { document.body.textContent = "Open the address shown by othervisor.py app again."; });
+</script>
+</body>
+</html>

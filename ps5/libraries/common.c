@@ -218,7 +218,7 @@ void vr_module_start(const char *module)
     char *title = g_title, text[128];
     vr_log_start(module);
     read_title_id(title);
-    vr_log("=== loaded: title=%s pid=%d build=%s\n", title, getpid(), OTHERVISOR_BUILD);
+    vr_log("=== loaded: title=%s pid=%d build=%s\n", title, getpid(), othervisor_build);
     vr_text(text, sizeof(text), "Othervisor: %s loaded in %s", module, title);
     notify(text);
 }

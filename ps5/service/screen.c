@@ -451,7 +451,7 @@ int screen_start(void)
 {
     void *capture, *pad;
     vr_log_start("othervisor");
-    vr_log("=== service, build=%s\n", OTHERVISOR_BUILD);
+    vr_log("=== service, build=%s\n", othervisor_build);
     load_config();
     net_source = AVR_FROM_SCREEN;
     if (net_start())

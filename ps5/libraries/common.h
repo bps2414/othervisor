@@ -23,6 +23,7 @@ void vr_log(const char *fmt, ...); /* %s %d %u %x (32 bits) %X (64 bits) */
 int vr_should_log(uint32_t *counter);
 void vr_zero(void *dst, size_t size);
 uint64_t vr_time_us(void);
+extern const char othervisor_build[]; /* written by the build: a hash of what went in */
 void vr_module_start(const char *module);
 void vr_log_start(const char *module); /* only the log file */
 const char *vr_title(void); /* title of the open game, after vr_module_start */

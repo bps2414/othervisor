@@ -8,7 +8,7 @@ Tests the PS5 side without a Quest.
 uv run --no-project python tools/simulators/fake_headset.py --host PS5_ADDRESS --output video --seconds 30
 ```
 
-It announces itself, joins the session, records `video.h264` or `video.h265`, sends a moving head and hands and
+`othervisor.py record` does the same with the console it knows. The fake headset announces itself, joins the session, records `video.h264` or `video.h265`, sends a moving head and hands and
 presses the buttons one at a time, and prints rate, losses and delay every second. The console page asks you to
 allow it the first time.
 

@@ -72,6 +72,7 @@ static const struct {
     KEY("extra_memory", extra_memory, 0, 256),
     KEY("trace", trace, 0, 1),
     KEY("photos", photos, 0, 1),
+    KEY("calls", calls, 0, 600),
     KEY("screen", screen, 0, 1),
     KEY("screen_height", screen_height, 720, 2160),
     KEY("screen_bitrate", screen_bitrate, 2000, 100000),

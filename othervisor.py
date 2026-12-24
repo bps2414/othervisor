@@ -7,8 +7,13 @@
     uv run othervisor.py status      checks what is installed, the service, the game and the headsets
     uv run othervisor.py klog        shows the calls live (Ctrl+C to stop)
     uv run othervisor.py log         downloads the logs kept on the console
+    uv run othervisor.py find        the PS5s and headsets around, and which ones are yours
+    uv run othervisor.py remember    this PS5 and this headset are yours: from then on they are found by themselves
+    uv run othervisor.py forget NAME
 
-The address comes from --host or from the PS5_HOST variable. Repeating install or uninstall is always safe.
+The address of the PS5 comes from --host, from the PS5_HOST variable or from what remember kept. Repeating install
+or uninstall is always safe. In the source tree there are more commands, to build, test and measure: othervisor.py
+help. A device that you did not give the address of, or remember, is never changed.
 A console that still has the versions called AnyVR is brought to the new names by install.
 """
 
@@ -22,11 +27,15 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT / "installer"))
+import devices  # noqa: E402
+
 FAKELIB = "/data/shadowmount/fakelib"
 CONFIG = "/data/shadowmount/config.ini"
 LOGS = "/data/othervisor"
@@ -43,6 +52,7 @@ SHORTCUT = "/user/app/OTHV00001"
 PACKAGE = "dev.othervisor.quest"
 FTP_PORT, LOADER_PORT, WEB_PORT = 2121, 9021, 9780
 START_TIMEOUT = 30
+POLL = 0.5  # seconds between two questions while waiting
 
 # What the versions called AnyVR left behind.
 OLD_LOGS = "/data/anyvr"
@@ -58,6 +68,8 @@ BUILD = {name: "python3 ps5/libraries/build.py (in WSL)" for name in LIBS}
 BUILD["othervisor.elf"] = "python3 ps5/service/build.py (in WSL)"
 BUILD["Othervisor.apk"] = "uv run --no-project python quest/build.py"
 
+
+OWN = ("install", "uninstall", "klog", "log", "find", "remember", "forget")  # what the installer does by itself
 
 on_step = None  # the installer with a window follows the steps through this
 
@@ -261,7 +273,7 @@ def old_service_state(host):
 def wait_for(check):
     deadline = time.monotonic() + START_TIMEOUT
     while not (result := check()) and time.monotonic() < deadline:
-        time.sleep(0.5)
+        time.sleep(POLL)
     return result
 
 
@@ -440,18 +452,9 @@ def move_old_data(ftp):
 
 # ---- headset ----
 
-def find_adb():
-    """adb from ANDROID_HOME, else from PATH."""
-    name = "adb.exe" if os.name == "nt" else "adb"
-    for variable in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
-        if os.environ.get(variable) and (program := Path(os.environ[variable]) / "platform-tools" / name).exists():
-            return program
-    return shutil.which("adb")
-
-
 def adb(*args):
     """(code, text), or None without adb."""
-    program = find_adb()
+    program = devices.find_adb()
     if not program:
         return None
     try:
@@ -690,16 +693,79 @@ def klog(host):
         stream.close()
 
 
+def find():
+    """Everything around, and what is remembered."""
+    known = devices.remembered()
+    consoles = devices.search()
+    seen = {one["identity"] for one in consoles}
+    for one in consoles:
+        mine = known["ps5"].get(one["identity"])
+        print(f"PS5 at {one['address']} by {one['path']}, Othervisor {one['version']}: "
+              + (f"yours, {mine['name']}" if mine else "not remembered"))
+    for address in devices.scan() if not consoles else ():
+        print(f"PS5 at {address}, without the service of Othervisor (not installed, or off)")
+        seen.add(address)
+    around = devices.headsets()
+    for one in around:
+        mine = known["headset"].get(one["serial"])
+        state = "" if one["state"] == "device" else f", {one['state']}: allow this computer inside the headset"
+        print(f"{one['model']} by {one['path']}{state}: " + (f"yours, {mine['name']}" if mine else "not remembered"))
+    away = [device["name"] for key, device in known["ps5"].items() if key not in seen] + \
+        [device["name"] for key, device in known["headset"].items() if key not in {one["serial"] for one in around}]
+    if away:
+        print("yours, but not found now: " + ", ".join(away))
+    if not consoles and not around and not seen:
+        print("nothing found: is the PS5 on with homebrew running, and the headset awake with developer mode on?")
+
+
+def remember(name, host):
+    """The PS5 at host, or the only one around, and the only headset around, are yours."""
+    done = False
+    consoles = devices.search([host] if host else ())
+    if len(consoles) > 1:
+        raise SystemExit("more than one PS5 answered: give one with --host: " + ", ".join(one["address"] for one in consoles))
+    for one in consoles:
+        chosen = devices.remember("ps5", one["identity"], one["address"], name)
+        print(f"PS5 at {one['address']}: remembered as {chosen}")
+        done = True
+    if host and not consoles:
+        raise SystemExit(f"the service of Othervisor did not answer at {host}: install it first, with --host {host}")
+    around = [one for one in devices.headsets() if one["state"] == "device"] if not host else []
+    if len(around) == 1:
+        one = around[0]
+        chosen = devices.remember("headset", one["serial"], one["connection"], name if not consoles else None)
+        print(f"{one['model']}: remembered as {chosen}")
+        done = True
+    elif around:
+        raise SystemExit("more than one headset is connected: leave only one")
+    if not done:
+        raise SystemExit("nothing found to remember: turn the PS5 on, or connect the headset by USB")
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] not in OWN and not sys.argv[1].startswith("-") and (ROOT / "tools/bench").is_dir():
+        sys.path.insert(0, str(ROOT / "tools"))
+        from bench import cli
+        return cli.main(sys.argv[1:])
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("status", "install", "uninstall", "klog", "log"))
-    parser.add_argument("--host", default=os.environ.get("PS5_HOST"), help="address of the PS5")
+    parser.add_argument("command", choices=("status", *OWN))
+    parser.add_argument("name", nargs="?", help="remember, forget: what you call the device")
+    parser.add_argument("--device", help="name of the PS5, when several are remembered")
+    parser.add_argument("--host", help="address of the PS5 (default: PS5_HOST, or the one remembered)")
     parser.add_argument("--only", choices=("libraries", "ps5", "headset"),
                         help="install: do only this part; uninstall: takes libraries")
     parser.add_argument("--erase-data", action="store_true",
                         help=f"uninstall: also delete {LOGS} (settings, paired headsets and logs)")
     args = parser.parse_args()
+    if args.name and args.command not in ("remember", "forget"):
+        parser.error(f"unexpected word: {args.name}")
+    if args.command == "find":
+        return find()
+    if args.command == "remember":
+        return remember(args.name, args.host)
+    if args.command == "forget":
+        return None if args.name and devices.forget(args.name) else f"nothing is remembered as {args.name}"
     if args.only and args.command not in ("install", "uninstall"):
         parser.error("--only is for install and uninstall")
     if args.command == "uninstall" and args.only == "headset":
@@ -707,13 +773,13 @@ def main():
     if args.erase_data and (args.command != "uninstall" or args.only == "libraries"):
         parser.error("--erase-data is only for the complete uninstall")
     headset = args.command == "install" and args.only in (None, "headset")
-    if not args.host and args.only != "headset":
-        parser.error("give the address with --host PS5_ADDRESS")
-    if args.command == "klog":
-        return klog(args.host)
     if args.command == "install":
         require({"libraries": LIBS, "ps5": (*LIBS, "othervisor.elf"),
                  "headset": ("Othervisor.apk",)}.get(args.only, BUILD))
+    if args.only != "headset":
+        args.host = devices.console(args.device, args.host)
+    if args.command == "klog":
+        return klog(args.host)
     if args.only != "headset":
         ftp = connect(args.host)
         try:
@@ -739,4 +805,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

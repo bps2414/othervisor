@@ -23,11 +23,9 @@ também quando deu tudo certo. O que falta, e por onde começar com outro headse
 ## Antes de um pull request
 
 ```sh
-bash tests/run.sh
-python3 tests/installer.py
-python3 tests/installer_ui.py
-python3 tests/translations.py
+python3 tests/run.py
 python3 tools/privacy_scan.py
 ```
 
-Veja [docs/TESTS.md](docs/TESTS.md) e [docs/BUILDING.md](docs/BUILDING.md) (em inglês).
+Veja [docs/TESTS.md](docs/TESTS.md), [docs/BUILDING.md](docs/BUILDING.md) e [docs/tools/WORKBENCH.md](docs/tools/WORKBENCH.md) (em inglês),
+que também roda o app do headset numa janela, sem nenhum aparelho.

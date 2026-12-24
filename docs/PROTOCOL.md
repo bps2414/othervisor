@@ -43,6 +43,7 @@ Every packet starts with `magic, version, type, size, session`.
 | `HUB` | headset → service | panel buttons and whether to show the screen during a VR game |
 | `GAME` | game → service | title, drawing in VR, headset linked |
 | `ASK_PROBE` / `PROBE` | headset ↔ service | network test at a given rate |
+| `FIND` / `HERE` | tool ↔ service | a computer searching the network, and who answers: identity of the console, version, name |
 | `DEVICE` | headset → PS5 | battery, charging, heat, TV mode, rate |
 | `VIEW` | headset → PS5 and service | tangents of what the headset shows, with room for turns: outer, nose, up, down |
 | `PACE` | headset → PS5 | how much later (or earlier, below 0) the pictures could leave and still be in time for the same refresh |
@@ -57,5 +58,6 @@ point of the sent picture, the point of the eye image (center focus).
 
 The codec is 1 for H.264, 2 for H.265 and 3 for H.265 with 10 bits. `VIEW` and `PACE` came in 0.3.0: older versions
 ignore them, and one that never hears them works as before. So does `STALL`, from 0.3.1, and `MARK`, from 0.3.4.
+`FIND` came after 0.3.4. An older service says nothing, and has to be given by its address.
 
 The stream is neither authenticated beyond the allowed list nor encrypted: see [SECURITY.md](../SECURITY.md).

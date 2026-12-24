@@ -4,7 +4,7 @@
  * wrong. GitHub and the payload loader are imitated; the signatures are made by openssl and by
  * tools/package.py. The source is included whole, to reach what is inside it.
  *
- *     update KEYS     KEYS: folder with main.pem, reserve.pem, other.pem and both.pub (see run.sh)
+ *     update KEYS     KEYS: folder with main.pem, reserve.pem, other.pem and both.pub (see run.py)
  */
 #define UPDATE_LIST "https://test/update.txt"
 #define UPDATE_FILES "https://test/v"
@@ -149,7 +149,7 @@ static void sign_list(const char *key)
     CHECK(!write_file(path, g_list, g_list_size));
     if (strcmp(key, "other"))
         snprintf(command, sizeof(command),
-                 "python3 -c 'import sys,pathlib; sys.path.insert(0,\"tools\"); import package; "
+                 "python3 -c 'import os,sys,pathlib; sys.path.insert(0,os.environ[\"OTHERVISOR_ROOT\"]+\"/tools\"); import package; "
                  "p=pathlib.Path(sys.argv[1]); p.write_bytes(package.sign(p.read_bytes(), sys.argv[2], "
                  "package.update_keys(pathlib.Path(sys.argv[3]))))' '%s' '%s/%s.pem' '%s/both.pub'",
                  path, g_keys, key, g_keys);
@@ -288,7 +288,9 @@ static void old_versions_read_it(void)
 static void keys_of_the_repository(void)
 {
     static char text[4096];
-    CHECK(read_file("ps5/service/update_keys.pub", text, sizeof(text)) > 0);
+    char path[512];
+    path_of(path, sizeof(path), getenv("OTHERVISOR_ROOT"), "ps5/service/update_keys.pub");
+    CHECK(read_file(path, text, sizeof(text)) > 0);
     int count = 0;
     for (char *at = text; (at = strstr(at, "-----BEGIN PUBLIC KEY-----")); count++) {
         char *end = strstr(at, "-----END PUBLIC KEY-----");

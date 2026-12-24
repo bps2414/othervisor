@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
+const char othervisor_build[] = "test";
 int host_loss; /* per thousand: packets the PS5 "sends" and that vanish */
 uint64_t host_skew = 5000000000ull; /* the PS5 clock is not the headset's */
 

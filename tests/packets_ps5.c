@@ -65,7 +65,7 @@ static void sizes(void)
     enter(1);
     CHECK(strlen(g_name) == 32, "name of %zu", strlen(g_name));
     for (size_t k = 0; k < sizeof(kinds); k++)
-        for (size_t size = 0; size <= sizeof(data); size++)
+        for (size_t size = 0; size <= sizeof(data); size += size < sizeof(avr_mark) + 8 ? 1 : 31) /* past the largest structure */
             for (int honest = 0; honest < 2; honest++) { /* declared size right or lying */
                 avr_header head = {AVR_MAGIC, AVR_VERSION, kinds[k],
                                    (uint16_t)(honest ? size : sizeof(avr_state)), g_session};
@@ -195,9 +195,11 @@ static void random_packets(void)
     uint8_t data[2048], result[0x1A8] = {0};
     stream_hand hand;
     uint32_t frame_number = 0;
-    srand(4);
+    const char *seed = getenv("OTHERVISOR_RANDOM"); /* run.py --long */
+    const int count = seed ? 200000 : 20000;
+    srand(seed ? (unsigned)atoi(seed) : 4u);
     enter(1);
-    for (int n = 0; n < 200000; n++) {
+    for (int n = 0; n < count; n++) {
         if (!net_connected())
             enter(1);
         if (n % 500 == 0) {
@@ -262,6 +264,6 @@ int main(void)
     run_case("another session, address and version", strangers);
     run_case("crooked headset lists", lists);
     run_case("marked moments", marks);
-    run_case("200 thousand random packets", random_packets);
+    run_case("random packets", random_packets);
     return finish("packets on the PS5");
 }
