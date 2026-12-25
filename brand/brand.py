@@ -38,7 +38,8 @@ def css():
 def cpp():
     """The same colors for the headset app."""
     return "#pragma once\n" + "".join(
-        f"#define COLOR_{name.upper().replace('-', '_')} 0x{value:06x}\n" for name, value in COLORS.items())
+        f"#define COLOR_{name.upper().replace('-', '_')} 0x{value:06x}\n"
+        for name, value in (*COLORS.items(), ("sun-top", SUN[0]), ("sun-bottom", SUN[1])))
 
 
 def logo(attributes=""):

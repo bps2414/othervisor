@@ -206,6 +206,7 @@ typedef struct {
 
 /* Every 2 s and on each change, in the session: what the TV shows about the headset. */
 enum { AVR_TV_PS5, AVR_TV_CLEAN, AVR_TV_CORNERS, AVR_TV_DOCK }; /* AVR_TV_PS5 = as in config.ini */
+enum { AVR_NOW_LOADING = 1, AVR_NOW_PANEL = 2 }; /* what the person sees: the game is loading; the panel of the app */
 typedef struct {
     avr_header header;
     uint8_t battery; /* 0 to 100; 255 = unknown */
@@ -213,7 +214,7 @@ typedef struct {
     uint8_t thermal; /* 0 fine to 6 shutting down, as in Android */
     uint8_t tv;      /* AVR_TV_* */
     uint16_t hz;
-    uint16_t reserved;
+    uint16_t now;    /* AVR_NOW_*; 0 from apps older than 0.4.0 */
 } avr_device;
 
 /* What the headset shows of each eye, with some room around for the turn of the head: the PS5 leaves the rest

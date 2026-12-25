@@ -30,7 +30,7 @@ struct Box {
     bool has(float px, float py) const { return px >= x && py >= y && px < x + w && py < y + h; }
 };
 
-enum class Icon { Pad, Screen, Picture, Wifi, Close, Good, Warn, Cross, Circle, Square, Triangle, Globe, Hand, Chart, Count };
+enum class Icon { Home, Screen, Picture, Person, Sound, Wifi, Close, Good, Warn, Cross, Circle, Square, Triangle, Globe, Hand, Count };
 enum class Align { Left, Center, Right };
 
 class Ui {

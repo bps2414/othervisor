@@ -388,6 +388,7 @@ void Client::receive(const uint8_t *data, size_t size, uint32_t address, uint16_
     } else if (is<avr_clock>(head, AVR_CLOCK, size)) {
         on_clock(*reinterpret_cast<const avr_clock *>(data), now);
     } else if (is<avr_header>(head, AVR_BYE, size)) {
+        said_bye_ = true;
         disconnect();
     }
 }
@@ -395,8 +396,10 @@ void Client::receive(const uint8_t *data, size_t size, uint32_t address, uint16_
 void Client::on_session(const avr_session &session, uint32_t address, uint16_t port, uint64_t now)
 {
     if (session.state != AVR_ACCEPTED || !session.header.session) {
-        if (link_ != Link::Connected)
+        if (link_ != Link::Connected) {
+            refused_by_ = address;
             link_ = Link::Refused;
+        }
         return;
     }
     {
@@ -409,6 +412,7 @@ void Client::on_session(const avr_session &session, uint32_t address, uint16_t p
     if (link_ == Link::Connected && session_id_ == session.header.session)
         return;
     session_id_ = session.header.session;
+    said_bye_ = false;
     samples_.clear();
     clock_known_ = false;
     pending_.clear();

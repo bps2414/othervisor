@@ -70,6 +70,8 @@ python othervisor.py pc --network weak-wifi --profile quest3         # or --netw
 python othervisor.py pc --record-motion turn.motion                  # then --motion turn.motion, always the same
 python othervisor.py pc --hidden --script panel photo:panel.png      # nobody watching
 python othervisor.py pc --loading                                    # a game that loads in the dark, plays, loads again and stops
+python othervisor.py pc --flat                                       # the PS5 screen; --profile panel reads the panel up close
+python othervisor.py pc --hidden --script ps5:flat wait:2 photo:screen.png ps5:lost wait:3 photo:lost.png   # and ps5:eyes bye back
 ```
 
 Mouse: aims the right hand; left button pulls its trigger, right button its grip. `W A S D` walk, `Q E` down and up, `Tab` opens the panel,

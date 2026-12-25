@@ -772,6 +772,8 @@ static int hook_sceVideoOutGetVblankStatus(int handle, void *status)
     if (handle != VR_VIDEO_HANDLE)
         return orig_sceVideoOutGetVblankStatus(handle, status);
     NOTE("VR video: asked for the vblank status\n");
+    if (!__atomic_load_n(&g_next_vblank, __ATOMIC_ACQUIRE))
+        start_vblank(); /* a game that only asks would wait forever for the count to move */
     __atomic_store_n(&g_paced, 1, __ATOMIC_RELEASE);
     uint64_t time = __atomic_load_n(&g_vblank_time, __ATOMIC_ACQUIRE);
     vr_zero(status, 0x28);

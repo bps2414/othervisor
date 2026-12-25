@@ -41,8 +41,8 @@ when the network worsens.
 | `extra_memory` | 0–256 MB (0) | asked from the game to encode at higher resolution; above 2560 wide, 32; a game that leaves little memory is asked for none and sent in 1440p, 8 bits |
 | `headset` | `always`, `auto` | `auto` reports no headset if none was seen for 30 s, so hybrid games open on the TV |
 | `headset_ip` | address | when broadcast does not reach the headset |
-| `height_cm` | −100–200 (0) | raise or lower the floor |
-| `hand_angle` | −90–90 | tilt of the hands |
+| `height_cm` | −100–200 (0) | raise or lower the floor; the Comfort tab of the panel has its own, which adds to this one and changes at once |
+| `hand_angle` | −90–90 | tilt of the hands; the panel has its own, as above |
 | `stick_dead` | 0–60 (15) | % of a stick's way the game does not see: raise it against drift |
 | `hand_steady` | 0–100 (50) | smooths hands held still; 0 passes them on as they came, with the full prediction |
 | `hand_ahead` | 0–80 ms (40) | how far ahead of now the hands are shown |

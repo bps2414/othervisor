@@ -36,17 +36,27 @@ analógicos.
 
 ## O painel
 
-- **PS5**: controles do console e, com um jogo em VR, a troca entre o jogo e a tela do PS5.
-- **Tela**: tamanho, distância, curvatura, cenário e moldura do telão. Vale também para jogos que desenham fora
-  do VR.
-- **Imagem**: nível de qualidade, taxa da tela, nitidez, desempenho do headset, o que a TV mostra durante o VR e o
-  que você vê enquanto o jogo carrega: uma poeira de luz (com um som suave só na primeira vez que o jogo entra em VR), sem som ou
-  tudo preto.
-- **Conexão**: estado da rede e o teste que confere o Wi-Fi, o console e a rede e escolhe a qualidade. A versão e as
-  atualizações também ficam aqui: veja [INSTALL.pt-BR.md](INSTALL.pt-BR.md#atualizar).
-- **Números**: como o jogo está indo, por cima dele, no canto que você escolher ou embaixo, no meio. **Simples** mostra quadros por segundo,
-  atraso e bateria; **Tudo** junta a tela, a rede e a temperatura. **Marcar** é para quando algo estranho acontecer: os
-  registros do PS5 e do headset guardam os últimos 30 segundos de números, e o PS5 guarda uma foto do jogo.
+Na primeira vez que um jogo aparece, o app mostra os controles e deixa você treinar o atalho uma vez. Cada opção diz o que faz logo
+abaixo do nome, e um selo pequeno avisa quais um jogo em VR só pega ao ser reaberto. A hora e a bateria ficam sempre no topo.
+
+- **Início**: se está tudo certo, os botões do PS5 que faltam no headset, a troca entre o jogo e a tela do PS5, **Recentralizar** e
+  **Marcar**, para quando algo estranho acontecer: os registros do PS5 e do headset guardam os últimos 30 segundos de números, e o PS5
+  guarda uma foto do jogo.
+- **Telão**: tamanho, distância, curvatura, cenário e borda do telão, e a luz da imagem no que está em volta. Vale também para jogos que
+  desenham fora do VR.
+- **Imagem**: nível de qualidade, taxa da tela, bateria e calor, movimento suave e nitidez.
+- **Conforto**: em pé ou sentado, a sua altura no jogo e a inclinação das mãos, na hora e em todos os jogos; o que você vê enquanto o
+  jogo carrega (escuro, uma poeira de luz, ou luz e um som suave na primeira vez que o jogo entra em VR); e a vibração e os sons do
+  próprio app.
+- **Controles**: o que cada botão é no PS5, aceso quando você aperta, as trocas, o analógico esquerdo como direcional e o guia de novo.
+- **TV e som**: o que a TV mostra durante o VR, onde sai o som do jogo, e o **Modo visita**: a TV só com o jogo, o som nos dois, e o guia
+  dos controles para a próxima pessoa que puser o headset.
+- **Conexão**: estado da rede e o teste que confere o Wi-Fi, o console e a rede e escolhe a qualidade; o medidor sobre o jogo, básico ou
+  completo; a versão e as atualizações: veja [INSTALL.pt-BR.md](INSTALL.pt-BR.md#atualizar).
+
+O app também avisa sozinho, numa linha embaixo da imagem, que o jogo ainda está carregando e há quanto tempo, que a conexão caiu e está
+voltando, e que a bateria do headset está em 15% e em 5%. Enquanto o jogo carrega no escuro, ou o painel está aberto, um sinal pequeno
+aparece na TV.
 
 ## A página
 

@@ -1280,6 +1280,8 @@ static void *video_thread(void *arg)
             if (g_stuck || failures >= 4)
                 __atomic_store_n(&g_gave_up, 1, __ATOMIC_RELEASE);
             if (g_stuck || failures >= 4 || now < retry) { /* gave up: the game goes on */
+                if (tv_ready()) /* or what is over the picture now would stay there; and no new memory: the encoder needs it */
+                    tv_update(now, g_last_drawn, g_last_kbits);
                 sceKernelUsleep(100000);
                 continue;
             }

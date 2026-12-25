@@ -40,8 +40,8 @@ bitrate que baixa quando a rede piora.
 | `extra_memory` | 0–256 MB (0) | pedida ao jogo para codificar em resolução maior; acima de 2560 de largura, 32; a um jogo que deixa pouca memória não se pede nada, e ele vai em 1440p, 8 bits |
 | `headset` | `always`, `auto` | `auto` diz que não há headset se nenhum foi visto por 30 s, e os jogos híbridos abrem na TV |
 | `headset_ip` | endereço | quando o broadcast não chega ao headset |
-| `height_cm` | −100–200 (0) | sobe ou desce o chão |
-| `hand_angle` | −90–90 | inclinação das mãos |
+| `height_cm` | −100–200 (0) | sobe ou desce o chão; a aba Conforto do painel tem a dela, que soma com esta e muda na hora |
+| `hand_angle` | −90–90 | inclinação das mãos; o painel tem a dele, como acima |
 | `stick_dead` | 0–60 (15) | % do curso do analógico que o jogo não vê: aumente contra o drift |
 | `hand_steady` | 0–100 (50) | suaviza a mão parada; 0 passa a mão como veio, com a previsão inteira |
 | `hand_ahead` | 0–80 ms (40) | quanto à frente do agora as mãos aparecem |

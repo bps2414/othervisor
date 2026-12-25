@@ -158,6 +158,28 @@ def main():
             s.close()
         check("service responds after abrupt TCP RSTs", status_of(request("/api/summary", 2)) == 200)
 
+        # The visitor mode: the TV clean, sound for everyone, and the guide of the controllers once, for the app.
+        def post(path):
+            return raw_request(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\nContent-Length: 0\r\n\r\n".encode(), 2.0)
+
+        def lines(path):
+            return request(path, 2).partition(b"\r\n\r\n")[2].decode().splitlines()
+
+        check("visitor mode accepted", status_of(post("/api/visit")) == 200)
+        config = (folder / "config.ini").read_text().split()
+        check("the visitor mode is in config.ini", {"tv=1", "tv_info=0", "audio=both"} <= set(config), config)
+        check("a page that looks does not take the guide", "guide=1" in lines("/api/summary") and "guide=1" in lines("/api/summary"))
+        check("neither does another site", "guide=1" in lines("/api/summary?app=1") and "guide=1" in lines("/api/summary"))
+
+        def as_app():
+            asked = raw_request(b"GET /api/summary?app=1 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\n\r\n", 2.0)
+            return asked.partition(b"\r\n\r\n")[2].decode().splitlines()
+
+        check("the app takes the guide once", "guide=1" in as_app() and "guide=0" in as_app())
+        check("asked by the app itself, there is no guide to take",
+              status_of(post("/api/visit?app=1")) == 200 and "guide=0" in lines("/api/summary"))
+        check("the summary tells where the sound goes", "audio=both" in lines("/api/summary"))
+
         # Malformed and hostile HTTP requests.
         bad_http = [
             ("embedded NUL in header", b"GET / HTTP/1.1\r\nHost: 127.0.0.1\x00evil\r\n\r\n", 400),

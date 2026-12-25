@@ -11,15 +11,22 @@ constexpr Tint NIGHT = tint(COLOR_NIGHT), AREA = tint(COLOR_AREA), FIELD = tint(
 constexpr Tint STRONG = tint(COLOR_STRONG), TEXT = tint(COLOR_TEXT), SOFT = tint(COLOR_SOFT), FAINT = tint(COLOR_FAINT);
 constexpr Tint ACCENT = tint(COLOR_ACCENT), ACCENT_LIGHT = tint(COLOR_ACCENT_LIGHT), ON_ACCENT = tint(COLOR_ON_ACCENT);
 constexpr Tint GOOD = tint(COLOR_GOOD), WARN = tint(COLOR_WARN), BAD = tint(COLOR_BAD);
+constexpr Tint warm(const Tint &under, float part) // a little of the accent
+{
+    return {under.r + (ACCENT.r - under.r) * part, under.g + (ACCENT.g - under.g) * part, under.b + (ACCENT.b - under.b) * part, 1};
+}
 
-constexpr float RAIL = 292, LEFT = 332, RIGHT = 1236, WIDE = RIGHT - LEFT, TOP = 128;
+constexpr float RAIL = 292, LEFT = 332, RIGHT = 1236, WIDE = RIGHT - LEFT, TOP = 130;
+constexpr float PAD = 24, HALF = LEFT + 448, ROW = 96; // inside a card; where its right side begins; a setting with two lines
 
 constexpr uint32_t PS = 1u << 16, CREATE = 1u << 0, OPTIONS = 1u << 3, TOUCHPAD = 1u << 20;
+constexpr float EYES_STANDING = 1.6f; // m
 
 enum : uint32_t { // widget numbers; the same plus MOVING for a second animation of the widget
-    TABS = 1, LANGUAGE = 10, CLOSE = 11, PADS = 20, SHOW = 30, STICK = 40, SIZE = 50, FAR, CURVE, CENTER, RESET,
-    LEVELS = 60, HERTZ = 70, TEST = 80, BACK = 81, PROGRESS = 82, SWAPS = 100, AROUND = 110,
-    FRAME = 120, POWER = 130, SHARP = 140, SMOOTH = 145, TV = 150, UPDATE = 160, MARK = 161, NUMBERS = 170, CORNER = 180, LOADING = 190, MOVING = 1000,
+    TABS = 1, LANGUAGE = 10, CLOSE = 11, PADS = 20, SHOW = 30, STICK = 40, SIZE = 50, FAR, CURVE, CENTER, RESET, HEIGHT_OF, TILT,
+    LEVELS = 60, HERTZ = 70, TEST = 80, BACK = 81, PROGRESS = 82, SWAPS = 100, AROUND = 110, FRAME = 120, AMBIENT = 125,
+    POWER = 130, POSTURE = 135, SHARP = 140, SMOOTH = 145, TV = 150, AUDIO = 155, UPDATE = 160, MARK = 161, VISIT = 162, GUIDE = 163,
+    FEEDBACK = 165, NUMBERS = 170, CORNER = 180, LOADING = 190, HELD = 200, MOVING = 1000,
 };
 
 std::string meters(float value, char comma)
@@ -90,36 +97,91 @@ int Panel::choice(uint32_t id, const Box &at, const std::vector<std::string> &op
             ui_.box(one, 15, LINE.fade(lit));
         Tint ink = i == chosen ? NIGHT : enabled ? blend(SOFT, TEXT, lit) : FAINT;
         ui_.text(one.x + each / 2, one.y + one.h / 2 + 9.5f, options[static_cast<size_t>(i)], 26,
-                 i == chosen ? 650 : 500, ink, Align::Center, each - 20);
+                 i == chosen ? 650 : 500, ink, Align::Center, each - 12);
     }
     return picked;
 }
 
-void Panel::slider(uint32_t id, float y, const std::string &name, const std::string &shown, float &value, float low,
-                   float high, float step)
+void Panel::card(float y, float tall)
 {
-    Box track = {LEFT + 12, y + 62, WIDE - 24, 12};
-    touch(id, {LEFT, y + 30, WIDE, 76}, true);
-    if (active_ == id && pointer_.on) {
-        float at = std::clamp((pointer_.x - track.x) / track.w, 0.0f, 1.0f);
-        value = std::min(low + std::round(at * (high - low) / step) * step, high);
-    }
-    float lit = glow(id, hovered_ == id || active_ == id ? 1 : 0);
-    float part = (value - low) / (high - low), knob = 19 + 4 * lit;
-    ui_.text(LEFT, y + 24, name, 29, 600, TEXT);
-    ui_.text(RIGHT, y + 24, shown, 29, 500, SOFT, Align::Right);
-    ui_.box(track, 6, STRONG);
-    ui_.box({track.x, track.y, std::max(track.w * part, 12.0f), track.h}, 6, ACCENT);
-    ui_.box({track.x + track.w * part - knob, track.y + 6 - knob, 2 * knob, 2 * knob}, knob,
-            blend(ACCENT, ACCENT_LIGHT, lit));
+    ui_.box({LEFT, y, WIDE, tall}, 24, FIELD, FIELD, LINE.fade(0.7f), 2);
 }
 
-void Panel::row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &chosen, float tall)
+void Panel::label(float y, float tall, const std::string &name, const std::string &help, bool enabled, bool reopen)
 {
-    ui_.text(LEFT, y + tall / 2 + 9, text_(name), 28, 600, TEXT, Align::Left, 280);
-    int picked = choice(id, {LEFT + 300, y, WIDE - 300, tall}, options, chosen);
-    if (picked >= 0)
-        chosen = picked;
+    constexpr float ROOM = HALF - LEFT - PAD - 20;
+    float base = help.empty() ? y + tall / 2 + 9 : y + 35;
+    float wide = ui_.text(LEFT + PAD, base, name, 27, 620, enabled ? TEXT : FAINT, Align::Left, reopen ? ROOM - 170 : ROOM);
+    if (reopen) { // a small sign after the name
+        std::string words = text_("p.reopen");
+        float room = ROOM - wide - 14, sign = std::min(ui_.measure(words, 18, 600) + 24, room);
+        ui_.box({LEFT + PAD + wide + 14, base - 22, sign, 30}, 15, WARN.fade(0.14f));
+        ui_.text(LEFT + PAD + wide + 14 + sign / 2, base - 1, words, 18, 600, WARN, Align::Center, sign - 20);
+    }
+    if (!help.empty())
+        ui_.paragraph(LEFT + PAD, base + 27, ROOM, help, 20.5f, 450, enabled ? SOFT : FAINT, 1.16f);
+}
+
+void Panel::slider(uint32_t id, float y, float tall, const char *name, const std::string &help, const std::string &shown,
+                   float &value, float low, float high, float step)
+{
+    label(y, tall, text_(name), help);
+    Box track = {HALF + 14, y + tall / 2 - 5, RIGHT - PAD - 118 - HALF - 14, 10};
+    touch(id, {HALF - 8, y + 6, track.w + 44, tall - 12}, true);
+    if (active_ == id && pointer_.on) {
+        float at = std::clamp((pointer_.x - track.x) / track.w, 0.0f, 1.0f);
+        value = std::clamp(low + std::round(at * (high - low) / step) * step, low, high);
+    }
+    float lit = glow(id, hovered_ == id || active_ == id ? 1 : 0), knob = 17 + 4 * lit;
+    auto place = [&](float of) { return track.x + track.w * (of - low) / (high - low); };
+    float from = low < 0 ? place(0) : track.x, to = place(value); // from the middle, when there is less than nothing
+    ui_.box(track, 5, STRONG);
+    if (low < 0)
+        ui_.box({from - 1.5f, track.y - 7, 3, 24}, 1.5f, STRONG);
+    ui_.box({std::min(from, to), track.y, std::max(std::fabs(to - from), 2.0f), track.h}, 5, ACCENT);
+    ui_.box({to - knob, track.y + 5 - knob, 2 * knob, 2 * knob}, knob, blend(ACCENT, ACCENT_LIGHT, lit));
+    ui_.text(RIGHT - PAD, y + tall / 2 + 9, shown, 26, 600, TEXT, Align::Right, 92);
+}
+
+std::vector<std::string> Panel::options(const char *name, int count) const
+{
+    std::vector<std::string> out;
+    for (int i = 0; i < count; i++)
+        out.push_back(text_(std::string(name) + "." + std::to_string(i)));
+    return out;
+}
+
+int Panel::row(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int chosen, bool enabled,
+               bool reopen, const std::string &help)
+{
+    int picked = choice(id, {HALF, y + 18, RIGHT - PAD + 4 - HALF, ROW - 36}, options, chosen, enabled);
+    std::string words = help;
+    if (words.empty()) {
+        int about = chosen;
+        for (int i = 0; i < static_cast<int>(options.size()); i++)
+            if (hovered_ == id + 1 + static_cast<uint32_t>(i))
+                about = i;
+        words = text_(std::string(name) + "." + std::to_string(about) + "_d");
+        if (words.empty())
+            words = text_(std::string(name) + "_d");
+    }
+    label(y, ROW, text_(name), words, enabled, reopen);
+    return picked;
+}
+
+void Panel::setting(uint32_t id, float y, const char *name, const std::vector<std::string> &options, int &value)
+{
+    if (int picked = row(id, y, name, options, value); picked >= 0)
+        value = picked;
+}
+
+std::string Panel::told(const PanelView &view, const char *key, Asked &asked) const
+{
+    auto found = view.summary.find(key);
+    std::string now = found == view.summary.end() ? "" : found->second;
+    if (now == asked.value || clock_ > asked.until)
+        asked.value.clear();
+    return now.empty() || asked.value.empty() ? now : asked.value;
 }
 
 std::string Panel::phrase(const std::string &key, const std::string &value) const
@@ -157,14 +219,14 @@ void Panel::version(const PanelView &view, float y)
         words = text_("p.update_busy");
     else if (what != Offer::None && !error.empty())
         words = text_(error == "game" ? "update.error.game" : "p.update_failed");
-    ui_.text(LEFT, y, text_("p.version"), 27, 600, TEXT, Align::Left, 300);
+    ui_.text(LEFT + PAD, y, text_("p.version"), 24, 600, TEXT, Align::Left, 200);
     if (what == Offer::None) {
-        ui_.text(RIGHT, y, words, 27, 480, SOFT, Align::Right, WIDE - 320);
+        ui_.text(RIGHT - PAD, y, words, 24, 480, SOFT, Align::Right, WIDE - 320);
         return;
     }
-    ui_.text(RIGHT - 296, y, words, 27, 480, SOFT, Align::Right, WIDE - 296 - 180);
-    if (button(UPDATE, {RIGHT - 276, y - 37, 276, 56}, text_(what == Offer::Ps5 ? "p.update_ps5" : "p.update_app"), true,
-               !busy, 25))
+    ui_.text(RIGHT - 280, y, words, 24, 480, SOFT, Align::Right, WIDE - 280 - 150);
+    if (button(UPDATE, {RIGHT - 264, y - 34, 252, 52}, text_(what == Offer::Ps5 ? "p.update_ps5" : "p.update_app"), true,
+               !busy, 24))
         (what == Offer::Ps5 ? ask_.update_ps5 : ask_.update_app) = true;
 }
 
@@ -175,19 +237,20 @@ void Panel::rail(bool notice)
     ui_.box({40, 40, 60, 60}, 15 * UNIT, NIGHT);
     ui_.box({40 + 9 * UNIT, 40 + 19 * UNIT, 46 * UNIT, 26 * UNIT}, 9 * UNIT, TEXT);
     ui_.box({40 + 19.5f * UNIT, 40 + 36.6f * UNIT, 25 * UNIT, 25 * UNIT}, 12.5f * UNIT, NIGHT);
-    ui_.box({40 + 24.5f * UNIT, 40 + 41 * UNIT, 15 * UNIT, 15 * UNIT}, 7.5f * UNIT, tint(0xffb07f), tint(0xf1784a));
+    ui_.box({40 + 24.5f * UNIT, 40 + 41 * UNIT, 15 * UNIT, 15 * UNIT}, 7.5f * UNIT, tint(COLOR_SUN_TOP), tint(COLOR_SUN_BOTTOM));
     ui_.text(112, 81, "Othervisor", 30, 720, TEXT, Align::Left, RAIL - 120);
     static const struct {
         Icon icon;
         const char *text;
-    } PAGES[] = {{Icon::Pad, "p.ps5"}, {Icon::Screen, "p.screen"}, {Icon::Picture, "p.picture"}, {Icon::Wifi, "p.connection"},
-                 {Icon::Hand, "p.controllers"}, {Icon::Chart, "p.numbers"}};
+    } NAMES[PAGES] = {{Icon::Home, "p.home"}, {Icon::Screen, "p.screen"}, {Icon::Picture, "p.picture"}, {Icon::Person, "p.comfort"},
+                      {Icon::Hand, "p.controllers"}, {Icon::Sound, "p.room"}, {Icon::Wifi, "p.connection"}};
+    constexpr float FIRST = 124, EACH = 76, TALL = 66;
     float place = glow(TABS + MOVING, static_cast<float>(tab_));
-    ui_.box({24, TOP + 84 * place, RAIL - 48, 72}, 20, ACCENT.fade(0.16f));
-    ui_.box({24, TOP + 84 * place + 20, 5, 32}, 2.5f, ACCENT);
-    for (int i = 0; i < static_cast<int>(std::size(PAGES)); i++) {
+    ui_.box({24, FIRST + EACH * place, RAIL - 48, TALL}, 20, ACCENT.fade(0.16f));
+    ui_.box({24, FIRST + EACH * place + 18, 5, TALL - 36}, 2.5f, ACCENT);
+    for (int i = 0; i < PAGES; i++) {
         uint32_t id = TABS + static_cast<uint32_t>(i);
-        Box at = {24, TOP + 84 * static_cast<float>(i), RAIL - 48, 72};
+        Box at = {24, FIRST + EACH * static_cast<float>(i), RAIL - 48, TALL};
         if (touch(id, at, true)) {
             tab_ = i;
             test_page_ = false;
@@ -196,13 +259,13 @@ void Panel::rail(bool notice)
         if (lit > 0)
             ui_.box(at, 20, LINE.fade(0.6f * lit));
         Tint ink = i == tab_ ? TEXT : blend(SOFT, TEXT, lit);
-        ui_.icon(PAGES[i].icon, 68, at.y + 36, 38, i == tab_ ? ACCENT : ink);
-        ui_.text(104, at.y + 46, text_(PAGES[i].text), 28, i == tab_ ? 650 : 520, ink, Align::Left, RAIL - 140);
-        if (notice && PAGES[i].icon == Icon::Wifi)
-            ui_.box({RAIL - 48, at.y + 14, 12, 12}, 6, ACCENT);
+        ui_.icon(NAMES[i].icon, 66, at.y + TALL / 2, 36, i == tab_ ? ACCENT : ink);
+        ui_.text(100, at.y + TALL / 2 + 9, text_(NAMES[i].text), 27, i == tab_ ? 650 : 520, ink, Align::Left, RAIL - 136);
+        if (notice && i == CONNECTION)
+            ui_.box({RAIL - 44, at.y + 12, 12, 12}, 6, ACCENT);
     }
     static const char *const CODES[] = {"", "en", "pt-BR", "es"};
-    Box at = {24, HEIGHT - 100, RAIL - 48, 64};
+    Box at = {24, HEIGHT - 104, RAIL - 48, 76};
     if (touch(LANGUAGE, at, true)) {
         size_t now = 0;
         while (now < std::size(CODES) - 1 && settings_.language != CODES[now])
@@ -210,13 +273,29 @@ void Panel::rail(bool notice)
         settings_.language = CODES[(now + 1) % std::size(CODES)];
     }
     float lit = glow(LANGUAGE, hovered_ == LANGUAGE ? 1 : 0);
-    ui_.box(at, 18, LINE.fade(0.6f * lit));
-    ui_.icon(Icon::Globe, 68, at.y + 32, 32, blend(SOFT, TEXT, lit));
-    ui_.text(104, at.y + 41, text_(settings_.language.empty() ? "p.automatic" : "_name"), 25, 500,
-             blend(SOFT, TEXT, lit), Align::Left, RAIL - 140);
+    ui_.box(at, 20, LINE.fade(0.6f * lit));
+    ui_.icon(Icon::Globe, 66, at.y + 38, 32, blend(SOFT, TEXT, lit));
+    ui_.text(100, at.y + 32, text_("p.language"), 19, 480, SOFT, Align::Left, RAIL - 136);
+    ui_.text(100, at.y + 58, text_(settings_.language.empty() ? "p.automatic" : "_name"), 23, 560, blend(SOFT, TEXT, lit),
+             Align::Left, RAIL - 136);
 }
 
-void Panel::page_ps5(const PanelView &view)
+void Panel::status(const PanelView &view, float right)
+{
+    const DeviceFacts &facts = view.facts;
+    if (facts.battery >= 0) {
+        bool low = facts.battery <= 15 && !facts.charging;
+        Tint ink = low ? WARN : facts.charging ? GOOD : SOFT;
+        right -= ui_.text(right, 78, std::to_string(facts.battery) + "%", 24, 600, low ? WARN : TEXT, Align::Right) + 56;
+        ui_.box({right, 58, 40, 24}, 7, {}, {}, ink, 2.5f);
+        ui_.box({right + 41, 65, 4, 10}, 2, ink);
+        ui_.box({right + 5, 63, std::max(30 * static_cast<float>(facts.battery) / 100, 3.0f), 14}, 3, ink);
+        right -= 30;
+    }
+    ui_.text(right, 78, view.clock, 24, 600, TEXT, Align::Right);
+}
+
+void Panel::page_home(const PanelView &view)
 {
     auto known = [&](const char *key) {
         auto found = view.summary.find(key);
@@ -226,95 +305,70 @@ void Panel::page_ps5(const PanelView &view)
     std::string game = known("game");
     std::string state = !view.linked ? text_("p.no_ps5")
                         : in_vr ? phrase("p.in_vr", game.empty() ? text_("p.a_game") : game) : text_("p.on_screen");
-    ui_.box({LEFT, TOP + 3, 14, 14}, 7, view.linked ? GOOD : WARN);
-    ui_.text(LEFT + 28, TOP + 20, state, 27, 480, SOFT, Align::Left, WIDE - 28);
+    ui_.box({LEFT, TOP, WIDE, 84}, 24, view.linked ? warm(FIELD, 0.10f) : FIELD, FIELD, (view.linked ? ACCENT : WARN).fade(0.35f), 2);
+    ui_.box({LEFT + PAD + 2, TOP + 35, 14, 14}, 7, view.linked ? GOOD : WARN);
+    ui_.text(LEFT + PAD + 34, TOP + 52, state, 29, 640, TEXT, Align::Left, WIDE - 2 * PAD - 40);
 
     static const struct {
         const char *text;
         uint32_t bit;
     } KEYS[] = {{"PS", PS}, {"Create", CREATE}, {"Touchpad", TOUCHPAD}, {"Options", OPTIONS}};
     float each = (WIDE - 3 * 16) / 4;
+    ui_.text(LEFT + 4, TOP + 124, text_("p.keys"), 26, 620, TEXT, Align::Left, WIDE);
     for (int i = 0; i < 4; i++) {
         uint32_t id = PADS + static_cast<uint32_t>(i);
-        button(id, {LEFT + (each + 16) * static_cast<float>(i), TOP + 48, each, 88}, KEYS[i].text, !i,
-               !view.ps5.empty(), 30);
+        button(id, {LEFT + (each + 16) * static_cast<float>(i), TOP + 142, each, 84}, KEYS[i].text, !i, !view.ps5.empty(), 30);
         if (active_ == id && pointer_.down)
             ask_.buttons |= KEYS[i].bit;
     }
-    ui_.text(LEFT, TOP + 172, text_("p.hold"), 24, 450, SOFT, Align::Left, WIDE);
+    ui_.text(LEFT + 4, TOP + 258, text_("p.hold"), 21, 450, SOFT, Align::Left, WIDE);
 
-    ui_.text(LEFT, TOP + 238, text_("p.show"), 28, 600, in_vr ? TEXT : FAINT, Align::Left, 330);
-    ask_.screen = choice(SHOW, {LEFT + 350, TOP + 200, WIDE - 350, 64}, {text_("p.show_auto"), text_("p.show_screen")},
-                         view.screen_asked && in_vr, in_vr);
-    ui_.text(LEFT, TOP + 318, text_("p.stick"), 28, 600, TEXT, Align::Left, 330);
-    int stick = choice(STICK, {LEFT + 350, TOP + 280, WIDE - 350, 64},
-                       {text_("p.stick_normal"), text_("p.stick_dpad")}, settings_.left_dpad);
-    if (stick >= 0)
-        settings_.left_dpad = stick;
-
-    // Which button is which.
-    struct Row {
-        std::string name;
-        Icon icon;
-        std::string to;
+    float y = TOP + 284;
+    card(y, 3 * ROW + 12);
+    ask_.screen = row(SHOW, y + 6, "p.show", {text_("p.show_auto"), text_("p.show_screen")}, view.screen_asked && in_vr, in_vr, false,
+                      in_vr ? "" : text_("p.show_off"));
+    auto action = [&](uint32_t id, float at, const char *name, const char *key, bool accent, bool enabled) {
+        label(at, ROW, text_(name), text_(std::string(name) + "_d"));
+        return button(id, {RIGHT - PAD + 4 - 300, at + 16, 300, ROW - 32}, text_(key), accent, enabled);
     };
-    std::string trigger = text_("p.trigger"), click = text_("p.click");
-    bool ab = settings_.swap_ab, grip = settings_.swap_grip, sticks = settings_.swap_sticks;
-    const std::vector<Row> rows[2] = {
-        {{"X", Icon::Square, ""}, {"Y", Icon::Triangle, ""}, {"Grip", Icon::Count, grip ? "L2" : "L1"},
-         {trigger, Icon::Count, grip ? "L1" : "L2"}, {click, Icon::Count, sticks ? "R3" : "L3"},
-         {"Menu", Icon::Count, "Options"}},
-        {{"A", ab ? Icon::Circle : Icon::Cross, ""}, {"B", ab ? Icon::Cross : Icon::Circle, ""},
-         {"Grip", Icon::Count, grip ? "R2" : "R1"}, {trigger, Icon::Count, grip ? "R1" : "R2"},
-         {click, Icon::Count, sticks ? "L3" : "R3"}, {text_("p.menu_dpad"), Icon::Count, text_("p.dpad")}}};
-    float top = TOP + 376, wide = (WIDE - 20) / 2;
-    for (int hand = 0; hand < 2; hand++) {
-        float x = LEFT + (wide + 20) * static_cast<float>(hand);
-        ui_.box({x, top, wide, 262}, 24, FIELD);
-        ui_.text(x + 26, top + 46, text_(hand ? "p.right_hand" : "p.left_hand"), 24, 620, SOFT);
-        for (size_t i = 0; i < rows[hand].size(); i++) {
-            const Row &row = rows[hand][i];
-            float column = i % 2 ? 176.0f : 0.0f; // the second one needs more room
-            float room = i % 2 ? wide - 176 - 44 : 156;
-            float cx = x + 26 + column, cy = top + 104 + 60 * static_cast<float>(i / 2);
-            float to = row.icon != Icon::Count ? 28 : ui_.measure(row.to, 25, 650);
-            float w = ui_.text(cx, cy, row.name, 25, 480, TEXT, Align::Left, room - to - 14);
-            if (row.icon != Icon::Count)
-                ui_.icon(row.icon, cx + w + 28, cy - 9, 28, ACCENT);
-            else
-                ui_.text(cx + w + 14, cy, row.to, 25, 650, ACCENT);
-        }
-    }
+    if (action(CENTER, y + 6 + ROW, "p.center", "p.recenter", true, true))
+        ask_.recenter = true;
+    if (action(MARK, y + 6 + 2 * ROW, "p.mark_title", view.marked ? "p.marked" : "p.mark", false, view.linked && !view.marked))
+        ask_.mark = true;
 }
 
 void Panel::page_screen()
 {
     char comma = text_("p.comma")[0];
-    slider(SIZE, TOP - 8, text_("p.size"), meters(settings_.width, comma), settings_.width, Settings::MIN_WIDTH,
+    constexpr float EACH = 70;
+    card(TOP, 3 * EACH + 8);
+    slider(SIZE, TOP + 4, EACH, "p.size", "", meters(settings_.width, comma), settings_.width, Settings::MIN_WIDTH,
            Settings::MAX_WIDTH, 0.1f);
-    slider(FAR, TOP + 92, text_("p.distance"), meters(settings_.distance, comma), settings_.distance,
+    slider(FAR, TOP + 4 + EACH, EACH, "p.distance", "", meters(settings_.distance, comma), settings_.distance,
            Settings::MIN_DISTANCE, Settings::MAX_DISTANCE, 0.1f);
     long percent = std::lround(settings_.curve * 100);
-    slider(CURVE, TOP + 192, text_("p.curve"), percent ? std::to_string(percent) + "%" : text_("p.flat"),
+    slider(CURVE, TOP + 4 + 2 * EACH, EACH, "p.curve", "", percent ? std::to_string(percent) + "%" : text_("p.flat"),
            settings_.curve, 0, 1, 0.05f);
-    float each = (WIDE - 20) / 2;
-    if (button(CENTER, {LEFT, TOP + 304, each, 72}, text_("p.recenter"), true))
+    float each = (WIDE - 16) / 2, y = TOP + 234;
+    if (button(CENTER, {LEFT, y, each, 62}, text_("p.recenter"), true))
         ask_.recenter = true;
-    if (button(RESET, {LEFT + each + 20, TOP + 304, each, 72}, text_("p.default"), false)) {
+    if (button(RESET, {LEFT + each + 16, y, each, 62}, text_("p.default"), false)) {
         Settings fresh;
         settings_.width = fresh.width;
         settings_.distance = fresh.distance;
         settings_.curve = fresh.curve;
     }
-    // Five names: the options start on the line below their title.
-    ui_.text(LEFT, TOP + 426, text_("p.around"), 28, 600, TEXT, Align::Left, WIDE);
-    int around = choice(AROUND, {LEFT, TOP + 442, WIDE, 58},
-                        {text_("p.around.0"), text_("p.around.1"), text_("p.around.2"), text_("p.around.3"),
-                         text_("p.around.4")}, settings_.around);
-    if (around >= 0)
+    y += 78;
+    card(y, 120 + 2 * ROW);
+    ui_.text(LEFT + PAD, y + 38, text_("p.around"), 27, 620, TEXT, Align::Left, WIDE - 2 * PAD); // five names: a line of their own
+    if (int around = choice(AROUND, {LEFT + PAD - 4, y + 54, WIDE - 2 * PAD + 8, 58}, options("p.around", 5), settings_.around);
+        around >= 0)
         settings_.around = around;
-    row(FRAME, TOP + 514, "p.frame", {text_("p.frame.0"), text_("p.frame.1"), text_("p.frame.2")}, settings_.frame);
-    ui_.paragraph(LEFT, TOP + 606, WIDE, text_("p.screen_help"), 23, 450, SOFT);
+    setting(FRAME, y + 116, "p.frame", options("p.frame", 3), settings_.frame);
+    bool lights = settings_.around != 4; // nothing around to light
+    if (int ambient = row(AMBIENT, y + 116 + ROW, "p.ambient", {text_("p.off"), text_("p.on")}, settings_.ambient && lights, lights);
+        ambient >= 0)
+        settings_.ambient = ambient;
 }
 
 void Panel::menu_mark(float x, float y, float size, const Tint &color)
@@ -323,10 +377,13 @@ void Panel::menu_mark(float x, float y, float size, const Tint &color)
         ui_.box({x - size / 2, y - size * 0.08f + size * 0.34f * static_cast<float>(line), size, size * 0.16f}, size * 0.08f, color);
 }
 
-// The two controllers seen from the front, and what each part is on the PS5 with the swaps chosen.
+// The two controllers seen from the front, and what each part is on the PS5 with the swaps chosen. What is pressed lights up.
 void Panel::controllers(float left, float top, float s)
 {
-    const Tint body = tint(0x1d3a45), part = tint(0x33525d), wire = SOFT.fade(0.55f);
+    const Tint body = blend(AREA, LINE, 0.6f), dull = blend(LINE, STRONG, 0.4f), wire = SOFT.fade(0.55f);
+    uint32_t next = HELD;
+    auto part = [&](float pressed) { return blend(dull, ACCENT, glow(next++, pressed)); };
+    auto held = [&](uint32_t bit) { return held_ & bit ? 1.0f : 0.0f; };
     for (int hand = 0; hand < 2; hand++) {
         // x counts from the outer side of each hand: the right one is the mirror of the left one.
         auto place = [&](float x, float y, float w, float h) {
@@ -347,12 +404,14 @@ void Panel::controllers(float left, float top, float s)
         const char *side = hand ? "R" : "L", *stick_side = (hand != 0) != (settings_.swap_sticks != 0) ? "R" : "L";
         bool grip = settings_.swap_grip;
 
-        ui_.box(place(239, 126, 62, 112), 28 * s, body, tint(0x142c35), STRONG, 2 * s);
-        ui_.box(place(294, 164, 15, 46), 7 * s, part, part, SOFT, 1.5f * s); // grip
+        ui_.box(place(239, 126, 62, 112), 28 * s, body, AREA, STRONG, 2 * s);
+        Tint fill = part(grip_[hand]);
+        ui_.box(place(294, 164, 15, 46), 7 * s, fill, fill, SOFT, 1.5f * s); // grip
         disc(270, 96, 168, {}, STRONG, 7);
         disc(270, 96, 122, body, STRONG, 2);
-        ui_.box(place(238, 2, 64, 32), 13 * s, part, part, SOFT, 1.5f * s); // trigger
-        disc(243, 92, 48, part, SOFT, 1.5f);                               // stick
+        fill = part(trigger_[hand]);
+        ui_.box(place(238, 2, 64, 32), 13 * s, fill, fill, SOFT, 1.5f * s); // trigger
+        disc(243, 92, 48, part(held(hand ? AVR_BUTTON_STICK_RIGHT : AVR_BUTTON_STICK_LEFT)), SOFT, 1.5f); // stick
         disc(243, 92, 28, body, {}, 0);
 
         line(246, 180, 18);
@@ -366,16 +425,17 @@ void Panel::controllers(float left, float top, float s)
             const char *name;
             Icon icon, swapped;
             float x, y;
-        } KEYS[2][2] = {{{"Y", Icon::Triangle, Icon::Triangle, 301, 68}, {"X", Icon::Square, Icon::Square, 298, 110}},
-                        {{"B", Icon::Circle, Icon::Cross, 301, 68}, {"A", Icon::Cross, Icon::Circle, 298, 110}}};
+            uint32_t bit;
+        } KEYS[2][2] = {{{"Y", Icon::Triangle, Icon::Triangle, 301, 68, AVR_BUTTON_Y}, {"X", Icon::Square, Icon::Square, 298, 110, AVR_BUTTON_X}},
+                        {{"B", Icon::Circle, Icon::Cross, 301, 68, AVR_BUTTON_B}, {"A", Icon::Cross, Icon::Circle, 298, 110, AVR_BUTTON_A}}};
         for (const auto &key : KEYS[hand]) {
             line(key.x + 16, 378, key.y);
-            disc(key.x, key.y, 34, part, SOFT, 1.5f);
+            disc(key.x, key.y, 34, part(held(key.bit)), SOFT, 1.5f);
             Box at = place(key.x, key.y, 0, 0), end = place(400, key.y, 0, 0);
             ui_.text(at.x, at.y + 7 * s, key.name, 20 * s, 650, TEXT, Align::Center);
             ui_.icon(settings_.swap_ab ? key.swapped : key.icon, end.x, end.y, 26 * s, ACCENT);
         }
-        disc(264, 140, 24, part, hand ? STRONG : SOFT, 1.5f);
+        disc(264, 140, 24, hand ? dull : part(held(AVR_BUTTON_MENU)), hand ? STRONG : SOFT, 1.5f);
         if (!hand) { // on the right it belongs to the headset
             line(276, 378, 140);
             Box at = place(264, 140, 0, 0);
@@ -412,28 +472,62 @@ void Panel::combinations(float left, float top, float wide, float height, float 
     }
 }
 
-void Panel::page_controls()
+void Panel::page_controllers()
 {
-    controllers(LEFT, TOP - 14, 1);
-    combinations(LEFT, TOP + 238, WIDE, 40, 23);
-    ui_.text(LEFT, TOP + 470, text_("p.swap"), 28, 600, TEXT, Align::Left, WIDE);
+    controllers(LEFT, TOP - 4, 1);
+    combinations(LEFT, TOP + 240, WIDE, 34, 21.5f);
+    float y = TOP + 386, each = (WIDE - 2 * PAD - 32) / 3;
+    card(y, 100 + ROW);
+    ui_.text(LEFT + PAD, y + 34, text_("p.swap"), 27, 620, TEXT, Align::Left, WIDE - 2 * PAD);
     const std::pair<const char *, int *> swaps[] = {{"p.swap.ab", &settings_.swap_ab},
                                                     {"p.swap.trigger", &settings_.swap_grip},
                                                     {"p.swap.sticks", &settings_.swap_sticks}};
-    float each = (WIDE - 32) / 3;
-    for (int i = 0; i < 3; i++)
-        if (button(SWAPS + static_cast<uint32_t>(i), {LEFT + (each + 16) * static_cast<float>(i), TOP + 494, each, 68},
-                   text_(swaps[i].first), *swaps[i].second, true, 25))
-            *swaps[i].second = !*swaps[i].second;
+    for (int i = 0; i < 3; i++) {
+        bool on = *swaps[i].second;
+        Box at = {LEFT + PAD + (each + 16) * static_cast<float>(i), y + 46, each, 54};
+        if (button(SWAPS + static_cast<uint32_t>(i), at, text_(swaps[i].first), on, true, 24))
+            *swaps[i].second = !on;
+        if (on)
+            ui_.icon(Icon::Good, at.x + 28, at.y + 27, 24, ON_ACCENT);
+    }
+    setting(STICK, y + 102, "p.stick", {text_("p.stick_normal"), text_("p.stick_dpad")}, settings_.left_dpad);
+    if (button(GUIDE, {LEFT, y + 100 + ROW + 12, WIDE, 52}, text_("p.guide_again"), false, true, 24))
+        ask_.guide = true;
 }
 
-// Shown once, by itself, with the first picture.
-void Panel::draw_guide()
+// Shown by itself with the first picture: the drawing, and then the one thing to know by heart.
+void Panel::draw_guide(const PanelView &view)
 {
-    ui_.text(WIDTH / 2.0f, 82, text_("p.guide"), 42, 700, TEXT, Align::Center, WIDTH - 120);
+    bool trying = guide_ == Guide::Trying, done = guide_ == Guide::Done;
+    ui_.text(WIDTH / 2.0f, 82, text_(done ? "p.try_done" : trying ? "p.try" : "p.guide"), 42, 700, done ? GOOD : TEXT, Align::Center,
+             WIDTH - 120);
     controllers((WIDTH - 904 * 1.3f) / 2, 126, 1.3f);
-    combinations(80, 466, WIDTH - 160, 56, 27);
-    ui_.text(WIDTH / 2.0f, 744, text_("p.guide_end"), 27, 560, ACCENT_LIGHT, Align::Center, WIDTH - 120);
+    if (!trying && !done) {
+        combinations(80, 466, WIDTH - 160, 56, 27);
+        ui_.text(WIDTH / 2.0f, 744, text_("p.guide_end"), 27, 560, ACCENT_LIGHT, Align::Center, WIDTH - 120);
+        return;
+    }
+    ui_.text(WIDTH / 2.0f, 506, text_(done ? "p.try_done_d" : "p.try_d"), 29, 500, TEXT, Align::Center, WIDTH - 160);
+    const std::pair<const char *, bool> keys[] = {{"p.try.left_trigger", view.trigger[0] > 0.6f},
+                                                  {"p.try.left_stick", (view.held & AVR_BUTTON_STICK_LEFT) != 0},
+                                                  {"p.try.right_stick", (view.held & AVR_BUTTON_STICK_RIGHT) != 0},
+                                                  {"p.try.right_trigger", view.trigger[1] > 0.6f}};
+    constexpr float EACH = (WIDTH - 160 - 3 * 20) / 4.0f;
+    for (int i = 0; i < 4; i++) {
+        Box at = {80 + (EACH + 20) * static_cast<float>(i), 552, EACH, 108};
+        float on = glow(HELD + 60 + static_cast<uint32_t>(i), keys[i].second || done ? 1 : 0);
+        Tint fill = blend(FIELD, done ? GOOD : ACCENT, on);
+        ui_.box(at, 24, fill, fill, blend(STRONG, fill, on), 2);
+        float middle = at.x + EACH / 2;
+        ui_.text(middle, at.y + 50, text_(keys[i].first), 25, 640, blend(TEXT, ON_ACCENT, on), Align::Center, EACH - 28);
+        ui_.text(middle, at.y + 80, text_(i == 0 || i == 3 ? "p.try.pull" : "p.try.click"), 21, 480, blend(SOFT, ON_ACCENT, on),
+                 Align::Center, EACH - 28);
+    }
+    if (trying) {
+        std::string words = text_("p.try_skip");
+        float wide = ui_.text(WIDTH / 2.0f + 18, 732, words, 24, 520, SOFT, Align::Center, WIDTH - 200);
+        menu_mark(WIDTH / 2.0f - wide / 2 - 6, 724, 22, SOFT);
+    }
 }
 
 void Panel::page_picture(const PanelView &view)
@@ -441,38 +535,32 @@ void Panel::page_picture(const PanelView &view)
     static const struct {
         const char *name, *size;
     } LEVEL[] = {{"economy", "1080p"}, {"recommended", "1440p"}, {"maximum", "4K"}};
-    auto found = view.summary.find("level");
-    bool ready = found != view.summary.end();
-    std::string level = ready ? found->second : "";
-    if (level == level_asked_ || clock_ > level_until_)
-        level_asked_.clear();
-    if (!level_asked_.empty())
-        level = level_asked_; // answers at once; the PS5 confirms a moment later
+    std::string level = told(view, "level", level_);
+    bool ready = view.summary.count("level") != 0;
     float each = (WIDE - 32) / 3;
     for (int i = 0; i < 3; i++) {
         uint32_t id = LEVELS + static_cast<uint32_t>(i);
-        Box at = {LEFT + (each + 16) * static_cast<float>(i), TOP - 8, each, 196};
+        Box at = {LEFT + (each + 16) * static_cast<float>(i), TOP, each, 164};
         bool chosen = level == LEVEL[i].name;
         if (touch(id, at, ready) && !chosen) {
-            ask_.level = level_asked_ = LEVEL[i].name;
-            level_until_ = clock_ + 4;
+            ask_.level = LEVEL[i].name;
+            level_ = {LEVEL[i].name, clock_ + 4};
         }
         float lit = glow(id, hovered_ == id ? 1 : 0), on = glow(id + MOVING, chosen ? 1 : 0);
-        Tint fill = blend(blend(FIELD, AREA, lit), tint(0x3a2a26), on);
+        Tint fill = blend(blend(FIELD, AREA, lit), warm(AREA, 0.18f), on);
         std::string name = std::string("level.") + LEVEL[i].name;
         ui_.box(at, 24, fill, blend(fill, NIGHT, 0.35f), blend(blend(LINE, STRONG, lit), ACCENT, on), 2 + on);
-        float x = at.x + 26;
-        ui_.text(x, at.y + 53, LEVEL[i].size, 44, 700, ready ? TEXT : FAINT);
-        ui_.text(x, at.y + 91, text_(name), 28, 650, ready ? blend(TEXT, ACCENT_LIGHT, on) : FAINT, Align::Left, each - 48);
-        ui_.paragraph(x, at.y + 123, each - 48, text_(name + "_d"), 22, 450, SOFT);
+        float x = at.x + PAD;
+        ui_.text(x, at.y + 44, text_(name), 31, 680, ready ? blend(TEXT, ACCENT_LIGHT, on) : FAINT, Align::Left, each - 100);
+        ui_.text(x, at.y + 76, LEVEL[i].size, 24, 600, SOFT);
+        ui_.paragraph(x, at.y + 108, each - 2 * PAD, text_(name + "_d"), 21, 450, SOFT, 1.25f);
         if (on > 0) {
-            ui_.box({at.x + each - 58, at.y + 24, 34, 34}, 17, ACCENT.fade(on));
-            ui_.icon(Icon::Good, at.x + each - 41, at.y + 41, 24, ON_ACCENT.fade(on));
+            ui_.box({at.x + each - 58, at.y + 22, 34, 34}, 17, ACCENT.fade(on));
+            ui_.icon(Icon::Good, at.x + each - 41, at.y + 39, 24, ON_ACCENT.fade(on));
         }
     }
-    ui_.paragraph(LEFT, TOP + 224, WIDE,
-                  text_(!ready ? "p.level_no_ps5" : level == "custom" ? "p.level_custom" : "p.level_help"),
-                  23, 450, SOFT);
+    ui_.text(LEFT + 4, TOP + 194, text_(!ready ? "p.level_no_ps5" : level == "custom" ? "p.level_custom" : "p.level_note"), 21, 500,
+             ready && level == "custom" ? WARN : SOFT, Align::Left, WIDE - 8);
 
     // The game makes 60 frames: only the rates that show each one for the same time.
     std::vector<int> rates = {0};
@@ -482,41 +570,113 @@ void Panel::page_picture(const PanelView &view)
     std::vector<std::string> names;
     int chosen = 0;
     for (size_t i = 0; i < rates.size(); i++) {
-        names.push_back(i ? std::to_string(rates[i]) + " Hz" : text_("p.automatic"));
+        names.push_back(i ? std::to_string(rates[i]) + " Hz" : text_("p.auto"));
         if (rates[i] == settings_.hz)
             chosen = static_cast<int>(i);
     }
-    int before = chosen;
-    constexpr float ROWS = TOP + 266, EACH = 56, TALL = 52;
-    row(HERTZ, ROWS, "p.hz", names, chosen, TALL);
-    if (chosen != before)
-        settings_.hz = rates[static_cast<size_t>(chosen)];
-    row(POWER, ROWS + EACH, "p.performance", {text_("p.automatic"), text_("p.performance.1"), text_("p.performance.2")}, settings_.power, TALL);
-    row(SMOOTH, ROWS + 2 * EACH, "p.smooth", {text_("p.smooth.0"), text_("p.smooth.1")}, settings_.smooth, TALL);
-    row(SHARP, ROWS + 3 * EACH, "p.sharp", {text_("p.sharp.0"), text_("p.sharp.1"), text_("p.sharp.2")}, settings_.sharp, TALL);
-    row(TV, ROWS + 4 * EACH, "p.tv", {text_("p.tv.0"), text_("p.tv.1"), text_("p.tv.2"), text_("p.tv.3")}, settings_.tv, TALL);
-    row(LOADING, ROWS + 5 * EACH, "p.loading", {text_("p.loading.0"), text_("p.loading.1"), text_("p.loading.2")}, settings_.loading, TALL);
-    // What the option under the pointer does.
-    static const struct {
-        uint32_t id;
-        const char *text;
-    } HELP[] = {{HERTZ, "p.hz_help"}, {POWER, "p.performance_d"}, {SMOOTH, "p.smooth_d"}, {SHARP, "p.sharp_d"}, {TV, "p.tv_d"},
-                {LOADING, "p.loading_d"}};
-    const char *help = nullptr;
-    for (const auto &one : HELP)
-        if (hovered_ > one.id && hovered_ < one.id + 5)
-            help = one.text;
+    float y = TOP + 216;
+    card(y, 4 * ROW + 12);
     std::string now = view.rate ? " " + phrase("p.hz_now", std::to_string(view.rate)) : "";
-    ui_.paragraph(LEFT, TOP + 626, WIDE, help ? text_(help) : text_(view.cooling ? "p.hot" : "p.point") + now, 23, 450,
-                  view.cooling && !help ? WARN : SOFT);
+    if (int hz = row(HERTZ, y + 6, "p.hz", names, chosen, true, false, text_("p.hz_d") + now); hz >= 0)
+        settings_.hz = rates[static_cast<size_t>(hz)];
+    std::vector<std::string> power = {text_("p.auto"), text_("p.performance.1"), text_("p.performance.2")};
+    if (int picked = row(POWER, y + 6 + ROW, "p.performance", power, settings_.power, true, false, view.cooling ? text_("p.hot") : ""); picked >= 0)
+        settings_.power = picked;
+    setting(SMOOTH, y + 6 + 2 * ROW, "p.smooth", {text_("p.off"), text_("p.on")}, settings_.smooth);
+    setting(SHARP, y + 6 + 3 * ROW, "p.sharp", options("p.sharp", 3), settings_.sharp);
+}
+
+// What the person feels, more than sees. The headset puts the height and the tilt in every pose it sends: at once, in any game.
+void Panel::page_comfort(const PanelView &view)
+{
+    auto sign = [](int value, const char *unit) { return (value > 0 ? "+" : "") + std::to_string(value) + unit; };
+    card(TOP, 3 * ROW + 12);
+    if (int seated = row(POSTURE, TOP + 6, "p.posture", options("p.posture", 2), settings_.seated); seated >= 0) {
+        settings_.seated = seated;
+        // As high as the eyes of someone standing; without a floor to measure from, what a chair usually takes away.
+        float missing = view.eyes > 0.5f ? EYES_STANDING - view.eyes : 0.4f;
+        settings_.height = seated ? std::clamp(static_cast<int>(std::lround(missing * 100)), 0, Settings::MAX_HEIGHT) : 0;
+    }
+    float height = static_cast<float>(settings_.height), tilt = static_cast<float>(settings_.tilt);
+    slider(HEIGHT_OF, TOP + 6 + ROW, ROW, "p.height", text_("p.height_d"), sign(settings_.height, " cm"), height, Settings::MIN_HEIGHT,
+           Settings::MAX_HEIGHT, 1);
+    slider(TILT, TOP + 6 + 2 * ROW, ROW, "p.tilt", text_("p.tilt_d"), sign(settings_.tilt, "°"), tilt, -Settings::MAX_TILT,
+           Settings::MAX_TILT, 1);
+    settings_.height = static_cast<int>(std::lround(height));
+    settings_.tilt = static_cast<int>(std::lround(tilt));
+    float y = TOP + 3 * ROW + 28;
+    card(y, 2 * ROW + 12);
+    setting(LOADING, y + 6, "p.loading", options("p.loading", 3), settings_.loading);
+    setting(FEEDBACK, y + 6 + ROW, "p.feedback", {text_("p.off"), text_("p.on")}, settings_.feedback);
+    y += 2 * ROW + 12 + 34;
+    ui_.paragraph(LEFT + 4, y, WIDE - 8, text_("p.comfort_note"), 21, 450, SOFT);
+}
+
+// For who is not wearing it.
+void Panel::page_room(const PanelView &view)
+{
+    ui_.text(LEFT + 4, TOP + 24, text_("p.tv"), 27, 620, TEXT, Align::Left, WIDE);
+    float each = (WIDE - 3 * 16) / 4;
+    int about = settings_.tv;
+    for (int i = 0; i < 4; i++) { // each one as it looks
+        uint32_t id = TV + static_cast<uint32_t>(i);
+        Box at = {LEFT + (each + 16) * static_cast<float>(i), TOP + 42, each, 158};
+        if (touch(id, at, true))
+            settings_.tv = i;
+        about = hovered_ == id ? i : about;
+        float lit = glow(id, hovered_ == id ? 1 : 0), on = glow(id + MOVING, settings_.tv == i ? 1 : 0);
+        Tint fill = blend(blend(FIELD, AREA, lit), warm(AREA, 0.18f), on), glass = blend(LINE, STRONG, 0.25f), ink = blend(SOFT, ACCENT, on);
+        ui_.box(at, 22, fill, fill, blend(blend(LINE, STRONG, lit), ACCENT, on), 2 + on);
+        Box tv = {at.x + each / 2 - 68, at.y + 20, 136, 77};
+        ui_.box(tv, 9, glass, blend(glass, NIGHT, 0.5f), SOFT.fade(0.7f), 2);
+        if (i == 0)
+            ui_.icon(Icon::Globe, tv.x + tv.w / 2, tv.y + tv.h / 2, 40, ink);
+        if (i == 2) {
+            ui_.box({tv.x + 7, tv.y + 7, 34, 11}, 3, ink);
+            ui_.box({tv.x + tv.w - 53, tv.y + tv.h - 18, 46, 11}, 3, ink);
+        }
+        if (i == 3)
+            ui_.box({tv.x + 24, tv.y + tv.h - 21, tv.w - 48, 12}, 6, ink);
+        ui_.text(at.x + each / 2, at.y + 132, text_("p.tv." + std::to_string(i)), 24, settings_.tv == i ? 650 : 540,
+                 settings_.tv == i ? TEXT : blend(SOFT, TEXT, lit), Align::Center, each - 24);
+    }
+    ui_.text(LEFT + 4, TOP + 232, text_("p.tv." + std::to_string(about) + "_d"), 21, 450, SOFT, Align::Left, WIDE - 8);
+
+    static const char *const WHERE[] = {"tv", "headset", "both"};
+    std::string audio = told(view, "audio", audio_);
+    int chosen = -1;
+    for (int i = 0; i < 3; i++)
+        if (audio == WHERE[i])
+            chosen = i;
+    float y = TOP + 256;
+    card(y, ROW + 12);
+    int picked = row(AUDIO, y + 6, "p.audio", options("p.audio", 3), std::max(chosen, 0), chosen >= 0, chosen >= 0,
+                     chosen >= 0 ? "" : text_(view.summary.empty() ? "p.level_no_ps5" : "p.needs_update"));
+    if (picked >= 0) {
+        ask_.audio = WHERE[picked];
+        audio_ = {WHERE[picked], clock_ + 4};
+    }
+
+    y += ROW + 28;
+    ui_.box({LEFT, y, WIDE, 150}, 26, warm(AREA, 0.10f), warm(AREA, 0.24f), ACCENT.fade(0.35f), 2);
+    ui_.text(LEFT + 30, y + 46, text_("p.visit_title"), 31, 680, TEXT, Align::Left, WIDE - 380);
+    ui_.paragraph(LEFT + 30, y + 80, WIDE - 380, text_("p.visit_d"), 21.5f, 450, blend(SOFT, TEXT, 0.6f), 1.22f);
+    bool ready = clock_ < visit_until_;
+    if (button(VISIT, {RIGHT - 300, y + 36, 272, 78}, text_(ready ? "p.visit_done" : "p.visit"), true, chosen >= 0 && !ready)) {
+        ask_.visit = true;
+        settings_.tv = AVR_TV_CLEAN;
+        audio_ = {"both", clock_ + 4};
+        visit_until_ = clock_ + 4;
+    }
+    ui_.paragraph(LEFT + 4, y + 186, WIDE - 8, text_("p.room_note"), 21, 450, SOFT);
 }
 
 void Panel::page_connection(const PanelView &view)
 {
-    ui_.box({LEFT, TOP, WIDE, 176}, 26, tint(0x2a2f33), tint(0x4a332c), ACCENT.fade(0.35f), 2);
-    ui_.text(LEFT + 32, TOP + 58, text_("p.test_title"), 32, 680, TEXT, Align::Left, WIDE - 390);
-    ui_.paragraph(LEFT + 32, TOP + 98, WIDE - 390, text_("p.test_d"), 24, 450, tint(0xd8dfe0));
-    if (button(TEST, {RIGHT - 316, TOP + 44, 284, 88}, text_("p.test"), true)) {
+    ui_.box({LEFT, TOP, WIDE, 112}, 26, warm(AREA, 0.10f), warm(AREA, 0.24f), ACCENT.fade(0.35f), 2);
+    ui_.text(LEFT + 30, TOP + 44, text_("p.test_title"), 30, 680, TEXT, Align::Left, WIDE - 370);
+    ui_.paragraph(LEFT + 30, TOP + 74, WIDE - 370, text_("p.test_d"), 21, 450, blend(SOFT, TEXT, 0.6f), 1.2f);
+    if (button(TEST, {RIGHT - 300, TOP + 20, 272, 72}, text_("p.test"), true)) {
         ask_.test = true;
         test_page_ = true;
     }
@@ -540,52 +700,42 @@ void Panel::page_connection(const PanelView &view)
     float each = (WIDE - 3 * 16) / 4;
     for (int i = 0; i < 4; i++) {
         float x = LEFT + (each + 16) * static_cast<float>(i);
-        ui_.box({x, TOP + 200, each, 132}, 22, FIELD);
-        ui_.text(x + 24, TOP + 246, text_(tiles[i].first), 23, 500, SOFT, Align::Left, each - 40);
-        ui_.text(x + 24, TOP + 298, tiles[i].second, 34, 650, (i == 3 && network) || (i == 0 && slow) ? WARN : TEXT,
-                 Align::Left, each - 40);
+        ui_.box({x, TOP + 126, each, 88}, 20, FIELD, FIELD, LINE.fade(0.7f), 2);
+        ui_.text(x + 20, TOP + 158, text_(tiles[i].first), 20.5f, 500, SOFT, Align::Left, each - 36);
+        ui_.text(x + 20, TOP + 198, tiles[i].second, 31, 650, (i == 3 && network) || (i == 0 && slow) ? WARN : TEXT,
+                 Align::Left, each - 36);
     }
     if (view.linked) {
         const char *health = network ? "health.network" : view.loading ? "health.loading" : slow ? "health.game" : "health.good";
-        ui_.text(LEFT, TOP + 372, text_(health), 24, 560, network || slow || view.loading ? WARN : GOOD, Align::Left, WIDE);
+        Tint ink = network || slow || view.loading ? WARN : GOOD;
+        ui_.box({LEFT + 6, TOP + 232, 12, 12}, 6, ink);
+        ui_.text(LEFT + 28, TOP + 246, text_(health), 22, 560, ink, Align::Left, WIDE - 32);
     }
-    float y = TOP + 430;
+    float y = TOP + 264;
+    card(y, ROW + 84);
+    setting(NUMBERS, y + 6, "p.meter", options("p.meter", 3), settings_.numbers);
+    if (int corner = choice(CORNER, {LEFT + PAD - 4, y + ROW + 10, WIDE - 2 * PAD + 8, 58}, options("p.corner", 5), settings_.corner,
+                            settings_.numbers != 0);
+        corner >= 0)
+        settings_.corner = corner;
+    y += ROW + 98;
+    constexpr float EACH = 54;
+    card(y, 3 * EACH + 8);
+    y += 4;
     auto line = [&](const std::string &name, const std::string &value) {
-        ui_.text(LEFT, y, name, 27, 600, TEXT, Align::Left, 300);
-        ui_.text(RIGHT, y, value, 27, 480, SOFT, Align::Right, WIDE - 320);
-        ui_.box({LEFT, y + 24, WIDE, 2}, 0, LINE);
-        y += 68;
+        ui_.text(LEFT + PAD, y + 36, name, 24, 600, TEXT, Align::Left, 300);
+        ui_.text(RIGHT - PAD, y + 36, value, 24, 480, SOFT, Align::Right, WIDE - 380);
+        ui_.box({LEFT + PAD, y + EACH, WIDE - 2 * PAD, 1.5f}, 0, LINE.fade(0.8f));
+        y += EACH;
     };
     const DeviceFacts &facts = view.facts;
     std::string wifi = text_("p.no_wifi");
     if (facts.wifi)
         wifi = "Wi-Fi " + std::string(facts.megahertz >= 5925 ? "6" : facts.megahertz >= 4900 ? "5" : "2.4") +
                " GHz, " + std::to_string(facts.signal) + " dBm";
-    line(text_("p.path"), text_("p.automatic") + "  ·  " + wifi);
+    line(text_("p.path"), wifi);
     line("PS5", view.ps5.empty() ? text_("p.none") : view.linked ? view.ps5 : view.ps5 + "  ·  " + text_("p.silent"));
-    if (facts.battery >= 0)
-        line(text_("p.battery"),
-             std::to_string(facts.battery) + "%" + (facts.charging ? "  ·  " + text_("p.charging") : ""));
-    version(view, y);
-}
-
-// The numbers over the game, and the button for when something odd happens.
-void Panel::page_numbers(const PanelView &view)
-{
-    row(NUMBERS, TOP - 4, "p.numbers.show", {text_("p.numbers.0"), text_("p.numbers.1"), text_("p.numbers.2")}, settings_.numbers);
-    ui_.paragraph(LEFT, TOP + 96, WIDE, text_("p.numbers_d." + std::to_string(settings_.numbers)), 24, 450, SOFT);
-    ui_.text(LEFT, TOP + 210, text_("p.corner"), 28, 600, settings_.numbers ? TEXT : FAINT, Align::Left, 280);
-    int corner = choice(CORNER, {LEFT, TOP + 230, WIDE, 58},
-                        {text_("p.corner.0"), text_("p.corner.1"), text_("p.corner.2"), text_("p.corner.3"), text_("p.corner.4")},
-                        settings_.corner, settings_.numbers != 0);
-    if (corner >= 0)
-        settings_.corner = corner;
-    ui_.box({LEFT, TOP + 340, WIDE, 226}, 26, tint(0x2a2f33), tint(0x4a332c), ACCENT.fade(0.35f), 2);
-    ui_.text(LEFT + 32, TOP + 394, text_("p.mark_title"), 32, 680, TEXT, Align::Left, WIDE - 64);
-    ui_.paragraph(LEFT + 32, TOP + 434, WIDE - 390, text_("p.mark_d"), 24, 450, tint(0xd8dfe0));
-    if (button(MARK, {RIGHT - 316, TOP + 424, 284, 88}, text_(view.marked ? "p.marked" : "p.mark"), true,
-               view.linked && !view.marked))
-        ask_.mark = true;
+    version(view, y + 36);
 }
 
 void Panel::page_test(const PanelView &view)
@@ -648,43 +798,52 @@ PanelAsk Panel::draw(const PanelView &view, const PanelPointer &pointer, float s
     uint32_t before = hovered_;
     hovered_ = 0;
     ask_ = {};
+    held_ = view.held;
+    for (int hand = 0; hand < 2; hand++)
+        trigger_[hand] = view.trigger[hand], grip_[hand] = view.grip[hand];
     ui_.begin();
-    ui_.box({0, 0, WIDTH, HEIGHT}, 44, tint(0x12272f), tint(0x0b1a20), STRONG.fade(0.8f), 2);
-    if (guide_) {
-        draw_guide();
+    ui_.box({0, 0, WIDTH, HEIGHT}, 44, AREA, NIGHT, STRONG.fade(0.8f), 2);
+    if (guide_ != Guide::None) {
+        draw_guide(view);
         return ask_;
     }
     ui_.box({RAIL, 40, 2, HEIGHT - 80}, 0, LINE.fade(0.7f));
     rail(offer(view) != Offer::None);
-    static const char *const TITLES[] = {"p.ps5_title", "p.screen_title", "p.picture_title", "p.connection_title",
-                                         "p.controllers_title", "p.numbers_title"};
-    ui_.text(LEFT, 86, text_(test_page_ ? "p.test_title" : TITLES[tab_]), 42, 700, TEXT, Align::Left, WIDE - 90);
+    static const char *const NAMES[PAGES] = {"p.home", "p.screen", "p.picture", "p.comfort", "p.controllers", "p.room", "p.connection"};
+    std::string name = NAMES[tab_];
+    ui_.text(LEFT, 74, text_(test_page_ ? "p.test_title" : name + "_title"), 38, 700, TEXT, Align::Left, WIDE - 330);
+    if (!test_page_) // what one finds here
+        ui_.text(LEFT, 107, text_(name + "_sub"), 21.5f, 450, SOFT, Align::Left, WIDE - 80);
     Box close = {RIGHT - 60, 40, 60, 60};
     if (touch(CLOSE, close, true))
         ask_.close = true;
     float lit = glow(CLOSE, hovered_ == CLOSE ? 1 : 0);
-    ui_.box(close, 30, blend(AREA, LINE, lit));
+    ui_.box(close, 30, blend(AREA, LINE, lit), blend(AREA, LINE, lit), LINE, 2);
     ui_.icon(Icon::Close, close.x + 30, close.y + 30, 34, blend(SOFT, TEXT, lit));
+    status(view, close.x - 28);
     if (test_page_)
         page_test(view);
-    else if (tab_ == 0)
-        page_ps5(view);
-    else if (tab_ == 1)
+    else if (tab_ == HOME)
+        page_home(view);
+    else if (tab_ == SCREEN)
         page_screen();
-    else if (tab_ == 2)
+    else if (tab_ == PICTURE)
         page_picture(view);
-    else if (tab_ == 3)
-        page_connection(view);
-    else if (tab_ == 4)
-        page_controls();
+    else if (tab_ == COMFORT)
+        page_comfort(view);
+    else if (tab_ == CONTROLLERS)
+        page_controllers();
+    else if (tab_ == ROOM)
+        page_room(view);
     else
-        page_numbers(view);
+        page_connection(view);
     if (pointer_.on) {
         float size = pointer_.down ? 9 : 12;
         ui_.box({pointer_.x - size - 3, pointer_.y - size - 3, 2 * size + 6, 2 * size + 6}, size + 3, NIGHT.fade(0.55f));
         ui_.box({pointer_.x - size, pointer_.y - size, 2 * size, 2 * size}, size, pointer_.down ? ACCENT : TEXT);
     }
-    ask_.tick = (hovered_ && hovered_ != before) || (pressed_ && active_);
+    ask_.tick = hovered_ && hovered_ != before;
+    ask_.press = pressed_ && active_;
     if (!pointer.down)
         active_ = 0;
     return ask_;

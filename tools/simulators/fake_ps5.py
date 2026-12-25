@@ -55,7 +55,7 @@ BODY[ASK_CLOCK], BODY[ANNOUNCE] = BODY[CLOCK], BODY[JOIN]
 CHUNK_HEAD = struct.Struct("<IHHIQ")        # avr_video, without the header
 FRAME = struct.Struct("<I4B2H2Qi3f4f8f2HI")  # avr_frame
 # What a game does with --loading, over and over: loads in the dark, plays, loads again, plays and stops on a picture.
-LOADING = ((14, "black"), (23, "plays"), (7, "black"), (4, "plays"), (5, "stopped"), (4, "plays"))
+LOADING = ((18, "black"), (23, "plays"), (7, "black"), (4, "plays"), (5, "stopped"), (4, "plays"))
 BUTTONS = ("A", "B", "X", "Y", "L3", "R3", "MENU", "L2", "R2", "OPTIONS", "CREATE")
 
 

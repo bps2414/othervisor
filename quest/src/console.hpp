@@ -25,6 +25,8 @@ public:
     void post(const std::string &path, const std::string &body = ""); // sends later, in order
     bool take_test_request() { return test_requested_.exchange(false); } // asked on the web page
 
+    bool take_visit_request() { return visit_requested_.exchange(false); } // the same
+
     // Wait for the answer (up to 3 s): not for the drawing thread. false = no answer or an error.
     bool request(const char *method, const std::string &path, const std::string &body, std::string &answer);
     bool refresh();
@@ -33,7 +35,7 @@ private:
     void run();
 
     std::atomic<uint32_t> address_{0};
-    std::atomic<bool> running_{false}, test_requested_{false};
+    std::atomic<bool> running_{false}, test_requested_{false}, visit_requested_{false};
     const std::atomic<bool> *awake_ = nullptr;
     std::thread thread_;
     std::mutex mutex_;

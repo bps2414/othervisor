@@ -235,7 +235,8 @@ size_t settings_summary(char *out, size_t size)
     int exists = load_locked(&c);
     pthread_mutex_unlock(&g_lock);
     int wrote = snprintf(out, size, "level=%s\nvideo=%d\nwidth=%d\nheight=%d\nbitrate=%d\n"
-                         "screen_height=%d\nscreen_bitrate=%d\n", exists ? level_of(&c) : "", c.video,
-                         c.width, c.height, c.bitrate, c.screen_height, c.screen_bitrate);
+                         "screen_height=%d\nscreen_bitrate=%d\naudio=%s\n", exists ? level_of(&c) : "", c.video,
+                         c.width, c.height, c.bitrate, c.screen_height, c.screen_bitrate,
+                         c.sound == SOUND_BOTH ? "both" : c.sound == SOUND_HEADSET ? "headset" : "tv");
     return wrote > 0 && (size_t)wrote < size ? (size_t)wrote : 0;
 }

@@ -354,6 +354,44 @@ void tv_greeting(uint32_t ms, uint32_t *pixels, tv_panel *panel)
     }
 }
 
+/* ---- notice ---- */
+
+/* While who plays sees something else: the game loads in the dark, or the panel of the app is open. For who sits in the
+ * room and could think that the console stopped. No words either: three dots that go round, or the knobs of a panel. */
+#define NOTICE_STEP_US 66000u
+#define NOTICE_EDGE 20
+#define NOTICE_SIGN 72
+#define NOTICE_WIDTH (NOTICE_EDGE + FONT_MARK + NOTICE_EDGE + NOTICE_SIGN + NOTICE_EDGE + 8)
+#define NOTICE_PLACE 60 /* from the edges of the TV */
+
+/* Returns how many pixels it took, 0 when they do not fit. */
+uint32_t tv_notice(int now, uint32_t ms, uint32_t *pixels, uint32_t capacity, tv_panel *panel)
+{
+    sheet s = {pixels, NOTICE_WIDTH, SHEET_HEIGHT};
+    if (NOTICE_WIDTH * SHEET_HEIGHT > capacity)
+        return 0;
+    memset(pixels, 0, NOTICE_WIDTH * SHEET_HEIGHT * 4);
+    background(&s, 2, 190);
+    int top = (SHEET_HEIGHT - FONT_MARK) / 2;
+    stamp(&s, NOTICE_EDGE, top, font_mark_visor, FONT_MARK, FONT_MARK, WHITE, 1);
+    stamp(&s, NOTICE_EDGE, top, font_mark_sun, FONT_MARK, FONT_MARK, CORAL, 1);
+    const float left = NOTICE_EDGE * 2 + FONT_MARK, middle = SHEET_HEIGHT / 2.0f;
+    for (int i = 0; i < 3; i++) {
+        if (now & AVR_NOW_PANEL) {
+            float y = middle + (float)(i - 1) * 18, knob = left + (i == 0 ? 46 : i == 1 ? 20 : 54);
+            stroke(&s, left + 4, y, NOTICE_SIGN - 8, 0, 1, 2, SOFT);
+            ring(&s, knob, y, -1, 7, CORAL, 1);
+        } else {
+            uint32_t at = (ms + 1500 - (uint32_t)i * 220) % 1500; /* each a little after the one before it */
+            float part = at < 750 ? (float)at / 750 : 2 - (float)at / 750;
+            part = part * part * (3 - 2 * part);
+            ring(&s, left + 12 + (float)i * 24, middle, -1, 5 + 3 * part, WHITE, 0.35f + 0.65f * part);
+        }
+    }
+    *panel = (tv_panel){NOTICE_PLACE, NOTICE_PLACE, NOTICE_WIDTH, SHEET_HEIGHT, (uint64_t)pixels};
+    return NOTICE_WIDTH * SHEET_HEIGHT;
+}
+
 /* ---- video thread ---- */
 
 /* 0 = the blocks as the game drew them; otherwise 1 + what goes over the picture. */
@@ -375,12 +413,16 @@ void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
     static uint64_t last, refused;
     static int shown, greeted; /* greeted = its last picture already gave way to the panels */
     static uint32_t pictures;
+    static int noticed;
     int greeting = g_greeting_us < GREETING_MS * 1000;
     avr_device headset;
     tv_facts facts = {.fps = fps, .kbits = kbits};
     facts.connected = net_headset(&headset, &facts.delay_us);
     int mode = g_lost ? 0 : mode_of(&headset);
-    if (mode == shown && now - last < (greeted ? REFRESH_US : GREETING_STEP_US))
+    int notice = greeting ? 0 : headset.now & (AVR_NOW_LOADING | AVR_NOW_PANEL);
+    /* Only the dots move. */
+    uint32_t step = !greeted ? GREETING_STEP_US : notice == AVR_NOW_LOADING ? NOTICE_STEP_US : REFRESH_US;
+    if (mode == shown && notice == noticed && now - last < step)
         return;
     if (!mode) {
         __atomic_store_n(&g_on, 0, __ATOMIC_RELEASE);
@@ -416,6 +458,7 @@ void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
     facts.hot = headset.thermal >= 2 && headset.thermal < 8;
     facts.losing = net_losing();
     memset(g_panels[next], 0, sizeof(g_panels[next]));
+    uint32_t used = 0;
     /* It only goes on while the TV gets pictures: a game that stops to load does not hide the end of it. */
     uint32_t sequence = __atomic_load_n(&g_sequence, __ATOMIC_ACQUIRE);
     if (greeting && sequence != pictures)
@@ -425,12 +468,19 @@ void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
     if (greeting && g_greeting_us)
         tv_greeting(g_greeting_us / 1000, shared->sheet[next], &g_panels[next][0]);
     else if (!greeting && mode > 1)
-        tv_panels(mode - 1, &facts, shared->sheet[next], SHEET_PIXELS, g_panels[next]);
+        used = tv_panels(mode - 1, &facts, shared->sheet[next], SHEET_PIXELS, g_panels[next]);
+    if (notice) { /* where the name is, in the corners; the bar has the other place free */
+        tv_panel *place = &g_panels[next][mode - 1 == AVR_TV_DOCK - AVR_TV_CLEAN];
+        tv_panel before = *place;
+        if (!tv_notice(notice, (uint32_t)(now / 1000), shared->sheet[next] + used, SHEET_PIXELS - used, place))
+            *place = before;
+    }
     for (int i = 0; i < TV_PANELS && __atomic_load_n(&g_across, __ATOMIC_RELAXED) == TV_SMALL; i++)
         halve(&g_panels[next][i]);
     __atomic_store_n(&g_sheet, next, __ATOMIC_RELEASE);
     __atomic_store_n(&g_on, 1, __ATOMIC_RELEASE);
     shown = mode;
+    noticed = notice;
     last = now;
 }
 
@@ -452,6 +502,11 @@ void tv_find_images(uint64_t now)
         return;
     g_images_width = width;
     __atomic_store_n(&g_images_at, (uint64_t)g_images.address, __ATOMIC_RELEASE);
+}
+
+int tv_ready(void)
+{
+    return g_memory.address != 0;
 }
 
 int tv_busy(void)

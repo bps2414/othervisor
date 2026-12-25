@@ -486,9 +486,10 @@ def explain(args):
 def pc_arguments(p):
     p.add_argument("--video", type=Path, help="H.264 or H.265 the fake PS5 shows (default: a test picture)")
     p.add_argument("--loading", action="store_true", help="the game loads in the dark first, and twice more later on")
+    p.add_argument("--flat", action="store_true", help="the PS5 screen in place of a game in VR")
     p.add_argument("--calls", type=Path, help="calls recorded from a game: plays them with the real libraries of the PS5")
     p.add_argument("--network", default="good", help="good, weak-wifi, busy-router, cable-pulled, or loss=2,delay=20,jitter=10")
-    p.add_argument("--profile", default="quest2", help="headset to look like: quest2, quest3, quest3s, questpro")
+    p.add_argument("--profile", default="quest2", help="headset to look like: quest2, quest3, quest3s, questpro; or panel, to read the panel up close")
     p.add_argument("--motion", type=Path, help="movement to play back, recorded with --record-motion or with the headset")
     p.add_argument("--record-motion", type=Path, help="writes the movement of mouse and keyboard here")
     p.add_argument("--script", nargs="+", default=[], metavar="ACTION", help="what to do by itself: panel at:446,220 photo:panel.png wait:2")

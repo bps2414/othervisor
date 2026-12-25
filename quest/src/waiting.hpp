@@ -7,6 +7,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 
 struct Dust {
@@ -72,6 +73,7 @@ public:
     }
 
     const Dust &dust() const { return dust_; }
+    uint64_t began() const { return kind_ == Kind::None ? 0 : began_; } // when it took the place of the black
     bool notice() const { return notice_ && dust_.on; } // time to say that the game is loading
     Sound sound() const
     {
@@ -115,6 +117,8 @@ private:
         d.sun = d.calm ? 0 : kind_ == Kind::Opening ? ramp(1.6f, 5.4f, age) : 1;
         d.fade = d.calm ? ease(0.3f, 1.8f, age) : kind_ == Kind::Opening ? 1 : ease(0, 1.2f, age);
         d.cover = ease(0, 0.7f, age);
+        if (age > 4) // a long wait breathes, slowly: something is alive in there
+            d.fade *= 1 - 0.09f * (1 - std::cos((age - 4) * 0.9f));
         notice_ = !left_ && age > (kind_ == Kind::Opening ? 3.2f : 0.5f);
         if (!left_)
             return d;

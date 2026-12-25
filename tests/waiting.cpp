@@ -205,6 +205,21 @@ static void game_first()
     loud.run(4, S::Opening, 32767);
 }
 
+static void breathes()
+{
+    Play p;
+    p.run(8, true);
+    float low = 1, high = 0;
+    for (int i = 0; i < 200; i++) {
+        float now = p.run(0.05, true).fade;
+        low = std::min(low, now), high = std::max(high, now);
+    }
+    CHECK(low > 0.78f && low < 0.9f && high > 0.98f, "from %.2f to %.2f", static_cast<double>(low), static_cast<double>(high));
+    CHECK(p.waiting.began() && p.seen.now - p.waiting.began() > 17000000);
+    p.run(2, false);
+    CHECK(!p.waiting.began());
+}
+
 int main()
 {
     run_case("opens once", opens_once);
@@ -213,6 +228,7 @@ int main()
     run_case("which game", which_game);
     run_case("turned off", turned_off);
     run_case("sounds", sounds);
+    run_case("breathes", breathes);
     run_case("game first", game_first);
     return finish("waiting");
 }

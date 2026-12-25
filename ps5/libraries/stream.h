@@ -210,6 +210,7 @@ int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t tar
 /* Drawing thread: TV_IMAGES images for a game that gave none, and their width. 0 = not yet, or no room. */
 uint64_t tv_images(uint32_t *width);
 void tv_find_images(uint64_t now); /* video thread, once the encoder has its memory */
+int tv_ready(void); /* it has its memory already */
 void tv_update(uint64_t now, uint32_t fps, uint32_t kbits); /* video thread, as often as it likes */
 int tv_busy(void); /* the GPU still has a picture to draw */
 void tv_release(void);

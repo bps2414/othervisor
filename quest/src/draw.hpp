@@ -51,6 +51,10 @@ public:
 
     // Looks at the whole open picture; answers with the brightest point of the one of the call before, 0 to 255, or -1.
     int brightest();
+    // That same picture, small, from the top left: 4 bytes a point, the brightest of it and then its mean red, green and
+    // blue. Both eyes, or the whole PS5 screen.
+    static constexpr int LOOK_WIDTH = 64, LOOK_HEIGHT = 32;
+    const std::vector<uint8_t> &looked() const { return looked_; }
 
 private:
     void mesh(float *vertices, const avr_frame &info, int eye);
@@ -71,7 +75,7 @@ private:
     } patches_[2];
     int patch_next_ = 0;
 
-    static constexpr int LOOK_WIDTH = 64, LOOK_HEIGHT = 32;
+    std::vector<uint8_t> looked_;
     GLuint look_ = 0, look_target_ = 0;
     struct {
         GLuint buffer = 0;

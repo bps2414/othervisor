@@ -18,7 +18,10 @@ No dates are promised.
    - subtitles and tutorials of Horizon during play, and more of it than its beginning;
    - Resident Evil Village: its voices and vibration, its subtitles during play, and the place of its flat panels;
    - Beat Saber with a full song, sound and vibration;
-   - how the extra frames look in motion.
+   - how the extra frames look in motion;
+   - what is new in the app and was only seen on a PC: the dark between two pictures, the light of the PS5 screen around it, the
+     vibration and sounds of the app, Sitting and the height and tilt of the panel in a real game, and Visitor mode with two people;
+   - the sign on the TV while a game loads or the panel is open, on a real PS5.
 3. **Faults**: what the two steps above show, the start of Beat Saber that stays black, and the menu text of Resident Evil
    Village, which is not very sharp.
 4. **Long sessions**: 45 minutes alone and 30 with a person, for heat, battery and the steps against heat, with both in the charts

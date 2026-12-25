@@ -18,7 +18,10 @@ Não há datas prometidas.
    - legendas e tutoriais do Horizon durante o jogo, e mais dele que o começo;
    - Resident Evil Village: as vozes e a vibração, as legendas durante o jogo, e o lugar dos painéis planos dele;
    - Beat Saber com uma música inteira, som e vibração;
-   - como os quadros extras ficam em movimento.
+   - como os quadros extras ficam em movimento;
+   - o que é novo no app e só foi visto num PC: o escuro entre duas imagens, a luz da tela do PS5 em volta dela, a vibração e os sons
+     do app, o Sentado e a altura e inclinação do painel num jogo de verdade, e o Modo visita com duas pessoas;
+   - o sinal na TV enquanto o jogo carrega ou o painel está aberto, num PS5 de verdade.
 3. **Defeitos**: o que os dois passos acima mostrarem, a abertura do Beat Saber que fica preta e o texto dos menus do Resident
    Evil Village, que não é muito nítido.
 4. **Sessões longas**: 45 minutos sozinho e 30 com uma pessoa, para calor, bateria e os passos contra o calor, com os dois nos

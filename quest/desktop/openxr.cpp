@@ -95,6 +95,7 @@ uniform vec3 origin;    // the eye, seen from the layer
 uniform vec4 shape;     // projection: tangents; quad: size; cylinder: radius angle height; around: angle low high
 uniform vec4 part;      // of the image: x y width height, 0 to 1
 uniform ivec2 alpha;    // uses it; still to be multiplied
+uniform vec4 scale;     // of its colour
 vec3 spin(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 void main() {
     vec3 d = spin(turned, vec3(mix(sides.x, sides.y, at.x), mix(sides.z, sides.w, at.y), -1.0));
@@ -122,7 +123,7 @@ void main() {
     vec4 seen = textureLod(image, part.xy + p * part.zw, 0.0);
     if (alpha.x == 0) seen.a = 1.0;
     else if (alpha.y != 0) seen.rgb *= seen.a;
-    color = seen;
+    color = seen * scale;
 }
 )";
 
@@ -224,6 +225,11 @@ struct Mixer {
                     static_cast<float>(rect.extent.width) / w, static_cast<float>(rect.extent.height) / h);
         glUniform2i(name("alpha"), (base->layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT) != 0,
                     (base->layerFlags & XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT) != 0);
+        XrColor4f scale{1, 1, 1, 1};
+        for (auto *more = static_cast<const XrBaseInStructure *>(base->next); more; more = more->next)
+            if (more->type == XR_TYPE_COMPOSITION_LAYER_COLOR_SCALE_BIAS_KHR)
+                scale = reinterpret_cast<const XrCompositionLayerColorScaleBiasKHR *>(more)->colorScale;
+        glUniform4f(name("scale"), scale.r, scale.g, scale.b, scale.a);
         glBindTexture(GL_TEXTURE_2D, chain.images[chain.shown]);
         glViewport(eye * width, 0, width, height);
         glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -370,7 +376,8 @@ XRAPI_ATTR XrResult XRAPI_CALL xrEnumerateInstanceExtensionProperties(const char
         XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
         XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME,
         XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME, XR_FB_COMPOSITION_LAYER_SETTINGS_EXTENSION_NAME,
-        XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME, XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME};
+        XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME, XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME,
+        XR_KHR_COMPOSITION_LAYER_COLOR_SCALE_BIAS_EXTENSION_NAME};
     *count = static_cast<uint32_t>(std::size(NAMES));
     for (uint32_t i = 0; i < std::min(room, *count); i++)
         strcpy(out[i].extensionName, NAMES[i]);

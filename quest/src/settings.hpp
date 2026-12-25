@@ -19,6 +19,7 @@ struct Settings {
     int guide_seen = 0;                             // the drawing of the controllers was already shown
     int around = 0;                                 // around the PS5 screen, see Around in lobby.hpp
     int frame = 0;                                  // around the PS5 screen: 0 = none, 1 = thin, 2 = glow
+    int ambient = 1;                                // the light of the PS5 screen on what is around it
     int power = 0;                                  // 0 = automatic, 1 = quality, 2 = economy
     int sharp = 1;                                  // 0 = off, 1 = normal, 2 = strong
     int tv = 0;                                     // AVR_TV_*
@@ -28,6 +29,12 @@ struct Settings {
     int numbers = 0;                                // over the game: 0 = none, 1 = three of them, 2 = all
     int corner = 0;                                 // where: 0 and 1 = above, 2 and 3 = below, left and right; 4 = below, middle
 
+    int seated = 0;                                 // the way the person plays: only what the panel shows
+    int height = 0, tilt = 0;                       // cm added to the floor, degrees added to the hands: goes in every pose sent
+    int feedback = 1;                               // vibration and sounds of the app itself
+    int guest = 0;                                  // the next one to put the headset on sees the drawing of the controllers
+
+    static constexpr int MIN_HEIGHT = -50, MAX_HEIGHT = 70, MAX_TILT = 60;
     static constexpr float MIN_WIDTH = 1.6f, MAX_WIDTH = 6, MIN_DISTANCE = 1.2f, MAX_DISTANCE = 6;
 
     bool operator==(const Settings &) const = default;
@@ -62,7 +69,7 @@ struct Settings {
             else if (!strcmp(line, "language"))
                 language = value;
             for (const Option &option : OPTIONS)
-                if (int chosen = atoi(value); !strcmp(line, option.name) && chosen >= 0 && chosen <= option.last)
+                if (int chosen = atoi(value); !strcmp(line, option.name) && chosen >= option.first && chosen <= option.last)
                     this->*option.field = chosen;
         }
         fclose(file);
@@ -86,20 +93,23 @@ struct Settings {
     }
 
 private:
-    struct Option { // one of 0 to last
+    struct Option { // one of first to last
         const char *name;
         int Settings::*field;
-        int last;
+        int first, last;
     };
     static constexpr Option OPTIONS[] = {
-        {"swap_ab", &Settings::swap_ab, 1},
-        {"swap_grip", &Settings::swap_grip, 1}, {"swap_sticks", &Settings::swap_sticks, 1},
-        {"guide_seen", &Settings::guide_seen, 1}, {"around", &Settings::around, 4},
-        {"frame", &Settings::frame, 2}, {"power", &Settings::power, 2},
-        {"sharp", &Settings::sharp, 2}, {"tv", &Settings::tv, 3},
-        {"smooth", &Settings::smooth, 1}, {"numbers", &Settings::numbers, 2},
-        {"loading", &Settings::loading, 2},
-        {"corner", &Settings::corner, 4}};
+        {"swap_ab", &Settings::swap_ab, 0, 1},
+        {"swap_grip", &Settings::swap_grip, 0, 1}, {"swap_sticks", &Settings::swap_sticks, 0, 1},
+        {"guide_seen", &Settings::guide_seen, 0, 1}, {"around", &Settings::around, 0, 4},
+        {"frame", &Settings::frame, 0, 2}, {"power", &Settings::power, 0, 2},
+        {"sharp", &Settings::sharp, 0, 2}, {"tv", &Settings::tv, 0, 3},
+        {"smooth", &Settings::smooth, 0, 1}, {"numbers", &Settings::numbers, 0, 2},
+        {"loading", &Settings::loading, 0, 2}, {"ambient", &Settings::ambient, 0, 1},
+        {"seated", &Settings::seated, 0, 1}, {"height", &Settings::height, MIN_HEIGHT, MAX_HEIGHT},
+        {"tilt", &Settings::tilt, -MAX_TILT, MAX_TILT}, {"feedback", &Settings::feedback, 0, 1},
+        {"guest", &Settings::guest, 0, 1},
+        {"corner", &Settings::corner, 0, 4}};
 
     static void number(const char *text, float low, float high, float &out)
     {

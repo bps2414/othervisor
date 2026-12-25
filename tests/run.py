@@ -72,6 +72,7 @@ OBJECTS = {
     "t_lens": ("tests/lens.c", []), "t_menu": ("tests/menu.cpp", []), "t_over": ("tests/over.c", []),
     "t_numbers": ("tests/numbers.cpp", []),
     "t_waiting": ("tests/waiting.cpp", []),
+    "t_polish": ("tests/polish.cpp", ["-std=c++20"]),
 }
 
 
@@ -188,6 +189,7 @@ TESTS = {
     "menu": Test("t_menu"),
     "numbers": Test("t_numbers"),
     "waiting": Test("t_waiting"),
+    "polish": Test("t_polish"),
     "over": Test("t_over", "image", "common", "host"),
     "web": Test(run=lambda program, own: [sys.executable, str(ROOT / "tests/service_web.py"), str(WORK / "service"),
                                           str(WORK / "web")], files=("tests/service_web.py",), network=True, prepare=make_service),

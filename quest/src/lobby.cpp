@@ -366,6 +366,75 @@ void lobby_frame(std::vector<uint32_t> &out, int kind)
         }
 }
 
+void ScreenLight::follow(const std::vector<uint8_t> &seen, int width, int height, float seconds)
+{
+    if (seen.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4)
+        return;
+    float part = 1 - std::exp(-seconds / 0.35f);
+    for (int down = 0; down < LIGHT_DOWN; down++)
+        for (int across = 0; across < LIGHT_ACROSS; across++) {
+            float sum[3] = {};
+            int points = 0;
+            for (int y = height * down / LIGHT_DOWN; y < height * (down + 1) / LIGHT_DOWN; y++)
+                for (int x = width * across / LIGHT_ACROSS; x < width * (across + 1) / LIGHT_ACROSS; x++, points++)
+                    for (int c = 0; c < 3; c++)
+                        sum[c] += seen[static_cast<size_t>((y * width + x) * 4 + 1 + c)];
+            for (int c = 0; c < 3; c++) {
+                float now = sum[c] / static_cast<float>(std::max(points, 1)) / 255;
+                color[down][across][c] += (now - color[down][across][c]) * part;
+            }
+        }
+}
+
+namespace {
+// x and y from 0 to 1, from the top left: between the middles of the pieces.
+Color light_at(const ScreenLight &light, float x, float y)
+{
+    float at[2] = {std::clamp(x * LIGHT_ACROSS - 0.5f, 0.0f, LIGHT_ACROSS - 1.0f), std::clamp(y * LIGHT_DOWN - 0.5f, 0.0f, LIGHT_DOWN - 1.0f)};
+    int left = std::min(static_cast<int>(at[0]), LIGHT_ACROSS - 2), top = std::min(static_cast<int>(at[1]), LIGHT_DOWN - 2);
+    float across = at[0] - static_cast<float>(left), down = at[1] - static_cast<float>(top), out[3];
+    for (int c = 0; c < 3; c++)
+        out[c] = std::lerp(std::lerp(light.color[top][left][c], light.color[top][left + 1][c], across),
+                           std::lerp(light.color[top + 1][left][c], light.color[top + 1][left + 1][c], across), down) * 255;
+    return {out[0], out[1], out[2]};
+}
+} // namespace
+
+void lobby_ambient(std::vector<uint32_t> &out, const ScreenLight &light)
+{
+    out.assign(static_cast<size_t>(AMBIENT_WIDTH) * AMBIENT_HEIGHT, 0);
+    std::minstd_rand random(7); // the same points each time: nothing swarms
+    std::uniform_real_distribution<float> noise(-0.5f, 0.5f);
+    constexpr float WIDE = 1 + 2 * AMBIENT_PAST, TALL = 9.0f / 16 + 2 * AMBIENT_PAST; // widths of the screen
+    for (int row = 0; row < AMBIENT_HEIGHT; row++)
+        for (int column = 0; column < AMBIENT_WIDTH; column++) {
+            float x = ((static_cast<float>(column) + 0.5f) / AMBIENT_WIDTH - 0.5f) * WIDE;
+            float y = ((static_cast<float>(row) + 0.5f) / AMBIENT_HEIGHT - 0.5f) * TALL; // up
+            float far = std::clamp(box(x, y, 0.5f, 9.0f / 32, 0) / AMBIENT_PAST, 0.0f, 1.0f);
+            float fall = 1 - far;
+            Color color = light_at(light, x + 0.5f, 0.5f - y / (9.0f / 16));
+            fall = 0.42f * fall * fall * fall;
+            out[static_cast<size_t>(row) * AMBIENT_WIDTH + static_cast<size_t>(column)] =
+                pack({color.r * fall, color.g * fall, color.b * fall}, 0, fall > 0.004f ? noise(random) : 0);
+        }
+}
+
+void lobby_pool(std::vector<uint32_t> &out, const ScreenLight &light)
+{
+    out.assign(static_cast<size_t>(POOL_SIZE) * POOL_SIZE, 0);
+    std::minstd_rand random(11);
+    std::uniform_real_distribution<float> noise(-0.5f, 0.5f);
+    for (int row = 0; row < POOL_SIZE; row++)
+        for (int column = 0; column < POOL_SIZE; column++) {
+            float x = (static_cast<float>(column) + 0.5f) / POOL_SIZE, near = 1 - (static_cast<float>(row) + 0.5f) / POOL_SIZE;
+            float side = (x - 0.5f) * 2, fall = std::max(1 - side * side, 0.0f) * smooth(0, 0.22f, near) * smooth(1, 0.15f, near);
+            Color color = light_at(light, 0.15f + 0.7f * x, 1);
+            fall *= 0.30f * std::max(1 - side * side, 0.0f);
+            out[static_cast<size_t>(row) * POOL_SIZE + static_cast<size_t>(column)] =
+                pack({color.r * fall, color.g * fall, color.b * fall}, 0, fall > 0.004f ? noise(random) : 0);
+        }
+}
+
 void lobby_card(std::vector<uint32_t> &text, Mood mood)
 {
     text.resize(static_cast<size_t>(CARD_WIDTH) * CARD_HEIGHT);

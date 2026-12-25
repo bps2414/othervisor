@@ -44,7 +44,7 @@ Every packet starts with `magic, version, type, size, session`.
 | `GAME` | game → service | title, drawing in VR, headset linked |
 | `ASK_PROBE` / `PROBE` | headset ↔ service | network test at a given rate |
 | `FIND` / `HERE` | tool ↔ service | a computer searching the network, and who answers: identity of the console, version, name |
-| `DEVICE` | headset → PS5 | battery, charging, heat, TV mode, rate |
+| `DEVICE` | headset → PS5 | battery, charging, heat, TV mode, rate, and whether a game is loading in the dark or the panel is open |
 | `VIEW` | headset → PS5 and service | tangents of what the headset shows, with room for turns: outer, nose, up, down |
 | `PACE` | headset → PS5 | how much later (or earlier, below 0) the pictures could leave and still be in time for the same refresh |
 | `STALL` | headset → PS5 | pictures that stayed too long on the display: how many because the next came late, how many because the game was slow, the longest |

@@ -46,6 +46,8 @@ public:
     void stop();
 
     Link link() const { return link_.load(); }
+    bool said_bye() const { return said_bye_.load(); } // the last session ended on purpose, not by itself
+    uint32_t refused_by() const { return refused_by_; } // the last PS5 that did not accept this headset, 0 = none
     avr_session session();
     std::string title();
 
@@ -110,6 +112,8 @@ private:
     std::thread thread_;
     std::atomic<bool> running_{false};
     std::atomic<Link> link_{Link::Searching};
+    std::atomic<bool> said_bye_{false};
+    std::atomic<uint32_t> refused_by_{0};
     std::atomic<uint32_t> session_id_{0}, peer_{0};
     std::atomic<uint16_t> peer_port_{0};
     std::atomic<uint32_t> ps5_{0};

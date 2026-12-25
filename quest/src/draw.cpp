@@ -77,7 +77,7 @@ void main() {
 }
 )";
 
-// The brightest of 8 by 8 places of each piece of the video, both eyes at once.
+// The brightest of 8 by 8 places of each piece of the video, and their mean colour; both eyes at once.
 const char BRIGHTEST[] = R"(#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
@@ -88,11 +88,13 @@ out vec4 color;
 void main() {
     vec2 piece = 1.0 / vec2(LOOK_WIDTH, LOOK_HEIGHT), from = inside - piece * 0.5;
     float most = 0.0;
+    vec3 sum = vec3(0.0);
     for (int i = 0; i < 64; i++) {
         vec3 c = texture(video, (from + piece * (vec2(i & 7, i >> 3) + 0.5) / 8.0) * crop).rgb;
         most = max(most, max(c.r, max(c.g, c.b)));
+        sum += c;
     }
-    color = vec4(most, 0.0, 0.0, 1.0);
+    color = vec4(most, sum / 64.0);
 }
 )";
 
@@ -371,6 +373,7 @@ int Draw::brightest()
         if (auto *data = static_cast<const uint8_t *>(glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, SIZE, GL_MAP_READ_BIT))) {
             for (int i = 0; i < SIZE; i += 4)
                 most = std::max<int>(most, data[i]);
+            looked_.assign(data, data + SIZE);
             glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
         }
     }

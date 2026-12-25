@@ -180,6 +180,7 @@ int tv_draw(void *dcb, const stream_image *image, int64_t flip_arg, uint64_t tar
     (void)dcb, (void)image, (void)flip_arg, (void)target, (void)width;
     return 0;
 }
+int tv_ready(void) { return 0; }
 void tv_update(uint64_t now, uint32_t fps, uint32_t kbits) { (void)now, (void)fps, (void)kbits; }
 int tv_busy(void) { return 0; }
 void tv_release(void) {}

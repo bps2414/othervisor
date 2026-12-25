@@ -3,7 +3,11 @@
 // Othervisor on the headset: shows what the PS5 drew and gives back head, hands, buttons and measures. It
 // only uses OpenXR; what changes from one device to another is the profile of the controllers.
 #include "android.hpp"
+#include "battery.hpp"
+#include "chime.hpp"
 #include "client.hpp"
+#include "colors.hpp" // made by build.py
+#include "curtain.hpp"
 #include "draw.hpp"
 #include "dust.hpp"
 #include "heat.hpp"
@@ -30,6 +34,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <future>
 #include <random>
 
@@ -152,6 +157,22 @@ constexpr int HINT_WIDTH = 860, HINT_HEIGHT = 84;
 constexpr float NUMBERS_FAR = 1.4f, NUMBERS_SIDE = 0.92f, NUMBERS_UP = 0.76f; // meters: how far the corners go
 constexpr float NUMBERS_POINT = 0.0014f; // of each point: read at a glance, while looking at the game
 constexpr int BEAM_WIDTH = 8, BEAM_HEIGHT = 128;
+constexpr uint64_t LONG_US = 15000000;    // a load longer than this shows for how long it goes on
+constexpr uint64_t WAITED_US = 8000000;   // the end of one longer than this is felt in the hands
+constexpr uint64_t BATTERY_US = 4000000;  // the notice about the battery stays this long
+constexpr uint64_t DROPPED_US = 500000;   // without the PS5 for this long: say so
+constexpr uint64_t LEARNED_US = 1700000;  // that the shortcut worked, before the panel goes away
+constexpr uint64_t AMBIENT_US = 90000;    // the light around the PS5 screen follows it this often
+constexpr uint64_t JUST_ON_US = 10000000;  // who put the headset on this long ago is the one that was expected
+constexpr uint64_t LIFTED_US = 250000;    // the pictures on their way still have the height of before
+constexpr float LIFT_SPEED = 0.4f;        // m/s: a new height comes as a lift, not as a jump
+constexpr int VEIL_SIZE = 8;
+
+std::string dotted(uint32_t ip) // network order
+{
+    return std::to_string(ip & 255) + "." + std::to_string(ip >> 8 & 255) + "." + std::to_string(ip >> 16 & 255) + "." +
+           std::to_string(ip >> 24);
+}
 
 uint8_t stick_byte(float value)
 {
@@ -213,6 +234,7 @@ class Speaker {
 public:
     SoundRing ring;
     OpeningSound opening;
+    Chime chime;
 
     void start()
     {
@@ -265,6 +287,7 @@ private:
         auto *speaker = static_cast<Speaker *>(self);
         speaker->ring.read(static_cast<int16_t *>(data), static_cast<uint32_t>(frames));
         speaker->opening.mix(static_cast<int16_t *>(data), static_cast<uint32_t>(frames));
+        speaker->chime.mix(static_cast<int16_t *>(data), static_cast<uint32_t>(frames));
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
 
@@ -307,7 +330,17 @@ private:
     void draw_panel(XrTime display);
     void watch_update(PanelView &view);
     void recenter_here(XrTime now);
-    void show_hint(const char *key);
+    void show_hint(const std::string &words, bool wide);
+    void vibrate(int hand, float strength, uint32_t ms);
+    void feel(int hands, float strength, uint32_t ms, uint32_t later_ms = 0); // hands: 1 = left, 2 = right, 3 = both
+    void sound(Chime::Sound which);
+    void play_feel();
+    void lift(XrTime now);
+    void fit(avr_state &state);
+    void follow_light();
+    void paint_light();
+    void paint_veil(float dark);
+    std::string say(const std::string &key, const std::string &value);
     void draw_numbers();
     void mark();
     bool waiting(); // the game is there, but may have stopped drawing
@@ -375,6 +408,31 @@ private:
     uint64_t device_at_ = 0;
     uint32_t device_session_ = 0;
 
+    Screen veil_, ambient_, pool_;
+    float veiled_ = -1; // how dark veil_ was painted
+    Curtain curtain_;
+    uint32_t shown_session_ = 0; // that the picture on the screen came from
+    ScreenLight light_;
+    uint64_t light_at_ = 0;
+    bool light_fresh_ = false, light_on_ = false; // fresh = followed the picture since it was painted; on = there is some
+    bool tints_ = false;  // the system can give a layer another colour
+    uint64_t sky_at_ = 0; // when the surroundings changed
+    float warmth_ = 0;    // of the surroundings: 0 = searching, 1 = with the PS5
+    LowBattery low_battery_;
+    std::string battery_words_;
+    uint64_t battery_at_ = 0;
+    struct Feel {
+        uint64_t at;
+        int hand;
+        float strength;
+        uint32_t ms;
+    };
+    std::vector<Feel> feels_;
+    float lift_ = 0; // m added to the height of what goes to the PS5
+    XrTime lift_at_ = 0;
+    uint64_t lifted_at_ = 0; // when it moved last
+    uint64_t ready_at_ = 0; // when the headset was put on
+
     Screen inner_; // the finer one over the middle of screen_
     Area inner_area_[2];
     bool inner_on_ = false;
@@ -435,6 +493,9 @@ private:
     bool ray_ = false;
     XrVector3f ray_from_ = {}, ray_to_ = {};
     std::string hint_text_;
+    float hint_wide_ = 0;
+    enum class Word { None, Hint, Loading, Dropped, Battery } word_ = Word::None; // what the line under the picture says
+    uint64_t word_at_ = 0;
     XrPosef hint_pose_ = IDENTITY;
     bool hint_placed_ = false;
     uint64_t hint_at_ = 0; // when it showed up; 0 = not yet
@@ -460,6 +521,7 @@ private:
     XrPosef aim_pose_[2] = {IDENTITY, IDENTITY};
     Menu menu_;
     bool guide_ready_ = false; // every button was up since the drawing of the controllers opened
+    uint64_t guide_at_ = 0;    // when its step began
     bool wait_release_ = false; // nothing goes to the PS5 until every button is up
     uint32_t input_session_ = 0;
     bool grip_down_[2] = {}, trigger_down_[2] = {};
@@ -532,6 +594,9 @@ bool App::create()
     bool around = has(XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME);
     if (around)
         extensions.push_back(XR_KHR_COMPOSITION_LAYER_EQUIRECT2_EXTENSION_NAME);
+    tints_ = has(XR_KHR_COMPOSITION_LAYER_COLOR_SCALE_BIAS_EXTENSION_NAME);
+    if (tints_)
+        extensions.push_back(XR_KHR_COMPOSITION_LAYER_COLOR_SCALE_BIAS_EXTENSION_NAME);
     if (rates)
         extensions.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
     if (levels)
@@ -609,6 +674,9 @@ bool App::create()
     hint_.create(session_, HINT_WIDTH, HINT_HEIGHT);
     numbers_screen_.create(session_, NUMBERS_WIDTH, NUMBERS_HEIGHT);
     frame_.create(session_, FRAME_WIDTH, FRAME_HEIGHT);
+    veil_.create(session_, VEIL_SIZE, VEIL_SIZE);
+    ambient_.create(session_, AMBIENT_WIDTH, AMBIENT_HEIGHT);
+    pool_.create(session_, POOL_SIZE, POOL_SIZE);
     if (beam_.create(session_, BEAM_WIDTH, BEAM_HEIGHT)) { // fades towards the tip
         std::vector<uint32_t> pixels(BEAM_WIDTH * BEAM_HEIGHT);
         for (int i = 0; i < BEAM_WIDTH * BEAM_HEIGHT; i++) {
@@ -730,6 +798,9 @@ void App::destroy()
     beam_.destroy();
     sky_.destroy();
     frame_.destroy();
+    veil_.destroy();
+    ambient_.destroy();
+    pool_.destroy();
     dust_screen_.destroy();
     if (session_)
         xrDestroySession(session_);
@@ -757,6 +828,12 @@ void App::events()
                 awake_ = running_;
                 rate_for_ = 0;
                 level_ = 0;
+                ready_at_ = local_us();
+                if (settings_.guest) { // someone else put it on
+                    if (panel_open_) // as whoever passed it on left it
+                        open_panel(false);
+                    settings_.guest = settings_.guide_seen = 0;
+                }
             } else if (state_ == XR_SESSION_STATE_STOPPING) {
                 running_ = false;
                 awake_ = false;
@@ -995,8 +1072,17 @@ void App::read_menu(avr_state &state)
 {
     bool on_screen = client_.link() == Link::Connected && client_.session().source == AVR_FROM_SCREEN;
     bool open = menu_.read(state, local_us(), on_screen, panel_open_, wait_release_);
-    if (open != panel_open_)
+    if (!open && panel_open_ && panel_.guide() == Panel::Guide::Trying && !(input_.buttons & AVR_BUTTON_MENU) &&
+        (input_.buttons & AVR_BUTTON_STICK_LEFT)) { // the person did it: say so before going
+        panel_.show_guide(Panel::Guide::Done);
+        guide_at_ = local_us();
+        settings_.guide_seen = 1;
+        sound(Chime::Done);
+        feel(3, 0.5f, 30);
+        feel(3, 0.5f, 30, 90);
+    } else if (open != panel_open_) {
         open_panel(open);
+    }
     if (menu_.ps())
         press_hub(PAD_PS);
 }
@@ -1065,6 +1151,7 @@ void App::read_input(XrTime when)
     if (!locate(view_, when, state.head))
         return;
     test_hands(state);
+    fit(state);
     if (menu_.tapped(local_us()))
         state.buttons |= AVR_BUTTON_MENU;
     if (menu_.holding())
@@ -1073,6 +1160,33 @@ void App::read_input(XrTime when)
         state.buttons |= AVR_BUTTON_CREATE;
     client_.send_state(state);
     play_rumble();
+}
+
+// The height comes and goes smoothly, or the person would lose their balance.
+void App::lift(XrTime now)
+{
+    float passed = std::clamp(static_cast<float>(now - lift_at_) / 1e9f, 0.0f, 0.1f), left = static_cast<float>(settings_.height) / 100 - lift_;
+    lift_at_ = now;
+    if (std::fabs(left) > 0.0005f)
+        lifted_at_ = local_us();
+    lift_ += std::clamp(left, -LIFT_SPEED * passed, LIFT_SPEED * passed);
+}
+
+// What the person chose for their comfort, in the poses the game gets. The pictures come back with the height in them:
+// take_picture() takes it away again.
+void App::fit(avr_state &state)
+{
+    state.head.position[1] += lift_;
+    for (avr_pose &hand : state.hand) {
+        if (!(hand.flags & AVR_POSE_VALID))
+            continue;
+        hand.position[1] += lift_;
+        if (!settings_.tilt)
+            continue;
+        float *q = hand.orientation;
+        XrQuaternionf turned = tilted({q[0], q[1], q[2], q[3]}, static_cast<float>(settings_.tilt) * 0.0174533f);
+        q[0] = turned.x, q[1] = turned.y, q[2] = turned.z, q[3] = turned.w;
+    }
 }
 
 // On the PS5 screen the two controllers are one DualSense.
@@ -1155,11 +1269,12 @@ void App::open_panel(bool open)
     LOG("panel: %s", open ? "open" : "closed");
     panel_open_ = open;
     if (!open) {
-        if (panel_.guide())
+        if (panel_.guide() != Panel::Guide::None)
             settings_.guide_seen = 1;
         return;
     }
     guide_ready_ = false;
+    guide_at_ = local_us();
     panel_.open();
     panel_at_ = 0; // placed on the next frame, which knows where the head is
     facts_at_ = 0;
@@ -1217,15 +1332,18 @@ void App::draw_panel(XrTime display)
     }
     PanelPointer pointer;
     point(pointer);
-    if (panel_.guide()) { // no laser: any button closes it
+    if (panel_.guide() != Panel::Guide::None) { // no laser: any button goes on, and the menu button skips
         pointer = {};
         ray_ = false;
         bool any = input_.buttons & ~static_cast<uint32_t>(AVR_BUTTON_MENU);
         for (int hand = 0; hand < 2; hand++)
             any = any || input_.trigger[hand] > 0.5f || input_.grip[hand] > 0.5f;
-        if (!any) {
+        if (!any)
             guide_ready_ = true;
-        } else if (guide_ready_ && now - panel_at_ > GUIDE_US) {
+        if (panel_.guide() == Panel::Guide::Drawing && any && guide_ready_ && now - guide_at_ > GUIDE_US) {
+            panel_.show_guide(Panel::Guide::Trying);
+            guide_at_ = now;
+        } else if (panel_.guide() == Panel::Guide::Done && now - guide_at_ > LEARNED_US) {
             open_panel(false);
             wait_release_ = true; // that press is not for the game
             return;
@@ -1237,8 +1355,7 @@ void App::draw_panel(XrTime display)
     view.screen_asked = want_screen_;
     view.loading = loading_;
     if (uint32_t ip = client_.ps5())
-        view.ps5 = std::to_string(ip & 255) + "." + std::to_string(ip >> 8 & 255) + "." +
-                   std::to_string(ip >> 16 & 255) + "." + std::to_string(ip >> 24);
+        view.ps5 = dotted(ip);
     view.summary = console_.summary();
     view.traffic = client_.traffic();
     view.latency_us = static_cast<uint32_t>(video_latency_);
@@ -1249,6 +1366,17 @@ void App::draw_panel(XrTime display)
     view.testing = checkup_.running();
     view.progress = checkup_.progress();
     view.checks = checkup_.results();
+    time_t today = time(nullptr);
+    tm local{};
+    char clock[8] = "";
+    if (localtime_r(&today, &local) && strftime(clock, sizeof(clock), "%H:%M", &local))
+        view.clock = clock;
+    view.held = input_.buttons;
+    for (int hand = 0; hand < 2; hand++)
+        view.trigger[hand] = input_.trigger[hand], view.grip[hand] = input_.grip[hand];
+    avr_pose head;
+    if (stage_ && locate(view_, display, head))
+        view.eyes = head.position[1];
     watch_update(view);
     PanelAsk ask = panel_.draw(view, pointer, static_cast<float>(now - drawn_at_) / 1e6f);
     drawn_at_ = now;
@@ -1258,15 +1386,12 @@ void App::draw_panel(XrTime display)
             return true;
         });
 
-    if (ask.tick) {
-        XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
-        info.action = haptic_;
-        info.subactionPath = hands_[pointing_];
-        XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
-        vibration.amplitude = pointer.down ? 0.5f : 0.18f;
-        vibration.duration = 12000000;
-        vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
-        xrApplyHapticFeedback(session_, &info, reinterpret_cast<XrHapticBaseHeader *>(&vibration));
+    int pointing = 1 << pointing_;
+    if (ask.press) {
+        feel(pointing, 0.45f, 14);
+        sound(Chime::Touch);
+    } else if (ask.tick) {
+        feel(pointing, 0.15f, 10);
     }
     if (ask.buttons)
         press_hub(ask.buttons);
@@ -1276,8 +1401,18 @@ void App::draw_panel(XrTime display)
     }
     if (!ask.level.empty())
         console_.post("/api/level?name=" + ask.level);
-    if (ask.recenter)
+    if (!ask.audio.empty())
+        console_.post("/api/adjust", "audio=" + ask.audio + "\n");
+    if (ask.visit) {
+        console_.post("/api/visit?app=1");
+        settings_.guest = 1;
+        sound(Chime::Done);
+        feel(pointing, 0.5f, 25, 60);
+    }
+    if (ask.recenter) {
         recenter_here(display);
+        feel(3, 0.35f, 25);
+    }
     if (ask.update_ps5)
         console_.post("/api/update");
     if (ask.update_app) {
@@ -1286,11 +1421,19 @@ void App::draw_panel(XrTime display)
     }
     if (ask.test)
         checkup_.start(client_, console_, facts_);
-    if (ask.mark)
+    if (ask.mark) {
         mark();
+        sound(Chime::Done);
+        feel(pointing, 0.5f, 25, 60);
+        feel(pointing, 0.5f, 25, 150);
+    }
     if (ask.close) {
         open_panel(false);
         wait_release_ = true;
+    } else if (ask.guide) {
+        panel_.show_guide();
+        guide_ready_ = false;
+        guide_at_ = now;
     }
 }
 
@@ -1362,21 +1505,30 @@ bool App::waiting()
     return has_picture_ && client_.link() == Link::Connected && client_.session().source == AVR_FROM_GAME;
 }
 
-// One line under the picture: how to open the panel, or why there is nothing to see.
-void App::show_hint(const char *key)
+// One line under the picture: how to open the panel, why there is nothing to see, or what needs the person.
+void App::show_hint(const std::string &words, bool wide)
 {
-    if (hint_text_ == text(key))
+    float room = wide ? HINT_WIDTH : 480; // what is seen often stays small
+    if (hint_text_ == words && hint_wide_ == room)
         return;
-    hint_text_ = text(key);
+    hint_text_ = words;
+    hint_wide_ = room;
     hint_ui_.begin();
-    float wide = strcmp(key, "loading_short") ? HINT_WIDTH : 480; // this one is seen often: small
-    hint_ui_.box({(HINT_WIDTH - wide) / 2, 0, wide, HINT_HEIGHT}, HINT_HEIGHT / 2.0f, tint(0x12272f, 0.94f), tint(0x0b1a20, 0.94f),
-                 tint(0x46656f, 0.8f), 2);
-    hint_ui_.text(HINT_WIDTH / 2.0f, 53, hint_text_, 30, 520, tint(0xeaf3f4), Align::Center, HINT_WIDTH - 60);
+    room = std::clamp(hint_ui_.measure(words, 30, 520) + 90, room, static_cast<float>(HINT_WIDTH));
+    hint_ui_.box({(HINT_WIDTH - room) / 2, 0, room, HINT_HEIGHT}, HINT_HEIGHT / 2.0f, tint(COLOR_AREA, 0.94f), tint(COLOR_NIGHT, 0.94f),
+                 tint(COLOR_STRONG, 0.8f), 2);
+    hint_ui_.text(HINT_WIDTH / 2.0f, 53, words, 30, 520, tint(COLOR_TEXT), Align::Center, room - 60);
     hint_.paint([&](GLuint target) {
         hint_ui_.paint(target, HINT_WIDTH, HINT_HEIGHT);
         return true;
     });
+}
+
+std::string App::say(const std::string &key, const std::string &value)
+{
+    std::string out = text(key);
+    size_t at = out.find("{v}");
+    return at == std::string::npos ? out : out.replace(at, 3, value);
 }
 
 // The speed the headset runs at, for how hot it is. For tests, with setprop:
@@ -1432,6 +1584,7 @@ void App::tell_device()
     device.thermal = static_cast<uint8_t>(heat_now_);
     device.tv = static_cast<uint8_t>(settings_.tv);
     device.hz = static_cast<uint16_t>(rate_);
+    device.now = static_cast<uint16_t>((loading_ ? AVR_NOW_LOADING : 0) | (panel_open_ ? AVR_NOW_PANEL : 0));
     uint32_t session = client_.session_id();
     if (session == device_session_ && now - device_at_ < DEVICE_US && !memcmp(&device, &device_sent_, sizeof(device)))
         return;
@@ -1452,6 +1605,10 @@ void App::watch()
         searching_since_ = now;
     if (!linked && was_linked_)
         lost_at_ = now;
+    if (linked && !was_linked_ && (!lost_at_ || now - lost_at_ > SWAP_US)) { // found, not just back from a swap
+        sound(Chime::Found);
+        feel(3, 0.25f, 40);
+    }
     was_linked_ = linked;
     if (uint32_t ip = client_.ps5()) {
         console_.set_address(ip);
@@ -1465,6 +1622,11 @@ void App::watch()
         facts_.signal = wifi.signal;
         facts_.battery = java_.battery(facts_.charging);
         facts_.rates = rates_;
+        if (low_battery_.step(facts_.battery, facts_.charging)) {
+            battery_words_ = say(facts_.battery <= LowBattery::LAST ? "battery_last" : "battery_low", std::to_string(facts_.battery) + "%");
+            battery_at_ = now;
+            sound(Chime::Low);
+        }
     }
     watch_heat();
     tell_device();
@@ -1472,6 +1634,14 @@ void App::watch()
         LOG("test: asked on the page");
         checkup_.start(client_, console_, facts_);
         panel_.show_test();
+    }
+    if (console_.take_visit_request()) { // someone else is about to play
+        LOG("visit: asked on the page");
+        if (now - ready_at_ < JUST_ON_US)
+            settings_.guide_seen = 0;
+        else // not over the game of who is playing now
+            settings_.guest = 1;
+        settings_.tv = AVR_TV_CLEAN;
     }
     if (settings_ == saved_)
         return;
@@ -1491,24 +1661,51 @@ void App::watch()
     }
 }
 
+void App::vibrate(int hand, float strength, uint32_t ms)
+{
+    XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
+    info.action = haptic_;
+    info.subactionPath = hands_[hand];
+    XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+    vibration.amplitude = strength;
+    vibration.duration = static_cast<XrDuration>(ms) * 1000000;
+    vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
+    if (strength > 0)
+        xrApplyHapticFeedback(session_, &info, reinterpret_cast<XrHapticBaseHeader *>(&vibration));
+    else
+        xrStopHapticFeedback(session_, &info);
+}
+
 void App::play_rumble()
 {
     uint32_t rumble = rumble_.exchange(0);
-    for (int hand = 0; rumble && hand < 2; hand++) {
-        uint32_t strength = rumble >> (hand ? 0 : 8) & 255;
-        XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};
-        info.action = haptic_;
-        info.subactionPath = hands_[hand];
-        XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
-        vibration.amplitude = static_cast<float>(strength) / 255.0f;
-        vibration.duration = 100000000; // 100 ms, as the protocol says
-        vibration.frequency = XR_FREQUENCY_UNSPECIFIED;
-        if (strength)
-            xrApplyHapticFeedback(session_, &info,
-                                  reinterpret_cast<XrHapticBaseHeader *>(&vibration));
-        else
-            xrStopHapticFeedback(session_, &info);
-    }
+    for (int hand = 0; rumble && hand < 2; hand++)
+        vibrate(hand, static_cast<float>(rumble >> (hand ? 0 : 8) & 255) / 255.0f, 100); // 100 ms, as the protocol says
+}
+
+// The vibration and the sounds of the app itself, which the person can turn off.
+void App::feel(int hands, float strength, uint32_t ms, uint32_t later_ms)
+{
+    for (int hand = 0; hand < 2 && settings_.feedback; hand++)
+        if (hands >> hand & 1)
+            feels_.push_back({local_us() + later_ms * 1000ull, hand, strength, ms});
+}
+
+void App::play_feel()
+{
+    uint64_t now = local_us();
+    std::erase_if(feels_, [&](const Feel &one) {
+        if (now < one.at)
+            return false;
+        vibrate(one.hand, one.strength, one.ms);
+        return true;
+    });
+}
+
+void App::sound(Chime::Sound which)
+{
+    if (settings_.feedback)
+        speaker_.chime.play(which);
 }
 
 // ---- picture ----
@@ -1636,7 +1833,9 @@ void App::take_picture(XrTime display)
         fill_gap();
         return;
     }
-    const avr_frame &info = picture.info;
+    avr_frame &info = picture.info;
+    if (info.layout == AVR_STEREO)
+        info.position[1] -= lift_; // see fit()
     char on[PROP_VALUE_MAX] = "";
     uint64_t zero = 0;
     if (at && __system_property_get("debug.othervisor.trace", on) && *on == '1' && client_.to_ps5(0, zero)) {
@@ -1694,9 +1893,11 @@ void App::take_picture(XrTime display)
     shown_ = info;
     has_picture_ = had_picture_ = true;
     picture_at_ = local_us();
+    shown_session_ = client_.session_id();
     measure_jitter();
     if (info.layout != AVR_STEREO) {
         black_ = false;
+        follow_light();
     } else if (client_.plain_us() || waiting_.dust().on || info.frame % 8 == 0) { // seldom, while the game is playing
         int brightest = draw_.brightest();
         black_ = brightest >= 0 && brightest < BLACK;
@@ -1715,6 +1916,49 @@ void App::take_picture(XrTime display)
     smooth(video_latency_, static_cast<int64_t>(at - info.render_time));
     speaker_.follow(static_cast<uint32_t>(video_latency_));
     client_.report(static_cast<uint32_t>(video_latency_), decoder_.decode_us());
+}
+
+// With the picture still open: its colours, for the light around the PS5 screen.
+void App::follow_light()
+{
+    uint64_t now = local_us(), passed = now - light_at_;
+    if (!settings_.ambient || settings_.around == static_cast<int>(Around::Black) || passed < AMBIENT_US)
+        return;
+    light_at_ = now;
+    if (draw_.brightest() < 0) // the answer comes one time later
+        return;
+    light_.follow(draw_.looked(), Draw::LOOK_WIDTH, Draw::LOOK_HEIGHT, std::min(static_cast<float>(passed) / 1e6f, 1.0f));
+    light_fresh_ = true;
+}
+
+void App::paint_light()
+{
+    if (!light_fresh_ || !ambient_.chain || !pool_.chain)
+        return;
+    light_fresh_ = false;
+    std::vector<uint32_t> pixels;
+    lobby_ambient(pixels, light_);
+    light_on_ = ambient_.paint([&](GLuint target) {
+        draw_.panel(target, AMBIENT_WIDTH, AMBIENT_HEIGHT, pixels.data());
+        return true;
+    });
+    lobby_pool(pixels, light_);
+    light_on_ = pool_.paint([&](GLuint target) {
+        draw_.panel(target, POOL_SIZE, POOL_SIZE, pixels.data());
+        return true;
+    }) && light_on_;
+}
+
+void App::paint_veil(float dark)
+{
+    if (dark == veiled_)
+        return;
+    std::vector<uint32_t> pixels(VEIL_SIZE * VEIL_SIZE, static_cast<uint32_t>(std::lround(dark * 255)) << 24);
+    veil_.paint([&](GLuint target) {
+        draw_.panel(target, VEIL_SIZE, VEIL_SIZE, pixels.data());
+        return true;
+    });
+    veiled_ = dark;
 }
 
 // See jitter.hpp and parallax.hpp. To compare, with setprop:
@@ -1740,6 +1984,8 @@ void App::measure_jitter()
     if (now.drawn != before.drawn + 1 || !before.drawn || now.width != before.width ||
         now.center != before.center || memcmp(now.tangents, before.tangents, sizeof(now.tangents)) != 0)
         return;
+    if (local_us() - lifted_at_ < LIFTED_US)
+        return; // the game moves for the height the person is choosing, and the head does not
     // Where the head's turn alone would have taken what was straight ahead.
     const float *p = before.orientation, *q = now.orientation;
     XrVector3f ahead = rotate({-q[0], -q[1], -q[2], q[3]}, rotate({p[0], p[1], p[2], p[3]}, {0, 0, -1}));
@@ -1894,7 +2140,7 @@ void App::paint_sky()
         sky_pixels_ = {};
         XrSwapchainImageReleaseInfo release{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
         if (XR(xrReleaseSwapchainImage(sky_.chain, &release)))
-            sky_shown_ = sky_making_;
+            sky_shown_ = sky_making_, sky_at_ = local_us();
         return;
     }
     if (sky_work_.valid()) {
@@ -1963,16 +2209,19 @@ void App::show_lobby(XrTime display)
     else if (searching > SLOW_US)
         key = "slow";
     else if (lost_at_)
-        key = now - lost_at_ < SWAP_US ? "switching" : "lost";
+        key = client_.said_bye() && now - lost_at_ < SWAP_US ? "switching" : "lost";
     if (key != card_text_) {
         std::string device = text("device");
         size_t at = device.find("{name}");
         if (at != std::string::npos)
             device.replace(at, 6, model_);
-        auto pixels = java_.text({{text(key), 404, 66, 700, 0xFFEAF3F4},
-                                  {text(key + "_1"), 482, 36, 450, 0xFFC4D6DA},
-                                  {text(key + "_2"), 534, 36, 450, 0xFFC4D6DA},
-                                  {device, 648, 27, 450, 0xFFA3BCC2}},
+        std::string address;
+        if (uint32_t ip = link == Link::Refused ? client_.refused_by() : client_.ps5())
+            address = "http://" + dotted(ip) + ":9780";
+        auto pixels = java_.text({{text(key), 404, 66, 700, 0xFF000000 | COLOR_TEXT},
+                                  {text(key + "_1"), 482, 36, 450, 0xFF000000 | COLOR_SOFT},
+                                  {say(key + "_2", address), 534, 36, 450, 0xFF000000 | COLOR_SOFT},
+                                  {device, 648, 27, 450, 0xFF000000 | COLOR_SOFT}},
                                  CARD_WIDTH, CARD_HEIGHT);
         lobby_card(pixels, mood);
         if (card_.paint([&](GLuint target) {
@@ -2019,9 +2268,11 @@ void App::frame()
 
     pick_rate();
     watch();
+    lift(display);
     read_input(display);
     if (panel_open_ && state.shouldRender)
         draw_panel(display);
+    play_feel();
     send_hub();
     // While the game and the PS5 screen trade places, the last picture stays.
     if (client_.link() != Link::Connected && local_us() - lost_at_ > SWAP_US)
@@ -2037,10 +2288,19 @@ void App::frame()
     // A game that loads may stop for some seconds: its last picture stays, and a line says why.
     uint64_t frozen = waiting() ? local_us() - picture_at_ : 0;
     bool alive = has_picture_ && local_us() - picture_at_ < (frozen ? HOLD_US : SWAP_US);
+    if (has_picture_ && client_.link() != Link::Connected && !client_.said_bye())
+        alive = true; // the connection dropped: the picture waits for it as long as it is kept, and a line says so
     if (alive)
         card_placed_ = false;
     else if (state.shouldRender)
         show_lobby(display);
+
+    // The dark closes over what is going away, and opens on what came. Only a moment, and never before there is something
+    // to show: the PS5 and the game do not wait for it.
+    bool gone = client_.link() != Link::Connected && (client_.said_bye() || local_us() - lost_at_ > DROPPED_US);
+    bool leaving = has_picture_ && (!alive || gone || (client_.link() == Link::Connected && client_.session_id() != shown_session_));
+    float dark = curtain_.step(local_us(), !has_picture_ ? Curtain::Place::Lobby : shown_.layout == AVR_STEREO ? Curtain::Place::Game :
+                               Curtain::Place::Screen, leaving);
 
     draw_numbers();
     if (alive && !settings_.guide_seen && !panel_open_) {
@@ -2067,6 +2327,10 @@ void App::frame()
     XrCompositionLayerCylinderKHR round{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
     XrCompositionLayerQuad panel{XR_TYPE_COMPOSITION_LAYER_QUAD}, beam{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerQuad hint{XR_TYPE_COMPOSITION_LAYER_QUAD}, numbers{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerQuad ambient{XR_TYPE_COMPOSITION_LAYER_QUAD}, pool{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerCylinderKHR round_ambient{XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR};
+    XrCompositionLayerQuad veil{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    XrCompositionLayerColorScaleBiasKHR mood{XR_TYPE_COMPOSITION_LAYER_COLOR_SCALE_BIAS_KHR};
     XrCompositionLayerEquirect2KHR sky{XR_TYPE_COMPOSITION_LAYER_EQUIRECT2_KHR};
     XrCompositionLayerQuad card{XR_TYPE_COMPOSITION_LAYER_QUAD};
     XrCompositionLayerQuad wire{XR_TYPE_COMPOSITION_LAYER_QUAD};
@@ -2081,6 +2345,14 @@ void App::frame()
         sky.centralHorizontalAngle = 6.2831853f;
         sky.upperVerticalAngle = 1.5707963f;
         sky.lowerVerticalAngle = -1.5707963f;
+        if (tints_) { // cold and dim while alone, and it warms up when the PS5 answers
+            float wanted = has_picture_ || client_.link() == Link::Connected ? 1.0f : client_.link() == Link::Refused ? 0.5f : 0.0f;
+            warmth_ += (wanted - warmth_) * 0.012f;
+            float risen = std::min(static_cast<float>(local_us() - sky_at_) / 1.2e6f, 1.0f); // new ones come out of the dark
+            mood.colorScale = {std::lerp(0.42f, 1.0f, warmth_) * risen, std::lerp(0.60f, 1.0f, warmth_) * risen,
+                               std::lerp(0.78f, 1.0f, warmth_) * risen, 1};
+            sky.next = &mood;
+        }
         layers.push_back(as_layer(sky));
     }
     if (state.shouldRender && has_picture_ && shown_.layout == AVR_STEREO) {
@@ -2158,6 +2430,24 @@ void App::frame()
                                                       XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
         border.subImage = round_border.subImage = {frame_.chain, {{0, 0}, {FRAME_WIDTH, FRAME_HEIGHT}}, 0};
         bool framed = settings_.frame && frame_.chain;
+        paint_light();
+        bool lit = settings_.ambient && light_on_ && settings_.around != static_cast<int>(Around::Black);
+        float light_wide = settings_.width * (1 + 2 * AMBIENT_PAST), light_tall = settings_.width * (1 / shape + 2 * AMBIENT_PAST);
+        if (lit) { // on the floor, from under the screen towards the person
+            float deep = settings_.width * 0.8f;
+            pool.space = room_;
+            pool.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+            pool.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            pool.subImage = {pool_.chain, {{0, 0}, {POOL_SIZE, POOL_SIZE}}, 0};
+            pool.pose = {tilted(cinema_.orientation, -1.5707963f), at.position + back * (deep / 2)};
+            pool.pose.position.y = 0.002f;
+            pool.size = {settings_.width * 1.5f, deep};
+            layers.push_back(as_layer(pool));
+        }
+        ambient.space = round_ambient.space = room_;
+        ambient.eyeVisibility = round_ambient.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        ambient.layerFlags = round_ambient.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        ambient.subImage = round_ambient.subImage = {ambient_.chain, {{0, 0}, {AMBIENT_WIDTH, AMBIENT_HEIGHT}}, 0};
         if (curves_ && settings_.curve > 0.02f) {
             // Full curve = every point of the screen at the same distance.
             float radius = std::max(settings_.distance / settings_.curve, settings_.width / 5);
@@ -2173,6 +2463,12 @@ void App::frame()
             round_border.radius = radius;
             round_border.centralAngle = std::min(frame_wide / radius, 6.28f);
             round_border.aspectRatio = frame_wide / frame_tall;
+            round_ambient.pose = round.pose;
+            round_ambient.radius = radius;
+            round_ambient.centralAngle = std::min(light_wide / radius, 6.28f);
+            round_ambient.aspectRatio = light_wide / light_tall;
+            if (lit)
+                layers.push_back(as_layer(round_ambient));
             if (framed) // behind the screen: the first one drawn is the farthest
                 layers.push_back(as_layer(round_border));
             layers.push_back(as_layer(round));
@@ -2182,14 +2478,28 @@ void App::frame()
             cinema.subImage = image;
             cinema.pose = at;
             cinema.size = {settings_.width, settings_.width / shape};
-            border.pose = at;
+            border.pose = ambient.pose = at;
             border.size = {frame_wide, frame_tall};
+            ambient.size = {light_wide, light_tall};
+            if (lit)
+                layers.push_back(as_layer(ambient));
             if (framed)
                 layers.push_back(as_layer(border));
             layers.push_back(as_layer(cinema));
         }
         if (!hint_at_)
             hint_at_ = local_us();
+    }
+    if (state.shouldRender && dark > 0.004f && veil_.chain) {
+        paint_veil(dark);
+        veil.space = view_;
+        veil.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+        veil.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+        veil.subImage = {veil_.chain, {{0, 0}, {VEIL_SIZE, VEIL_SIZE}}, 0};
+        veil.pose = IDENTITY;
+        veil.pose.position.z = -0.8f;
+        veil.size = {4, 4};
+        layers.push_back(as_layer(veil));
     }
     if (state.shouldRender && !alive && !panel_open_ && !card_text_.empty()) {
         constexpr float METERS = 1.28f / CARD_WIDTH;
@@ -2242,14 +2552,40 @@ void App::frame()
     }
     bool loading = dust.on ? waiting_.notice() : (plain > PLAIN_US && black_) || (frozen > FROZEN_US && alive);
     if (loading != loading_) {
+        if (!loading && alive && now - loading_at_ > WAITED_US) { // the hands know that the wait is over
+            feel(3, 0.18f, 50);
+            feel(3, 0.30f, 70, 110);
+        }
         loading_ = loading;
         loading_at_ = now;
+    }
+    uint64_t dropped = has_picture_ && client_.link() != Link::Connected && !client_.said_bye() ? now - lost_at_ : 0;
+    Word word = battery_at_ && now - battery_at_ < BATTERY_US ? Word::Battery
+                : dropped > DROPPED_US && alive               ? Word::Dropped
+                : loading && alive                            ? Word::Loading
+                : hint_at_ > 1 && now - hint_at_ < HINT_US && alive ? Word::Hint : Word::None;
+    if (word != word_) {
+        word_ = word;
+        word_at_ = now;
         hint_placed_ = false;
     }
-    uint64_t hint_at = loading ? loading_at_ : hint_at_;
-    if (state.shouldRender && hint_at > 1 && (loading || now - hint_at < HINT_US) && !panel_open_ && alive) {
-        show_hint(!loading ? "hint" : frozen > FROZEN_LONG_US ? "frozen" : plain > PLAIN_LONG_US ? "loading_long" :
-                  dust.on ? "loading_short" : "loading");
+    if (state.shouldRender && word != Word::None && !panel_open_) {
+        uint64_t waited = now - (dust.on && waiting_.began() ? waiting_.began() : loading_at_);
+        if (word == Word::Battery) {
+            show_hint(battery_words_, false);
+        } else if (word == Word::Dropped) {
+            show_hint(text("reconnecting"), false);
+        } else if (word == Word::Hint) {
+            show_hint(text("hint"), true);
+        } else if (frozen > FROZEN_LONG_US || plain > PLAIN_LONG_US) {
+            show_hint(text(frozen > FROZEN_LONG_US ? "frozen" : "loading_long"), true);
+        } else if (waited > LONG_US) {
+            char passed[16];
+            snprintf(passed, sizeof(passed), "%d:%02d", static_cast<int>(waited / 60000000), static_cast<int>(waited / 1000000 % 60));
+            show_hint(say("loading_count", passed), false);
+        } else {
+            show_hint(text(dust.on ? "loading_short" : "loading"), !dust.on);
+        }
         if (!hint_placed_)
             hint_pose_ = front(display, 1.4f);
         if (!hint_placed_ && dust.on && dust_placed_) { // under the dust, wherever the head is by now
@@ -2267,7 +2603,8 @@ void App::frame()
         hint.pose.position.y -= dust.on ? 0.52f : 0.42f;
         hint.pose.orientation = tilted(head.orientation, -0.28f);
         // Grows in and shrinks out.
-        float age = static_cast<float>(now - hint_at) / 1e6f, left = loading ? 1.0f : static_cast<float>(HINT_US) / 1e6f - age;
+        uint64_t until = word == Word::Hint ? hint_at_ + HINT_US : word == Word::Battery ? battery_at_ + BATTERY_US : now + 1000000;
+        float age = static_cast<float>(now - word_at_) / 1e6f, left = static_cast<float>(until - now) / 1e6f;
         float size = std::clamp(std::min(age, left) / 0.18f, 0.01f, 1.0f);
         hint.size = {HINT_WIDTH * PANEL_POINT * size, HINT_HEIGHT * PANEL_POINT * size};
         layers.push_back(as_layer(hint));

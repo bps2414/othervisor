@@ -21,7 +21,8 @@ files, the fake headset library, configuration, the mix of the game's sound, mem
 setup, bitrate control, packets on both sides, network drops and socket renewal, service settings and DNS/HTTP
 parsers, the network and the fake devices talking to each other, picture
 pacing, TV picture, lens correction, the layers a game puts over its picture, the numbers over the game, what shows
-and sounds while a game loads, and the headset panel.
+and sounds while a game loads, the shortcuts of the headset, and the small things around the game: the dark between two pictures, the
+notice of the battery, the sounds of the app, the light around the PS5 screen, and that its settings are kept.
 
 Each test runs in a folder of its own, and those of the network in a network of their own. Those that measure time get the
 processors they need, and the others wait. What waits for a clock only to see it pass uses a made-up clock.

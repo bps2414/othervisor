@@ -123,6 +123,8 @@ bool Console::refresh()
     }
     if (values["test"] == "1")
         test_requested_ = true;
+    if (values["guide"] == "1")
+        visit_requested_ = true;
     std::lock_guard lock(mutex_);
     summary_ = std::move(values);
     return true;

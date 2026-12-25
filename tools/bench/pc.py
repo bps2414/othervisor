@@ -26,6 +26,7 @@ PROFILES = {
     "quest3": ("Quest 3", "72,80,90,120", (1.376, 0.839, 0.966, 1.111)),
     "quest3s": ("Quest 3S", "72,80,90,120", (0.93, 1.0, 1.11, 1.19)),
     "questpro": ("Quest Pro", "72,90", (1.2, 0.9, 1.0, 1.1)),
+    "panel": ("Panel up close", "72,80,90,120", (0.5, 0.5, 0.22, 0.42)),  # no headset: what is ahead at about its real size, to read
 }
 # Each way: what the wire itself does. pulled = nothing goes through from second 10 to 18, again and again.
 NETWORKS = {
@@ -85,6 +86,7 @@ def through_wsl(args):
             line += [f"--{name.replace('_', '-')}", linux_path(value)]
     line += ["--hidden"] if args.hidden else []
     line += ["--loading"] if args.loading else []
+    line += ["--flat"] if args.flat else []
     line += ["--json"] if args.json else []
     line += ["--script", *args.script] if args.script else []
     done = subprocess.run(line, cwd=ROOT, stdout=subprocess.PIPE if args.json else None)
@@ -149,8 +151,9 @@ class Properties:
         self.write()
 
 
-def player(properties, folder, photos):
-    """The actions of tools/quest/hands.py, and some of the computer: sleep wake recenter both:1 set:name=value."""
+def player(properties, folder, photos, ps5):
+    """The actions of tools/quest/hands.py, and some of the computer: sleep wake recenter both:1 set:name=value, and
+    ps5:eyes ps5:flat (another picture takes over) ps5:bye ps5:lost (it goes quiet) ps5:back."""
     import hands
 
     class Hands(hands.Hands):
@@ -170,6 +173,8 @@ def player(properties, folder, photos):
                 properties.set("desktop.recenter", "")
             elif name == "both":
                 properties.set("desktop.both", rest or "1")
+            elif name == "ps5":
+                ps5(rest)
             elif name == "set":
                 properties.set(*rest.split("=", 1))
             else:
@@ -242,9 +247,10 @@ def inside(args, folder):
     if args.hidden:
         env["OTHERVISOR_VIDEO"] = str(folder / "seen.mp4")
     logs, running, photos, over = [], [], [], threading.Event()
+    left = False  # the fake PS5 said goodbye because it was told to
 
     def start(title, command, **options):
-        log = open(folder / f"{title}.log", "w", encoding="utf-8")
+        log = open(folder / f"{title}.log", "a", encoding="utf-8")
         logs.append(log)
         running.append(subprocess.Popen(list(map(str, command)), stdout=log, stderr=subprocess.STDOUT, cwd=ROOT, **options))
         return running[-1]
@@ -264,8 +270,27 @@ def inside(args, folder):
                               *(["--once"] if args.hidden else [])])
     else:
         video = args.video or test_video(work)
-        ps5 = start("ps5", [sys.executable, "tools/simulators/fake_ps5.py", video,
-                            *(["--loading", black_video(folder, video)] if args.loading else [])])
+
+        def fake(picture):
+            return start("ps5", [sys.executable, "tools/simulators/fake_ps5.py", video, "--picture", picture,
+                                 *(["--loading", black_video(folder, video)] if args.loading and picture == "eyes" else [])])
+        ps5 = fake("flat" if args.flat else "eyes")
+
+    def act(what):
+        nonlocal ps5, left
+        if args.calls:
+            raise Problem("ps5: only without --calls")
+        if what in ("lost", "back"):
+            ps5.send_signal(signal.SIGSTOP if what == "lost" else signal.SIGCONT)
+        elif what in ("bye", "eyes", "flat"):
+            ps5.send_signal(signal.SIGCONT)
+            ps5.send_signal(signal.SIGINT)
+            ps5.wait(5)
+            left = what == "bye"
+            if what != "bye":
+                ps5 = fake(what)
+        else:
+            raise Problem(f"ps5: {what} is none of eyes, flat, bye, lost, back")
     app = start("app", [work / "app"], env=env)
     began = time.monotonic()
     try:
@@ -275,7 +300,7 @@ def inside(args, folder):
         if args.script:
             wait_for(lambda: "video: decoder" in (folder / "app.log").read_text(errors="replace") or app.poll() is not None, 15)
             time.sleep(1)
-            hands = player(properties, folder, photos)
+            hands = player(properties, folder, photos, act)
             for word in args.script:
                 if app.poll() is not None:
                     break
@@ -284,7 +309,7 @@ def inside(args, folder):
             say("the window is open; Esc closes it")
         while app.poll() is None and not (args.seconds and time.monotonic() - began > args.seconds) and \
                 not (args.script and args.hidden and not args.seconds):
-            if ps5.poll() is not None:
+            if not left and ps5.poll() is not None:
                 if args.calls and not ps5.returncode:
                     break  # the recording ended
                 failed = "the fake PS5 ended: " + (folder / "ps5.log").read_text(errors="replace")[-600:]

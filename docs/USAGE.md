@@ -34,16 +34,27 @@ In the panel you can make the left stick a D-pad and swap A with B, trigger with
 
 ## The panel
 
-- **PS5**: controls of the console and, with a game in VR, a switch between the game and the PS5 screen.
-- **Screen**: size, distance, curve, scenery and frame of the virtual screen. It also applies to games that
-  draw outside VR.
-- **Picture**: quality level, display rate, sharpness, headset performance, what the TV shows during VR, and what
-  you see while a game loads: a dust of light (with a soft sound only the first time a game goes into VR), without sound, or all black.
+The first time a game shows up, the app shows the controllers and lets you try the shortcut once. Each option says what it does under
+its name, and a small sign tells the ones a VR game only takes when it is opened again. The time and the battery are always at the top.
+
+- **Home**: whether everything is fine, the PS5 buttons the headset does not have, the switch between the game and the PS5 screen,
+  **Recenter**, and **Mark**, for when something odd happens: the logs of the PS5 and of the headset keep the last 30 seconds of
+  numbers, and the PS5 keeps a photo of the game.
+- **Big screen**: size, distance, curve, scenery and edge of the virtual screen, and the light of the picture on what is around it. It
+  also applies to games that draw outside VR.
+- **Picture**: quality level, display rate, battery and heat, smooth motion and sharpness.
+- **Comfort**: standing or sitting, your height in the game and the tilt of the hands, at once and in every game; what you see while a
+  game loads (dark, a dust of light, or light and a soft sound the first time a game goes into VR); and the vibration and sounds of
+  the app itself.
+- **Controllers**: what each button is on the PS5, lit as you press it, the swaps, the left stick as a D-pad, and the guide again.
+- **TV and sound**: what the TV shows during VR, where the sound of the game plays, and **Visitor mode**: the TV with only the game, the
+  sound on both, and the guide to the controllers for the next person who puts the headset on.
 - **Connection**: network state and **Test and set up**, which checks the Wi-Fi, the console and the network
-  and picks a quality level. The version and its updates are here too: see [INSTALL.md](INSTALL.md#update).
-- **Numbers**: how the game is going, over it, in the corner you choose or low in the middle. **Simple** shows pictures per second, delay and
-  battery; **Everything** adds the display, the network and the heat. **Mark** is for when something odd happens: the logs of
-  the PS5 and of the headset keep the last 30 seconds of numbers, and the PS5 keeps a photo of the game.
+  and picks a quality level; the meter over the game, basic or full; the version and its updates: see [INSTALL.md](INSTALL.md#update).
+
+The app also tells by itself, in one line under the picture, that a game is still loading and for how long, that the connection dropped
+and is coming back, and that the battery of the headset is at 15% and at 5%. While a game loads in the dark, or the panel is open, a small
+sign shows on the TV.
 
 ## The web page
 

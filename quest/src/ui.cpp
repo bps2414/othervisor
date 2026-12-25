@@ -115,11 +115,23 @@ float stroke(float distance)
 float shape(Icon icon, float x, float y)
 {
     switch (icon) {
-    case Icon::Pad: {
-        float body = stroke(round_box(x, y, 0.86f, 0.5f, 0.42f));
-        float across = std::min(segment(x, y, -0.56f, 0, -0.2f, 0), segment(x, y, -0.38f, -0.18f, -0.38f, 0.18f)) - LINE;
-        float dots = std::min(std::hypot(x - 0.28f, y - 0.12f), std::hypot(x - 0.52f, y + 0.12f)) - 0.1f;
-        return std::min({body, across, dots});
+    case Icon::Home: {
+        float roof = std::min(segment(x, y, -0.8f, -0.04f, 0, -0.74f), segment(x, y, 0, -0.74f, 0.8f, -0.04f));
+        float walls = std::min({segment(x, y, -0.56f, -0.2f, -0.56f, 0.7f), segment(x, y, 0.56f, -0.2f, 0.56f, 0.7f),
+                                segment(x, y, -0.56f, 0.7f, 0.56f, 0.7f)});
+        return std::min({roof, walls, segment(x, y, 0, 0.3f, 0, 0.66f)}) - LINE;
+    }
+    case Icon::Person: { // sitting on nothing in particular: a head and shoulders
+        float head = stroke(std::hypot(x, y + 0.38f) - 0.32f);
+        float shoulders = std::max(stroke(round_box(x, y - 0.78f, 0.62f, 0.6f, 0.5f)), y - 0.76f);
+        return std::min({head, shoulders, segment(x, y, -0.62f, 0.74f, 0.62f, 0.74f) - LINE});
+    }
+    case Icon::Sound: { // a screen for the room, and what comes out of it
+        float body = std::min({segment(x, y, -0.8f, -0.24f, -0.8f, 0.24f), segment(x, y, -0.8f, -0.24f, -0.48f, -0.24f),
+                               segment(x, y, -0.8f, 0.24f, -0.48f, 0.24f), segment(x, y, -0.48f, -0.24f, -0.08f, -0.58f),
+                               segment(x, y, -0.48f, 0.24f, -0.08f, 0.58f), segment(x, y, -0.08f, -0.58f, -0.08f, 0.58f)}) - LINE;
+        float r = std::hypot(x + 0.1f, y), wedge = std::fabs(y) * 0.72f - (x + 0.1f) * 0.7f;
+        return std::min(body, std::max(std::min(stroke(r - 0.5f), stroke(r - 0.86f)), wedge));
     }
     case Icon::Screen:
         return std::min(stroke(round_box(x, y + 0.12f, 0.84f, 0.54f, 0.14f)), segment(x, y, -0.36f, 0.72f, 0.36f, 0.72f) - LINE);
@@ -158,11 +170,6 @@ float shape(Icon icon, float x, float y)
     case Icon::Hand: { // a controller: the ring and the handle
         float ring = stroke(std::hypot(x, y + 0.32f) - 0.52f), handle = stroke(round_box(x, y - 0.56f, 0.2f, 0.36f, 0.18f));
         return std::min({ring, handle, std::hypot(x, y + 0.32f) - 0.16f});
-    }
-    case Icon::Chart: {
-        float line = std::min({segment(x, y, -0.5f, 0.24f, -0.16f, -0.14f), segment(x, y, -0.16f, -0.14f, 0.12f, 0.12f),
-                               segment(x, y, 0.12f, 0.12f, 0.52f, -0.3f)}) - LINE;
-        return std::min(stroke(round_box(x, y, 0.84f, 0.66f, 0.18f)), line);
     }
     case Icon::Count:
         break;

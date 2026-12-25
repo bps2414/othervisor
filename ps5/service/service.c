@@ -540,8 +540,9 @@ static void add_lines(text *out, const char *path)
  * The headset does the measuring. The page leaves a request here, the app picks it up in its next
  * summary and hands back the result as text. */
 #define TEST_WAIT 20 /* seconds a request stays valid */
+#define GUIDE_WAIT (12 * 3600) /* and the drawing of the controllers, for whoever puts the headset on next */
 #define LIBRARIES "/data/shadowmount/fakelib/"
-static time_t g_test_asked, g_test_done;
+static time_t g_test_asked, g_test_done, g_guide_asked;
 static char g_test_result[1024];
 
 static int libraries_ready(void)
@@ -577,8 +578,9 @@ int service_leaving(void)
     return __atomic_load_n(&g_quit, __ATOMIC_ACQUIRE);
 }
 
-/* What the headset app needs, as "key=value" lines. Only the app itself (?app=1) takes the request. */
-static void send_summary(int fd, const char *path)
+/* What the headset app needs, as "key=value" lines. Only the app itself (?app=1, and
+ * the header, which no page of another site can send) takes the request. */
+static void send_summary(int fd, const char *path, int ours)
 {
     static char data[4096];
     char state[4096], title[16] = "", name[160] = "", value[8];
@@ -595,11 +597,12 @@ static void send_summary(int fd, const char *path)
     if (valid_title(title))
         game_name(title, name, sizeof(name));
     int asked = g_test_asked && time(0) - g_test_asked < TEST_WAIT;
-    add(&out, "title=%s\ngame=%s\nvr=%d\nlibraries=%d\ntest=%d\n", title, name, screen_vr(),
-        libraries_ready(), asked);
+    int guide = g_guide_asked && time(0) - g_guide_asked < GUIDE_WAIT;
+    add(&out, "title=%s\ngame=%s\nvr=%d\nlibraries=%d\ntest=%d\nguide=%d\n", title, name, screen_vr(),
+        libraries_ready(), asked, guide);
     out.used += update_lines(out.data + out.used, out.size - out.used);
-    if (asked && query(path, "app", value, sizeof(value)))
-        g_test_asked = 0;
+    if (ours && query(path, "app", value, sizeof(value)))
+        g_test_asked = g_guide_asked = 0;
     reply_text(fd, 200, data);
 }
 
@@ -887,6 +890,13 @@ static void change(int fd, const char *path, const char *body, size_t size)
     } else if (!strcmp(path, "/api/test")) {
         g_test_asked = time(0);
         result = 0;
+    } else if (!strcmp(path, "/api/visit") || !strncmp(path, "/api/visit?", 11)) {
+        /* For who is not used to it: the TV with nothing over the game, sound for everyone, and the headset shows the
+         * controllers. The app asks with ?app=1 and shows them by itself. */
+        settings_first_time(); /* or a file with only these three would pass for one already set up */
+        result = settings_merge("tv=1\ntv_info=0\naudio=both\n");
+        if (!result && !query(path, "app", value, sizeof(value)))
+            g_guide_asked = time(0);
     } else if (!strcmp(path, "/api/result")) {
         snprintf(g_test_result, sizeof(g_test_result), "%s", body);
         g_test_done = time(0);
@@ -1194,7 +1204,7 @@ static void serve(int fd)
     } else if (!strcmp(path, "/api/state")) {
         send_state(fd);
     } else if (!strcmp(path, "/api/summary") || !strncmp(path, "/api/summary?", 13)) {
-        send_summary(fd, path);
+        send_summary(fd, path, find_header(data, "X-Othervisor") || find_header(data, "X-AnyVR"));
     } else if (!strncmp(path, "/api/profile?", 13)) {
         static char profile[16384];
         char title[16], file[160];

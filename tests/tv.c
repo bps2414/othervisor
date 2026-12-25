@@ -313,7 +313,39 @@ static void greeting(void)
     tv_release();
 }
 
-/* tv FOLDER: each picture of the greeting, to look at (pixels 0xAARRGGBB, multiplied by their opacity). */
+/* What says that the console did not stop: there while the headset asks, in every mode, and never over the facts. */
+static void notices(void)
+{
+    stream_image image = picture((uint8_t *)0x100000);
+    uint64_t now = 200000000;
+    g_config.tv = 1, g_greeting_us = GREETING_MS * 1000;
+    for (int mode = AVR_TV_CLEAN; mode <= AVR_TV_DOCK; mode++)
+        for (int what = AVR_NOW_LOADING; what <= (AVR_NOW_LOADING | AVR_NOW_PANEL); what++) {
+            g_device.tv = (uint8_t)mode, g_device.now = (uint16_t)what;
+            tv_update(now += 1000, 60, 30000); /* at once, not after a second */
+            CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 1);
+            const tv_panel *p = &g_given->panel[mode == AVR_TV_DOCK];
+            CHECK(p->x == NOTICE_PLACE && p->y == NOTICE_PLACE && p->width == NOTICE_WIDTH, "mode %d", mode);
+            CHECK(!g_given->panel[mode != AVR_TV_DOCK].width == (mode == AVR_TV_CLEAN), "mode %d: the other panel", mode);
+            const uint32_t *pixels = (const uint32_t *)p->pixels, *sheet = ((tv_shared *)g_memory.address)->sheet[g_sheet];
+            CHECK(pixels >= sheet && pixels + p->width * p->height <= sheet + SHEET_PIXELS);
+            for (uint32_t n = 0; n < p->width * p->height; n++)
+                for (uint32_t shift = 0; shift < 24; shift += 8)
+                    CHECK((pixels[n] >> shift & 255) <= (pixels[n] >> 24) + 1);
+            uint32_t sheet_before = g_sheet;
+            tv_update(now += NOTICE_STEP_US, 60, 30000);
+            CHECK((g_sheet != sheet_before) == (what == AVR_NOW_LOADING), "only the dots move: %d", what);
+        }
+    g_device.tv = AVR_TV_CLEAN, g_device.now = 0;
+    tv_update(now += 1000, 60, 30000);
+    CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 1 && !g_given->panel[0].width && !g_given->panel[1].width);
+    uint32_t few[16];
+    tv_panel untouched = {0};
+    CHECK(!tv_notice(AVR_NOW_PANEL, 0, few, 16, &untouched) && !untouched.width);
+    tv_release();
+}
+
+/* tv FOLDER: each picture of the greeting, and one of each notice, to look at (pixels 0xAARRGGBB, multiplied by their opacity). */
 static int greeting_pictures(const char *folder)
 {
     static uint32_t pixels[SHEET_PIXELS];
@@ -322,6 +354,16 @@ static int greeting_pictures(const char *folder)
         tv_panel panel;
         tv_greeting(i * 1000 / 30, pixels, &panel);
         snprintf(path, sizeof(path), "%s/%03u-%ux%u.bin", folder, i, panel.width, panel.height);
+        FILE *f = fopen(path, "wb");
+        if (!f)
+            return 2;
+        fwrite(pixels, 4, panel.width * panel.height, f);
+        fclose(f);
+    }
+    for (int what = AVR_NOW_LOADING; what <= AVR_NOW_PANEL; what++) {
+        tv_panel panel;
+        tv_notice(what, 500, pixels, SHEET_PIXELS, &panel);
+        snprintf(path, sizeof(path), "%s/notice%d-%ux%u.bin", folder, what, panel.width, panel.height);
         FILE *f = fopen(path, "wb");
         if (!f)
             return 2;
@@ -465,6 +507,7 @@ int main(int count, char **args)
     run_case("images for a game that gave none", ours);
     run_case("panels", panels);
     run_case("greeting", greeting);
+    run_case("notices", notices);
     run_case("lens tables by the GPU", lens);
     return finish("tv");
 }
