@@ -5,6 +5,37 @@
 O que mudou para quem joga, da mais nova para a mais antiga. Começa na 0.3.2; as versões anteriores estão descritas nas
 [releases](https://github.com/bps2414/othervisor/releases) (em inglês).
 
+## 0.4.0 (25/12/2026)
+
+Atualize primeiro o PS5, depois o app do headset.
+
+### Novo
+
+- **Um painel novo**, com sete abas que têm o nome do que você procura: Início, Telão, Imagem, Conforto, Controles, TV e som, e Conexão.
+  Cada opção diz o que faz logo abaixo do nome, e quais esperam o jogo ser reaberto.
+- **Conforto**: em pé ou sentado, a sua altura no jogo e a inclinação das mãos, mudadas de dentro do headset e na hora.
+- **Modo visita**, no painel e na página do PS5, para passar o headset a alguém: a TV só com o jogo, o som nos dois, e o guia dos
+  controles para a próxima pessoa.
+- Na primeira vez, o app deixa você treinar uma vez o atalho do painel.
+- As cores da tela do PS5 iluminam o que está em volta dela. Dá para desligar.
+- Vibração leve e sons curtos no painel, no Marcar e no Recentralizar, quando o PS5 é encontrado e no fim de um carregamento longo. Dá
+  para desligar.
+- Avisos embaixo da imagem: a bateria em 15% e em 5%, a conexão que caiu e está voltando, e há quanto tempo o jogo carrega.
+- Um sinal pequeno na TV enquanto o jogo carrega no escuro ou o painel está aberto.
+- Quando um jogo abre com tudo do Othervisor carregado, a TV dá um oi rápido, e o PS5 mostra um aviso só, no lugar de um para cada
+  biblioteca.
+
+### Mudou
+
+- A tela do PS5, o jogo e o lugar de espera se alternam por um escurecer curto, no lugar de um corte.
+- O lugar de espera é mais frio enquanto o app procura o PS5, e esquenta quando ele é encontrado.
+
+### Corrigido
+
+- **Five Nights at Freddy's: Help Wanted** não fica mais preto depois de três imagens, e aparece na TV. Deve ajudar outros jogos que
+  marcam o ritmo do mesmo jeito.
+- O PS5 e o app lidam melhor com uma rede que cai, um cabo trocado, e pacotes ou pedidos estragados.
+
 ## 0.3.6 (24/12/2026)
 
 Só o PS5 mudou: o app do headset continua na 0.3.5.

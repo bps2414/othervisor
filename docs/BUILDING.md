@@ -83,7 +83,7 @@ publishing anything; `--help` has the steps.
 ## Package
 
 ```sh
-uv run --no-project python tools/package.py --version 0.3.6 --key PATH/update-main.pem
+uv run --no-project python tools/package.py --version 0.4.0 --key PATH/update-main.pem
 python3 tools/privacy_scan.py dist
 ```
 

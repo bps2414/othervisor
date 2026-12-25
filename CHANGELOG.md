@@ -5,6 +5,37 @@
 What changed for who plays, newest first. It starts at 0.3.2; earlier versions are described in their
 [releases](https://github.com/bps2414/othervisor/releases).
 
+## 0.4.0 (2026-12-25)
+
+Update the PS5 first, then the headset app.
+
+### Added
+
+- **A new panel**, with seven tabs named after what you are looking for: Home, Big screen, Picture, Comfort, Controllers, TV and sound,
+  and Connection. Each option says what it does right under its name, and which ones wait for the game to be opened again.
+- **Comfort**: standing or sitting, your height in the game and the tilt of the hands, changed from inside the headset and at once.
+- **Visitor mode**, in the panel and on the page of the PS5, to pass the headset to someone: the TV with only the game, the sound on both,
+  and the guide to the controllers for the next person.
+- The first time, the app lets you try the shortcut of the panel once.
+- The colors of the PS5 screen light up what is around it. It can be turned off.
+- Light vibration and short sounds in the panel, on Mark and Recenter, when the PS5 is found and at the end of a long load. They can
+  be turned off.
+- Notices under the picture: the battery at 15% and at 5%, the connection that dropped and is coming back, and for how long a game loads.
+- A small sign on the TV while a game loads in the dark or the panel is open.
+- When a game opens with everything of Othervisor loaded, the TV greets you for a moment, and the PS5 shows one notice in place of one
+  for each library.
+
+### Changed
+
+- The PS5 screen, the game and the waiting place take turns through a short fade, in place of a cut.
+- The place where you wait is colder while the app looks for the PS5, and warms up when it finds it.
+
+### Fixed
+
+- **Five Nights at Freddy's: Help Wanted** no longer stays black after three pictures, and shows on the TV. It should help other games
+  that pace themselves the same way.
+- The PS5 and the app deal better with a network that drops, a cable that is swapped, and damaged packets or requests.
+
 ## 0.3.6 (2026-12-24)
 
 Only the PS5 changed: the headset app stays at 0.3.5.
