@@ -97,6 +97,8 @@ void vr_link_load(void)
         if (load(system, needed[i], 0, 0) < 0 &&
             load("/system/common/lib", needed[i], 0, 0) < 0) {
             vr_log("streaming off: a system library is missing\n");
+            vr_text(system, sizeof(system), "Othervisor: %s?", needed[i]);
+            vr_notice(system);
             return;
         }
     g_api.title = vr_title();
@@ -106,6 +108,8 @@ void vr_link_load(void)
     if (load(system, "libOthervisorStream.sprx", sizeof(api), &api) < 0 &&
         load(STREAM_FOLDER, "libOthervisorStream.sprx", sizeof(api), &api) < 0)
         vr_log("streaming off: libOthervisorStream did not load\n");
+    /* One notice for all the libraries, in no language: the game asked for the headset and everything is there. */
+    vr_notice(__atomic_load_n(&g_api.stop, __ATOMIC_ACQUIRE) ? "Othervisor: OK" : "Othervisor: libOthervisorStream?");
 }
 
 void vr_link_stop(void)

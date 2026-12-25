@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  *
  * The TV picture: tables, shader (on the CPU) and panels.
+ *   tv FOLDER          writes each picture of the greeting there
  *   tv [photo.bin width height slices out.ppm info]   with a photo of the console, also writes the picture */
 #include <string.h>
 #include "../ps5/libraries/stream_tv.c"
@@ -286,6 +287,50 @@ static void panels(void)
         }
 }
 
+/* The greeting, whole: once, only while there are pictures, and then the panels. */
+static void greeting(void)
+{
+    stream_image image = picture((uint8_t *)0x100000);
+    uint64_t now = 80000000;
+    uint32_t shown = 0;
+    g_config.tv = 1, g_device.tv = AVR_TV_DOCK, g_greeting_us = 0;
+    for (int i = 0; i < 10; i++)
+        tv_update(now += 40000, 60, 30000);
+    CHECK(!g_greeting_us && !g_panels[g_sheet][0].width, "before any picture");
+    for (int i = 0; i < 100; i++) {
+        CHECK(tv_draw(&image, &image, 0, 0x10000, TV_WIDTH) == 1);
+        const tv_panel *p = &g_given->panel[0];
+        CHECK(p->x + p->width <= TV_WIDTH && p->y + p->height <= TV_HEIGHT);
+        shown += p->height == GREETING_HEIGHT;
+        const uint32_t *pixels = (const uint32_t *)p->pixels;
+        for (uint32_t n = 0; n < p->width * p->height; n++)
+            for (uint32_t shift = 0; shift < 24; shift += 8)
+                CHECK((pixels[n] >> shift & 255) <= (pixels[n] >> 24) + 1);
+        tv_update(now += 40000, 60, 30000);
+    }
+    CHECK(shown >= 80 && shown <= 90, "%u", shown);
+    CHECK(g_given->panel[0].height == SHEET_HEIGHT);
+    tv_release();
+}
+
+/* tv FOLDER: each picture of the greeting, to look at (pixels 0xAARRGGBB, multiplied by their opacity). */
+static int greeting_pictures(const char *folder)
+{
+    static uint32_t pixels[SHEET_PIXELS];
+    char path[256];
+    for (uint32_t i = 0; i * 1000 / 30 < GREETING_MS; i++) {
+        tv_panel panel;
+        tv_greeting(i * 1000 / 30, pixels, &panel);
+        snprintf(path, sizeof(path), "%s/%03u-%ux%u.bin", folder, i, panel.width, panel.height);
+        FILE *f = fopen(path, "wb");
+        if (!f)
+            return 2;
+        fwrite(pixels, 4, panel.width * panel.height, f);
+        fclose(f);
+    }
+    return 0;
+}
+
 /* ---- the tables the GPU makes (stream_lens.h) against the ones of the CPU ---- */
 
 static uint32_t g_out[2][2][4096 * IMAGE_STEP]; /* CPU or GPU, columns or lines */
@@ -409,6 +454,9 @@ int main(int count, char **args)
     stream_config_defaults(&g_config);
     g_config.tv_fps = 0; /* every picture */
     g_api = &g_table_;
+    if (count == 2)
+        return greeting_pictures(args[1]);
+    g_greeting_us = GREETING_MS * 1000; /* the other cases are after it */
     if (count == 7)
         return photo(args);
     run_case("straight picture, cut to 16:9", straight);
@@ -416,6 +464,7 @@ int main(int count, char **args)
     run_case("memory, options and a slow GPU", life);
     run_case("images for a game that gave none", ours);
     run_case("panels", panels);
+    run_case("greeting", greeting);
     run_case("lens tables by the GPU", lens);
     return finish("tv");
 }

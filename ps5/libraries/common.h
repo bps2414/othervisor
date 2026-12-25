@@ -25,6 +25,7 @@ void vr_zero(void *dst, size_t size);
 uint64_t vr_time_us(void);
 extern const char othervisor_build[]; /* written by the build: a hash of what went in */
 void vr_module_start(const char *module);
+void vr_notice(const char *text); /* on the screen of the PS5, for some seconds */
 void vr_log_start(const char *module); /* only the log file */
 const char *vr_title(void); /* title of the open game, after vr_module_start */
 size_t vr_text(char *buffer, size_t size, const char *fmt, ...); /* same % as vr_log */

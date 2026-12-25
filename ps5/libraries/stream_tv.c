@@ -237,6 +237,123 @@ static void halve(tv_panel *panel)
     *panel = (tv_panel){panel->x / 2, panel->y / 2, width, height, panel->pixels};
 }
 
+/* ---- greeting ---- */
+
+/* Once per game, over its first pictures on the TV: the sun rises into the visor, the name opens beside it and a
+ * check says that everything loaded. No words, so no language. */
+#define GREETING_MS 3400u
+#define GREETING_STEP_US 33000u
+#define GREETING_HEIGHT 176
+#define GREETING_EDGE 48
+#define GREETING_GAP 32
+#define CHECK_RADIUS 36
+#define GREETING_WIDTH (GREETING_EDGE * 2 + FONT_GREETING_MARK + GREETING_GAP * 2 + FONT_NAME_WIDTH + CHECK_RADIUS * 2)
+_Static_assert(GREETING_WIDTH * GREETING_HEIGHT <= SHEET_PIXELS, "greeting");
+static uint32_t g_greeting_us; /* how much of it was shown */
+
+static float root(float value)
+{
+    return _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(value)));
+}
+
+static float limit(float value, float low, float high)
+{
+    return value < low ? low : value > high ? high : value;
+}
+
+/* 0 to 1 while ms goes through "lasts" from "from", quick at first and gentle at the end. */
+static float ease(uint32_t ms, uint32_t from, uint32_t lasts)
+{
+    float left = 1 - limit(((float)ms - (float)from) / (float)lasts, 0, 1);
+    return 1 - left * left * left;
+}
+
+static void stamp(sheet *s, int x, int y, const uint8_t *data, int width, int height, uint32_t colour, float opacity)
+{
+    for (int i = 0; i < width * height; i++)
+        blend(s, x + i % width, y + i / width, colour, (uint32_t)((float)cover(data, (uint32_t)i) * opacity));
+}
+
+/* From one radius to another; inner < 0 = a full disc. */
+static void ring(sheet *s, float x, float y, float inner, float outer, uint32_t colour, float opacity)
+{
+    for (int row = (int)(y - outer) - 1; row <= (int)(y + outer) + 1; row++)
+        for (int column = (int)(x - outer) - 1; column <= (int)(x + outer) + 1; column++) {
+            float dx = (float)column + 0.5f - x, dy = (float)row + 0.5f - y, far = root(dx * dx + dy * dy);
+            float part = limit(outer - far + 0.5f, 0, 1) * (inner < 0 ? 1 : limit(far - inner + 0.5f, 0, 1));
+            blend(s, column, row, colour, (uint32_t)(part * opacity * 255));
+        }
+}
+
+/* The first "part" of a line, with round ends. */
+static void stroke(sheet *s, float x, float y, float across, float down, float part, float radius, uint32_t colour)
+{
+    if (part <= 0)
+        return;
+    across *= part, down *= part;
+    int left = (int)(x - radius) - 1, right = (int)(x + across + radius) + 1;
+    int top = (int)((down < 0 ? y + down : y) - radius) - 1, bottom = (int)((down < 0 ? y : y + down) + radius) + 1;
+    for (int row = top; row <= bottom; row++)
+        for (int column = left; column <= right; column++) {
+            float dx = (float)column + 0.5f - x, dy = (float)row + 0.5f - y;
+            float at = limit((dx * across + dy * down) / (across * across + down * down), 0, 1);
+            dx -= at * across, dy -= at * down;
+            blend(s, column, row, colour, (uint32_t)(limit(radius - root(dx * dx + dy * dy) + 0.5f, 0, 1) * 255));
+        }
+}
+
+void tv_greeting(uint32_t ms, uint32_t *pixels, tv_panel *panel)
+{
+    sheet s = {pixels, GREETING_WIDTH, GREETING_HEIGHT};
+    const float radius = GREETING_HEIGHT / 2.0f, middle = GREETING_WIDTH / 2.0f;
+    float open = ease(ms, 600, 650), rise = ease(ms, 150, 800), leave = ease(ms, GREETING_MS - 400, 400);
+    float shown = ease(ms, 0, 300) * (1 - leave), half = (middle - radius) * open; /* of the straight part */
+    int mark = (int)(middle - FONT_GREETING_MARK / 2.0f - half + (GREETING_EDGE + FONT_GREETING_MARK / 2.0f - radius) * open);
+    int top = (GREETING_HEIGHT - FONT_GREETING_MARK) / 2 - 4;
+    float sun_x = (float)mark + FONT_GREETING_MARK / 2.0f, sun_y = (float)top + FONT_GREETING_MARK * 48.5f / 64 + 44 * (1 - rise);
+    float glow = rise * (0.75f - 0.4f * open), reach = 150;
+
+    *panel = (tv_panel){(TV_WIDTH - GREETING_WIDTH) / 2, TV_HEIGHT - GREETING_HEIGHT - 80,
+                        GREETING_WIDTH, GREETING_HEIGHT, (uint64_t)pixels};
+    memset(pixels, 0, GREETING_WIDTH * GREETING_HEIGHT * 4);
+    for (int y = 0; y < s.height; y++)
+        for (int x = 0; x < s.width; x++) {
+            float dx = (float)x + 0.5f - middle, dy = (float)y + 0.5f - radius;
+            dx = dx < -half ? dx + half : dx > half ? dx - half : 0;
+            float part = dx * dx + dy * dy < (radius - 1) * (radius - 1) ? 1 : limit(radius - root(dx * dx + dy * dy) + 0.5f, 0, 1);
+            if (part <= 0)
+                continue;
+            blend(&s, x, y, INK, (uint32_t)(part * 225));
+            dx = (float)x + 0.5f - sun_x, dy = (float)y + 0.5f - sun_y;
+            float near = 1 - (dx * dx + dy * dy) / (reach * reach);
+            if (near > 0)
+                blend(&s, x, y, CORAL, (uint32_t)(near * near * near * glow * part * 130));
+        }
+    stamp(&s, mark, top, font_greeting_visor, FONT_GREETING_MARK, FONT_GREETING_MARK, WHITE, 1);
+    stamp(&s, mark, top + (int)(44 * (1 - rise)), font_greeting_sun, FONT_GREETING_MARK, FONT_GREETING_MARK, CORAL, rise);
+
+    float name = ease(ms, 850, 500);
+    stamp(&s, mark + FONT_GREETING_MARK + GREETING_GAP - (int)(20 * (1 - name)),
+          (GREETING_HEIGHT - FONT_NAME_HEIGHT) / 2, font_name, FONT_NAME_WIDTH, FONT_NAME_HEIGHT, WHITE, name);
+
+    float x = GREETING_WIDTH - GREETING_EDGE - CHECK_RADIUS, y = radius, grow = ease(ms, 1300, 350);
+    float wave = ease(ms, 1450, 700), tick = ease(ms, 1500, 400) * 3; /* one part down, two up */
+    if (grow > 0)
+        ring(&s, x, y, -1, CHECK_RADIUS * grow, GOOD, grow);
+    if (wave > 0 && wave < 1)
+        ring(&s, x, y, CHECK_RADIUS + 18 * wave - 1, CHECK_RADIUS + 18 * wave + 2, GOOD, 0.7f * (1 - wave));
+    stroke(&s, x - 15, y + 1, 10, 11, limit(tick, 0, 1), 4, INK);
+    stroke(&s, x - 5, y + 12, 21, -23, limit((tick - 1) / 2, 0, 1), 4, INK);
+
+    uint32_t opacity = (uint32_t)(shown * 255);
+    for (uint32_t i = 0; opacity < 255 && i < GREETING_WIDTH * GREETING_HEIGHT; i++) {
+        uint32_t out = 0;
+        for (uint32_t shift = 0; pixels[i] && shift < 32; shift += 8)
+            out |= (pixels[i] >> shift & 255) * opacity / 255 << shift;
+        pixels[i] = out;
+    }
+}
+
 /* ---- video thread ---- */
 
 /* 0 = the blocks as the game drew them; otherwise 1 + what goes over the picture. */
@@ -256,12 +373,14 @@ static int done(uint32_t sequence)
 void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
 {
     static uint64_t last, refused;
-    static int shown;
+    static int shown, greeted; /* greeted = its last picture already gave way to the panels */
+    static uint32_t pictures;
+    int greeting = g_greeting_us < GREETING_MS * 1000;
     avr_device headset;
     tv_facts facts = {.fps = fps, .kbits = kbits};
     facts.connected = net_headset(&headset, &facts.delay_us);
     int mode = g_lost ? 0 : mode_of(&headset);
-    if (mode == shown && now - last < REFRESH_US)
+    if (mode == shown && now - last < (greeted ? REFRESH_US : GREETING_STEP_US))
         return;
     if (!mode) {
         __atomic_store_n(&g_on, 0, __ATOMIC_RELEASE);
@@ -297,7 +416,15 @@ void tv_update(uint64_t now, uint32_t fps, uint32_t kbits)
     facts.hot = headset.thermal >= 2 && headset.thermal < 8;
     facts.losing = net_losing();
     memset(g_panels[next], 0, sizeof(g_panels[next]));
-    if (mode > 1)
+    /* It only goes on while the TV gets pictures: a game that stops to load does not hide the end of it. */
+    uint32_t sequence = __atomic_load_n(&g_sequence, __ATOMIC_ACQUIRE);
+    if (greeting && sequence != pictures)
+        g_greeting_us += now - last < 100000 ? (uint32_t)(now - last) : 100000;
+    pictures = sequence;
+    greeted = !greeting;
+    if (greeting && g_greeting_us)
+        tv_greeting(g_greeting_us / 1000, shared->sheet[next], &g_panels[next][0]);
+    else if (!greeting && mode > 1)
         tv_panels(mode - 1, &facts, shared->sheet[next], SHEET_PIXELS, g_panels[next]);
     for (int i = 0; i < TV_PANELS && __atomic_load_n(&g_across, __ATOMIC_RELAXED) == TV_SMALL; i++)
         halve(&g_panels[next][i]);

@@ -37,6 +37,10 @@ empty, so one with nothing lately is only looked at every sixth picture. Panels 
 The picture of the TV mixes them too, two thirds of their size around the middle: it shows less above and below than the headset,
 and the captions are there. The CPU conversion, and the TV with `tv=0`, show only the first layer.
 
+The first pictures of a game on the TV carry a greeting of three seconds (`tv_greeting` in `stream_tv.c`): the sun rises into the
+visor, the name opens and a check says that everything loaded. Before that there is one notice of the system, `Othervisor: OK`, or the
+name of the library that is missing and a `?`; each library still writes that it loaded in its log.
+
 **Pauses.** Games stop drawing for some seconds to load. The headset stays in the session for up to 20 seconds, with the last
 picture, unless the game turned VR off or the person asks for the PS5 screen.
 

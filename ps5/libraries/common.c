@@ -183,7 +183,7 @@ static void read_title_id(char out[16])
     }
 }
 
-static void notify(const char *text)
+void vr_notice(const char *text)
 {
     static struct {
         char header[45];
@@ -215,10 +215,9 @@ void vr_log_start(const char *module)
 
 void vr_module_start(const char *module)
 {
-    char *title = g_title, text[128];
+    char *title = g_title;
     vr_log_start(module);
     read_title_id(title);
     vr_log("=== loaded: title=%s pid=%d build=%s\n", title, getpid(), othervisor_build);
-    vr_text(text, sizeof(text), "Othervisor: %s loaded in %s", module, title);
-    notify(text);
+    vr_log("Othervisor: %s loaded in %s\n", module, title); /* the installer knows our files by this text */
 }
