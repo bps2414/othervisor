@@ -54,6 +54,25 @@ static uint64_t g_flips, g_flips_told, g_flip_time;
 static int64_t g_flip_arg;
 static int32_t g_flip_buffer = -1;
 
+/* A game that asks for the vblank status pairs each vblank with the flip it showed, and frees an image only when
+ * another one takes its place (the pacing thread of Unreal Engine does). For it a flip ends at a vblank, one for each
+ * and in order, as on a real output. The others see each flip done as soon as it is asked for. */
+#define MAX_PENDING 16u
+static int g_paced;
+static uint64_t g_vblanks, g_vblank_time;
+static uint64_t g_flip_asked; /* when the flip on the screen was asked for: always before its vblank */
+static struct {
+    int64_t arg;
+    uint64_t asked;
+    int32_t buffer;
+} g_pending[MAX_PENDING];
+static uint32_t g_pending_in, g_pending_out;
+
+static uint32_t flips_pending(void)
+{
+    return __atomic_load_n(&g_pending_in, __ATOMIC_ACQUIRE) - __atomic_load_n(&g_pending_out, __ATOMIC_ACQUIRE);
+}
+
 static int is_our_event(const void *event)
 {
     enum { FILTER_USER = -11 };
@@ -69,6 +88,19 @@ static void trigger(int kind)
         if (queue)
             sceKernelTriggerUserEvent(queue, EVENT_ID(kind), 0);
     }
+}
+
+static void show_next_flip(uint64_t now)
+{
+    if (!flips_pending())
+        return;
+    uint32_t at = g_pending_out % MAX_PENDING;
+    g_flip_buffer = g_pending[at].buffer;
+    g_flip_arg = g_pending[at].arg;
+    g_flip_asked = g_pending[at].asked;
+    g_flip_time = now;
+    __atomic_fetch_add(&g_flips, 1, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&g_pending_out, 1, __ATOMIC_RELEASE);
 }
 
 static void patch_late(void);
@@ -96,12 +128,20 @@ static void *vblank_thread(void *arg)
             sceKernelUsleep((uint32_t)(next - now));
         else
             next = now;
-        trigger(KIND_VBLANK);
+        now = vr_time_us();
+        show_next_flip(now);
+        __atomic_store_n(&g_vblank_time, now, __ATOMIC_RELEASE);
+        __atomic_fetch_add(&g_vblanks, 1, __ATOMIC_RELEASE);
+        int paced = __atomic_load_n(&g_paced, __ATOMIC_ACQUIRE);
+        if (!paced)
+            trigger(KIND_VBLANK);
         uint64_t flips = __atomic_load_n(&g_flips, __ATOMIC_ACQUIRE);
         if (flips != g_flips_told) {
             g_flips_told = flips;
             trigger(KIND_FLIP);
         }
+        if (paced) /* after its flip, so that the game finds the two together */
+            trigger(KIND_VBLANK);
     }
     return 0;
 }
@@ -151,9 +191,22 @@ static int delete_event(int kind, uint64_t queue)
 
 static void flipped(int buffer, int64_t arg)
 {
+    uint64_t now = vr_time_us();
+    if (__atomic_load_n(&g_paced, __ATOMIC_ACQUIRE) && __atomic_load_n(&g_thread_state, __ATOMIC_ACQUIRE) == 1) {
+        if (flips_pending() >= MAX_PENDING) {
+            NOTE("VR video: too many flips waiting for a vblank\n");
+            return;
+        }
+        uint32_t at = g_pending_in % MAX_PENDING;
+        g_pending[at].buffer = buffer;
+        g_pending[at].arg = arg;
+        g_pending[at].asked = now;
+        __atomic_fetch_add(&g_pending_in, 1, __ATOMIC_RELEASE);
+        return;
+    }
     g_flip_buffer = buffer;
     g_flip_arg = arg;
-    g_flip_time = vr_time_us();
+    g_flip_asked = g_flip_time = now;
     __atomic_fetch_add(&g_flips, 1, __ATOMIC_RELEASE);
 }
 
@@ -215,6 +268,7 @@ static int g_tv_ready;
 static uint32_t g_tv_next;
 static uint32_t g_tv_width = TV_WIDTH;
 static uint64_t g_tv_format;
+static uint64_t g_vr_format; /* of the VR images, for a game that leaves it at zero when it registers them */
 static uint64_t g_tv_flipped; /* when the game last changed the picture of the TV */
 static uint64_t g_tv_images;  /* ours, for a game that gave none */
 static void *g_tv_thread;     /* opens the TV: that may take longer than a picture */
@@ -398,6 +452,14 @@ static void remember_overs(int index, const uint32_t *const *list)
     vr_link_overs(index, over);
 }
 
+/* The format of the video output for an image, from its descriptor. It gives what the games that do say it say. */
+static uint64_t output_format(const uint32_t *eye)
+{
+    enum { FORMAT_2_10_10_10 = 0x32, RED_FIRST = 4 };
+    uint64_t depth = (eye[1] >> 20 & 0x1FF) == FORMAT_2_10_10_10 ? 0x81 : 0x80;
+    return depth << 56 | ((eye[3] & 7) == RED_FIRST ? 0x22000000 : 0);
+}
+
 static void remember_images(int start, const video_buffer *buffers, int count)
 {
     for (int i = 0; buffers && i < count && start + i < 16; i++) {
@@ -413,6 +475,7 @@ static void remember_images(int start, const video_buffer *buffers, int count)
                layer[0], base, width, height, eye[0], eye[1], eye[2], eye[3], eye[4], eye[5],
                eye[6], eye[7]);
         g_vr_images[start + i].base = base;
+        g_vr_format = output_format(eye);
         g_vr_images[start + i].columns = (width + TILE_SIDE - 1) / TILE_SIDE;
         g_vr_images[start + i].rows = (height + TILE_SIDE - 1) / TILE_SIDE;
         g_vr_images[start + i].slices = (eye[8 + 4] & 0x1FFF) == 1 && eye[8] == eye[0] ? 2 : 1;
@@ -616,8 +679,10 @@ static int hook_sceVideoOutRegisterBuffers2(int handle, int set, int start,
         vr_log("    format: %X %X %X %X\n", q[i], q[i + 1], q[i + 2], q[i + 3]);
     }
     remember_images(start, buffers, count);
-    if (attribute)
-        tv_start(((const video_attribute *)attribute)->format);
+    if (attribute) {
+        uint64_t format = ((const video_attribute *)attribute)->format;
+        tv_start(format ? format : g_vr_format);
+    }
     return 0;
 }
 
@@ -681,7 +746,7 @@ static int hook_sceVideoOutIsFlipPending(int handle)
     if (handle != VR_VIDEO_HANDLE)
         return orig_sceVideoOutIsFlipPending(handle);
     NOTE("VR video: asked whether a flip is pending\n");
-    return 0;
+    return (int)flips_pending();
 }
 
 static int (*orig_sceVideoOutGetFlipStatus)(int, void *);
@@ -694,7 +759,25 @@ static int hook_sceVideoOutGetFlipStatus(int handle, void *status)
     ((uint64_t *)status)[0] = g_flips;
     ((uint64_t *)status)[1] = g_flip_time;
     ((int64_t *)status)[3] = g_flip_arg;
+    ((int32_t *)status)[13] = (int32_t)flips_pending();
     ((int32_t *)status)[14] = g_flip_buffer;
+    ((uint64_t *)status)[8] = g_flip_asked;
+    return 0;
+}
+
+/* Without an answer the game drops the vblank, and waits forever for an image to be free. */
+static int (*orig_sceVideoOutGetVblankStatus)(int, void *);
+static int hook_sceVideoOutGetVblankStatus(int handle, void *status)
+{
+    if (handle != VR_VIDEO_HANDLE)
+        return orig_sceVideoOutGetVblankStatus(handle, status);
+    NOTE("VR video: asked for the vblank status\n");
+    __atomic_store_n(&g_paced, 1, __ATOMIC_RELEASE);
+    uint64_t time = __atomic_load_n(&g_vblank_time, __ATOMIC_ACQUIRE);
+    vr_zero(status, 0x28);
+    ((uint64_t *)status)[0] = __atomic_load_n(&g_vblanks, __ATOMIC_ACQUIRE);
+    ((uint64_t *)status)[1] = time;
+    ((uint64_t *)status)[3] = time; /* the same clock as [8] of the flip status: the game compares them */
     return 0;
 }
 
@@ -1410,6 +1493,7 @@ static const struct {
     HOOK(sceVideoOutSubmitFlip),
     HOOK(sceVideoOutIsFlipPending),
     HOOK(sceVideoOutGetFlipStatus),
+    HOOK(sceVideoOutGetVblankStatus),
     HOOK(sceVideoOutWaitVblank),
     HOOK(sceVideoOutGetEventId),
     HOOK(sceKernelGetEventFilter),
