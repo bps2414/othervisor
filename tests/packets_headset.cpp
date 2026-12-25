@@ -104,7 +104,7 @@ static void fragments()
         {0, 1, F, F},               {0, 1, F - 1, F - 1},       {0, 1, 0xFFFFFFFF, C},
         {1, 2, C + 10, 11},         {1, 2, C + 10, C},          {0, 2, C * 2 + 1, C},
         {0, 2, C * 2, C - 1},       {0, 1, 200, 201},           {1535, 1536, C, C},
-        {1, 3, C + 10, C}};
+        {1, 3, C + 10, C},          {0, 10, C, C},              {0, 2, 500, 500}};
     for (auto &b : bad) {
         t.video(1, b.index, b.count, b.bytes, b.size);
         CHECK(t.client.pending_.empty() && !t.queued(), "accepted %u/%u of %u with %zu", b.index, b.count,
@@ -163,7 +163,62 @@ static void memory_limit()
         t.client.check_frames(t.now);
         most = std::max(most, t.memory());
     }
-    CHECK(most < (300u << 20), "%zu MiB held", most >> 20);
+    CHECK(most < (65u << 20), "%zu MiB held", most >> 20);
+}
+
+static void decreasing_and_wrap()
+{
+    /* Decreasing huge frame numbers before any delivery must not grow pending_ without bound. */
+    Test t;
+    size_t most = 0;
+    for (uint32_t n = 10000; n > 9500; n--) {
+        t.video(n, 0, AVR_MAX_CHUNKS, AVR_MAX_CHUNKS * AVR_CHUNK, AVR_CHUNK, false);
+        most = std::max(most, t.memory());
+    }
+    CHECK(most <= (64u << 20) && t.client.pending_.size() <= 32, "%zu MiB, %zu frames",
+          most >> 20, t.client.pending_.size());
+
+    /* Frame number wrap-around across UINT32_MAX -> 0 -> 1. */
+    Test w;
+    w.video(0xFFFFFFFEu, 0, 1, 500, 500, true);
+    w.video(0xFFFFFFFFu, 0, 1, 500, 500, false);
+    w.video(0u, 0, 1, 500, 500, false);
+    w.video(1u, 0, 1, 500, 500, false);
+    VideoFrame frame;
+    uint32_t got[4] = {0};
+    int count = 0;
+    while (count < 4 && w.client.next_frame(frame, 0))
+        got[count++] = frame.info.frame;
+    CHECK(count == 4 && got[0] == 0xFFFFFFFEu && got[1] == 0xFFFFFFFFu && got[2] == 0u && got[3] == 1u,
+          "got %d: %u %u %u %u", count, got[0], got[1], got[2], got[3]);
+
+    /* Keyframe at 0xFFFFFFFF completing while newer frame 0 is in flight must NOT erase frame 0. */
+    Test wk;
+    wk.video(0xFFFFFFFFu, 0, 2, AVR_CHUNK + 100, AVR_CHUNK, true);
+    wk.video(0u, 0, 2, AVR_CHUNK + 100, AVR_CHUNK, false);
+    wk.video(0xFFFFFFFFu, 1, 2, AVR_CHUNK + 100, 100, true);
+    wk.video(0u, 1, 2, AVR_CHUNK + 100, 100, false);
+    int kcount = 0;
+    uint32_t kgot[2] = {99, 99};
+    while (kcount < 2 && wk.client.next_frame(frame, 0))
+        kgot[kcount++] = frame.info.frame;
+    CHECK(kcount == 2 && kgot[0] == 0xFFFFFFFFu && kgot[1] == 0u, "wrap key got %d: %u %u",
+          kcount, kgot[0], kgot[1]);
+
+    /* AVR_PROBE with id == 0 must be ignored when no probe is active. */
+    avr_probe probe{};
+    probe.header = {AVR_MAGIC, AVR_VERSION, AVR_PROBE, sizeof(probe), 0};
+    probe.id = 0;
+    probe.count = 10;
+    w.deliver(&probe, sizeof(probe));
+    CHECK(w.client.probe().received == 0, "accepted id=0 probe");
+
+    /* Non-NUL-terminated 16-byte HELLO title. */
+    avr_hello hello{};
+    hello.header = {AVR_MAGIC, AVR_VERSION, AVR_HELLO, sizeof(hello), 0};
+    memset(hello.title, 'X', sizeof(hello.title));
+    w.deliver(&hello, sizeof(hello));
+    CHECK(w.client.title().size() == 16);
 }
 
 static void random_packets()
@@ -229,6 +284,7 @@ int main()
     run_case("last fragment shorter than declared", short_end);
     run_case("another PS5, session and version", strangers);
     run_case("pictures that never end", memory_limit);
+    run_case("decreasing flood, wrap-around and probe edge cases", decreasing_and_wrap);
     run_case("random packets", random_packets);
     return finish("packets on the headset");
 }

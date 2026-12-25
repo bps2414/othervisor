@@ -77,7 +77,7 @@ static avr_state make_state(float x, float yaw, uint64_t time)
 
 static void stream_for(Client &client, int frames, int loss, uint32_t &number, const char *name)
 {
-    host_loss = loss;
+    __atomic_store_n(&host_loss, loss, __ATOMIC_RELAXED);
     std::atomic<bool> run{true};
     uint32_t got = 0, keys = 0, wrong = 0, jumps = 0, last = number;
     uint64_t worst = 0, total = 0;
@@ -122,7 +122,7 @@ static void stream_for(Client &client, int frames, int loss, uint32_t &number, c
     usleep(200000);
     run = false;
     reader.join();
-    host_loss = 0;
+    __atomic_store_n(&host_loss, 0, __ATOMIC_RELAXED);
     printf("%s: %u of %d pictures, %u whole, %u jumps, mean delay %.1f ms, worst %.1f ms\n",
            name, got, frames, keys, jumps, static_cast<double>(total) / (got + 1) / 1000,
            static_cast<double>(worst) / 1000);

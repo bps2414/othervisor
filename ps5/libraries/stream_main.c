@@ -35,6 +35,7 @@ _Static_assert(sizeof(game_layer) == LAYER_KNOWN, "LAYER_KNOWN");
 
 #define LAYERS 16
 static struct {
+    uint32_t lock;
     int64_t flip_arg;
     game_layer layer, over[OVERS]; /* type 0 = there is none */
 } g_layers[LAYERS];
@@ -43,7 +44,10 @@ static uint32_t g_next_layer;
 static void stream_layer(uint32_t index, int64_t flip_arg, const void *layer, uint32_t count)
 {
     (void)index;
-    uint32_t slot = g_next_layer % LAYERS;
+    uint32_t next = __atomic_load_n(&g_next_layer, __ATOMIC_RELAXED);
+    uint32_t slot = next % LAYERS;
+    if (__atomic_exchange_n(&g_layers[slot].lock, 1, __ATOMIC_ACQUIRE))
+        return; /* never block the render thread */
     g_layers[slot].flip_arg = 0;
     memcpy(&g_layers[slot].layer, layer, sizeof(game_layer));
     for (uint32_t i = 0; i < OVERS; i++) {
@@ -51,8 +55,9 @@ static void stream_layer(uint32_t index, int64_t flip_arg, const void *layer, ui
         if (i + 1 < count)
             memcpy(&g_layers[slot].over[i], (const uint32_t *)layer + (i + 1) * PICTURE_LAYER_STEP, sizeof(game_layer));
     }
-    __atomic_store_n(&g_layers[slot].flip_arg, flip_arg, __ATOMIC_RELEASE);
-    __atomic_store_n(&g_next_layer, g_next_layer + 1, __ATOMIC_RELEASE);
+    g_layers[slot].flip_arg = flip_arg;
+    __atomic_store_n(&g_layers[slot].lock, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_next_layer, next + 1, __ATOMIC_RELEASE);
 }
 
 /* What the game lists. The first layer is the picture and the others go over it. Each new kind goes to the log once,
@@ -138,18 +143,29 @@ enum { LAYER_NONE, LAYER_FOUND, LAYER_OTHER /* not the one of this flip: the new
 static int find_layers(int64_t flip_arg, game_layer *out, int n, game_layer *over)
 {
     uint32_t next = __atomic_load_n(&g_next_layer, __ATOMIC_ACQUIRE);
+    int have_other = 0;
+    game_layer other_layer = {0}, other_over = {0};
     for (uint32_t i = 0; i < LAYERS && i < next; i++) {
         uint32_t slot = (next - 1 - i) % LAYERS;
-        if (g_layers[slot].flip_arg == flip_arg) {
+        if (__atomic_exchange_n(&g_layers[slot].lock, 1, __ATOMIC_ACQUIRE))
+            continue;
+        int matched = g_layers[slot].flip_arg == flip_arg;
+        if (matched) {
             *out = g_layers[slot].layer;
             *over = g_layers[slot].over[n];
-            return LAYER_FOUND;
+        } else if (!have_other) {
+            other_layer = g_layers[slot].layer;
+            other_over = g_layers[slot].over[n];
+            have_other = 1;
         }
+        __atomic_store_n(&g_layers[slot].lock, 0, __ATOMIC_RELEASE);
+        if (matched)
+            return LAYER_FOUND;
     }
-    if (!next)
+    if (!have_other)
         return LAYER_NONE;
-    *out = g_layers[(next - 1) % LAYERS].layer;
-    *over = g_layers[(next - 1) % LAYERS].over[n];
+    *out = other_layer;
+    *over = other_over;
     return LAYER_OTHER;
 }
 
@@ -258,6 +274,10 @@ static struct {
     uint32_t bent, bend; /* pictures whose lens differs from the one before; largest change, 1e-6 */
     uint64_t bytes;
 } g_now, g_recorded;
+/* Written on the render thread, exchanged to 0 on the video thread in report(). */
+static struct {
+    uint32_t no_slot, failed, bent, bend;
+} g_render_stats;
 static uint32_t g_last_fps, g_last_drawn /* by the game */, g_last_kbits, g_last_convert, g_last_encode, g_last_dropped;
 
 
@@ -491,9 +511,13 @@ static void measure_lens(const image_layout *layout)
             last[i][k] = now;
         }
     if (most > 0) {
-        g_now.bent++;
-        if ((uint32_t)(most * 1e6f) > g_now.bend)
-            g_now.bend = (uint32_t)(most * 1e6f);
+        __atomic_fetch_add(&g_render_stats.bent, 1, __ATOMIC_RELAXED);
+        uint32_t micro = (uint32_t)(most * 1e6f);
+        uint32_t cur = __atomic_load_n(&g_render_stats.bend, __ATOMIC_RELAXED);
+        while (micro > cur &&
+               !__atomic_compare_exchange_n(&g_render_stats.bend, &cur, micro, 1, __ATOMIC_RELAXED,
+                                            __ATOMIC_RELAXED))
+            ;
     }
 }
 
@@ -541,11 +565,11 @@ static void flip_left(const int *entered)
 static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
 {
     uint32_t bytes = image->columns * image->rows * image->slices << 16;
-    uint32_t drawn = ++g_drawn;
+    uint32_t drawn = __atomic_add_fetch(&g_drawn, 1, __ATOMIC_RELAXED);
     __atomic_store_n(&g_last_flip, vr_time_us(), __ATOMIC_RELEASE);
     __atomic_store_n(&g_left, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_through_gpu, dcb != 0, __ATOMIC_RELEASE);
-    if (bytes > g_image_bytes)
+    if (bytes > __atomic_load_n(&g_image_bytes, __ATOMIC_RELAXED))
         __atomic_store_n(&g_image_bytes, bytes, __ATOMIC_RELEASE);
     /* Counted in before looking at g_ready, both in one order for every thread: either teardown sees this
      * call, or this call sees that there is nothing to use. Counted out at every return. */
@@ -562,7 +586,7 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
         if (__atomic_load_n(&g_slots[index].state, __ATOMIC_ACQUIRE) == SLOT_FREE)
             s = &g_slots[index];
     if (!s) {
-        __atomic_fetch_add(&g_now.no_slot, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&g_render_stats.no_slot, 1, __ATOMIC_RELAXED);
         return;
     }
     index--;
@@ -673,7 +697,7 @@ static void stream_flip(void *dcb, const stream_image *image, int64_t flip_arg)
         __atomic_store_n(&s->state, SLOT_GPU, __ATOMIC_RELEASE);
     } else {
         s->sequence = shared->marks.done; /* nothing to wait for from the GPU */
-        __atomic_fetch_add(&g_now.failed, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&g_render_stats.failed, 1, __ATOMIC_RELAXED);
     }
 }
 
@@ -818,12 +842,12 @@ static int newest_done(uint64_t now)
         }
         if (found < 0 || g_slots[found].sequence < s->sequence) {
             if (found >= 0) {
-                g_slots[found].state = SLOT_FREE;
+                __atomic_store_n(&g_slots[found].state, SLOT_FREE, __ATOMIC_RELEASE);
                 g_now.late++;
             }
             found = (int)i;
         } else {
-            s->state = SLOT_FREE;
+            __atomic_store_n(&s->state, SLOT_FREE, __ATOMIC_RELEASE);
             g_now.late++;
         }
     }
@@ -892,7 +916,7 @@ static void watch_corners(const slot *s, uint64_t now)
 static void start_encoding(uint32_t index)
 {
     slot *s = &g_slots[index];
-    s->state = SLOT_BUSY;
+    __atomic_store_n(&s->state, SLOT_BUSY, __ATOMIC_RELEASE);
     if (s->layout == AVR_STEREO)
         check_lens(s, (gpu_slot *)g_shared.address + index);
     uint64_t start = vr_time_us();
@@ -1019,7 +1043,7 @@ static void teardown(void)
     venc_close();
     for (uint32_t i = 0; i < SLOTS; i++) {
         os_memory_free(&g_slots[i].raw);
-        g_slots[i].state = SLOT_FREE;
+        __atomic_store_n(&g_slots[i].state, SLOT_FREE, __ATOMIC_RELEASE);
         g_slots[i].tables_of.columns = 0;
         for (int n = 0; n < OVERS; n++)
             g_slots[i].over_tables_of[n].columns = 0;
@@ -1043,7 +1067,7 @@ static void take_offer(void)
 {
     void *offer = __atomic_exchange_n(&g_offer, 0, __ATOMIC_ACQ_REL);
     if (offer)
-        os_memory_lend(offer, g_offer_size);
+        os_memory_lend(offer, __atomic_load_n(&g_offer_size, __ATOMIC_ACQUIRE));
 }
 
 static int setup(void)
@@ -1071,7 +1095,11 @@ static int setup(void)
         os_memory_free(&g_shared);
         return -1;
     }
-    venc_size(&g_width, &g_height, &g_codec);
+    uint32_t width, height, codec;
+    venc_size(&width, &height, &codec);
+    __atomic_store_n(&g_width, width, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_height, height, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_codec, codec, __ATOMIC_RELAXED);
     g_rate = 0;
     uint32_t count = venc_inputs();
     if (g_mode == BY_COPY) {
@@ -1125,29 +1153,39 @@ static void report(uint64_t elapsed_us)
 {
     static uint32_t lines;
     static uint32_t drawn;
-    uint32_t matches[POSE_MATCHES], total = g_drawn;
+    uint32_t matches[POSE_MATCHES], total = __atomic_load_n(&g_drawn, __ATOMIC_RELAXED);
     pose_matches(matches);
-    g_last_drawn = (uint32_t)(((uint64_t)(total - drawn) * 1000000 + elapsed_us / 2) / (elapsed_us + 1));
+    uint32_t no_slot = __atomic_exchange_n(&g_render_stats.no_slot, 0, __ATOMIC_RELAXED);
+    uint32_t failed = g_now.failed + __atomic_exchange_n(&g_render_stats.failed, 0, __ATOMIC_RELAXED);
+    uint32_t bent = __atomic_exchange_n(&g_render_stats.bent, 0, __ATOMIC_RELAXED);
+    uint32_t bend = __atomic_exchange_n(&g_render_stats.bend, 0, __ATOMIC_RELAXED);
+    uint32_t last_drawn = (uint32_t)(((uint64_t)(total - drawn) * 1000000 + elapsed_us / 2) / (elapsed_us + 1));
     drawn = total;
-    g_last_kbits = (uint32_t)(g_now.bytes * 8000 / (elapsed_us + 1));
-    g_last_fps = (uint32_t)((uint64_t)g_now.frames * 1000000 / (elapsed_us + 1));
-    g_last_convert = mean(&g_now.convert);
-    g_last_encode = mean(&g_now.encode);
-    g_last_dropped = g_now.no_slot + g_now.late + g_now.failed;
+    uint32_t last_kbits = (uint32_t)(g_now.bytes * 8000 / (elapsed_us + 1));
+    uint32_t last_fps = (uint32_t)((uint64_t)g_now.frames * 1000000 / (elapsed_us + 1));
+    uint32_t last_convert = mean(&g_now.convert);
+    uint32_t last_encode = mean(&g_now.encode);
+    uint32_t last_dropped = no_slot + g_now.late + failed;
+    g_last_drawn = last_drawn;
+    g_last_kbits = last_kbits;
+    __atomic_store_n(&g_last_fps, last_fps, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_last_convert, last_convert, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_last_encode, last_encode, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_last_dropped, last_dropped, __ATOMIC_RELAXED);
     if (g_file >= 0 && !g_record_done) {
-        g_recorded.no_slot += g_now.no_slot;
+        g_recorded.no_slot += no_slot;
         g_recorded.late += g_now.late;
-        g_recorded.failed += g_now.failed;
+        g_recorded.failed += failed;
     }
     lines++;
-    if ((g_now.frames || g_last_dropped) && (lines <= 30 || lines % 15 == 0))
+    if ((g_now.frames || last_dropped) && (lines <= 30 || lines % 15 == 0))
         vr_log("  video: %u fps, %u kbit/s, conversion %u us (max %u), encoding %u us (max %u), "
                "delay %u us, dropped %u+%u+%u, submit %u, send %u (max %u), lens %u (max %u), "
                "read early %u (max %u), pose %u exact %u near %u by time %u none, other layer %u\n",
-               g_last_fps, g_last_kbits, g_last_convert,
-               g_now.convert.max, g_last_encode, g_now.encode.max, mean(&g_now.total),
-               g_now.no_slot, g_now.late, g_now.failed, mean(&g_now.submit), mean(&g_now.send),
-               g_now.send.max, g_now.bent, g_now.bend, g_now.stale, g_now.stale_most, matches[POSE_EXACT], matches[POSE_NEAR],
+               last_fps, last_kbits, last_convert,
+               g_now.convert.max, last_encode, g_now.encode.max, mean(&g_now.total),
+               no_slot, g_now.late, failed, mean(&g_now.submit), mean(&g_now.send),
+               g_now.send.max, bent, bend, g_now.stale, g_now.stale_most, matches[POSE_EXACT], matches[POSE_NEAR],
                matches[POSE_FAR], matches[POSE_LOST], g_now.other_layer);
     memset(&g_now, 0, sizeof(g_now));
 }
@@ -1275,15 +1313,23 @@ static void *video_thread(void *arg)
 size_t stream_status(char *out, size_t size)
 {
     return vr_text(out, size, "fps=%u\nconvert_us=%u\nencode_us=%u\ndropped=%u\n"
-                   "width=%u\nheight=%u\ncodec=%u\nlog_ms=%u\n", g_last_fps, g_last_convert, g_last_encode,
-                   g_last_dropped, g_width, g_height, g_codec, (uint32_t)(vr_time_us() / 1000)); /* the time of the logs */
+                   "width=%u\nheight=%u\ncodec=%u\nlog_ms=%u\n",
+                   __atomic_load_n(&g_last_fps, __ATOMIC_RELAXED),
+                   __atomic_load_n(&g_last_convert, __ATOMIC_RELAXED),
+                   __atomic_load_n(&g_last_encode, __ATOMIC_RELAXED),
+                   __atomic_load_n(&g_last_dropped, __ATOMIC_RELAXED),
+                   __atomic_load_n(&g_width, __ATOMIC_RELAXED),
+                   __atomic_load_n(&g_height, __ATOMIC_RELAXED),
+                   __atomic_load_n(&g_codec, __ATOMIC_RELAXED),
+                   (uint32_t)(vr_time_us() / 1000)); /* the time of the logs */
 }
 
 /* ---- the game starts and ends VR ---- */
 
 static void stream_lend(void *address, size_t size)
 {
-    g_offer_size = size;
+    __atomic_store_n(&g_offer, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_offer_size, size, __ATOMIC_RELEASE);
     __atomic_store_n(&g_offer, address, __ATOMIC_RELEASE);
     __atomic_store_n(&g_suspended, 0, __ATOMIC_RELEASE);
 }

@@ -120,15 +120,22 @@ static int shortcut_remove(void)
 
 long read_file(const char *path, char *out, size_t size)
 {
+    if (!size)
+        return -1;
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
         *out = '\0';
         return -1;
     }
     size_t total = 0;
-    ssize_t got;
-    while (total < size - 1 && (got = read(fd, out + total, size - 1 - total)) > 0)
+    while (total < size - 1) {
+        ssize_t got = read(fd, out + total, size - 1 - total);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
         total += (size_t)got;
+    }
     close(fd);
     out[total] = '\0';
     return (long)total;
@@ -142,8 +149,21 @@ int write_file(const char *path, const void *data, size_t size)
     int fd = open(temporary, O_WRONLY | O_CREAT | O_TRUNC, 0666);
     if (fd < 0)
         return -1;
-    ssize_t done = write(fd, data, size);
-    if (close(fd) || done != (ssize_t)size || rename(temporary, path)) {
+    const unsigned char *at = data;
+    size_t left = size;
+    while (left) {
+        ssize_t done = write(fd, at, left);
+        if (done < 0 && errno == EINTR)
+            continue;
+        if (done <= 0) {
+            close(fd);
+            unlink(temporary);
+            return -1;
+        }
+        at += done;
+        left -= (size_t)done;
+    }
+    if (close(fd) || rename(temporary, path)) {
         unlink(temporary);
         return -1;
     }
@@ -204,9 +224,10 @@ static void announced(const avr_join *join, uint32_t address)
         if (g_headsets[i].seen < g_headsets[slot].seen)
             slot = i;
     }
+    int64_t now = time(0);
     g_headsets[slot].address = address;
     g_headsets[slot].device = join->device;
-    g_headsets[slot].seen = time(0);
+    g_headsets[slot].seen = now;
     int length = 0;
     for (; length < 32 && join->name[length]; length++)
         g_headsets[slot].name[length] =
@@ -217,7 +238,7 @@ static void announced(const avr_join *join, uint32_t address)
     text out = {data, sizeof(data), 0};
     for (int i = 0; i < HEADSETS; i++) {
         const unsigned char *ip = (const unsigned char *)&g_headsets[i].address;
-        if (g_headsets[i].seen + 300 > time(0))
+        if (g_headsets[i].seen && now - g_headsets[i].seen < 300)
             add(&out, "%u.%u.%u.%u %llx %lld %s\n", ip[0], ip[1], ip[2], ip[3],
                 (unsigned long long)g_headsets[i].device, (long long)g_headsets[i].seen,
                 g_headsets[i].name);
@@ -292,25 +313,33 @@ static void receive_announce(int fd)
         avr_ask_probe probe;
         avr_view view;
     } data;
-    struct sockaddr_in from;
-    socklen_t length = sizeof(from);
-    ssize_t size = recvfrom(fd, &data, sizeof(data), MSG_DONTWAIT, (struct sockaddr *)&from, &length);
-    if (size < (ssize_t)sizeof(avr_header) || data.header.magic != AVR_MAGIC ||
-        data.header.version != AVR_VERSION || data.header.size != size)
-        return;
+    for (int count = 0; count < 32; count++) {
+        struct sockaddr_in from;
+        socklen_t length = sizeof(from);
+        ssize_t size = recvfrom(fd, &data, sizeof(data), MSG_DONTWAIT, (struct sockaddr *)&from, &length);
+        if (size < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        if (size < (ssize_t)sizeof(avr_header) || data.header.magic != AVR_MAGIC ||
+            data.header.version != AVR_VERSION || data.header.size != size)
+            continue;
 #define IS(kind, type_) (data.header.type == (kind) && size == (ssize_t)sizeof(type_))
-    if (IS(AVR_ANNOUNCE, avr_join) && data.join.device)
-        announced(&data.join, from.sin_addr.s_addr);
-    else if (IS(AVR_GAME, avr_game) && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK))
-        screen_game(&data.game);
-    else if (IS(AVR_VIEW, avr_view))
-        viewed(&data.view);
-    else if (IS(AVR_HUB, avr_hub))
-        screen_hub(&data.hub);
-    else if (IS(AVR_ASK_PROBE, avr_ask_probe))
-        screen_probe(&data.probe, from.sin_addr.s_addr, fd);
-    else if (IS(AVR_FIND, avr_header))
-        found_by(fd, &from);
+        if (IS(AVR_ANNOUNCE, avr_join) && data.join.device)
+            announced(&data.join, from.sin_addr.s_addr);
+        else if (IS(AVR_GAME, avr_game) && from.sin_addr.s_addr == htonl(INADDR_LOOPBACK))
+            screen_game(&data.game);
+        else if (IS(AVR_VIEW, avr_view))
+            viewed(&data.view);
+        else if (IS(AVR_HUB, avr_hub))
+            screen_hub(&data.hub);
+        else if (IS(AVR_ASK_PROBE, avr_ask_probe))
+            screen_probe(&data.probe, from.sin_addr.s_addr);
+        else if (IS(AVR_FIND, avr_header))
+            found_by(fd, &from);
+#undef IS
+    }
 }
 
 /* ---- games ---- */
@@ -391,7 +420,7 @@ static void game_name(const char *title, char *out, size_t size)
 
 /* ---- answers ---- */
 
-static volatile int g_quit;
+static int g_quit;
 
 /* One client at a time, on the thread that also hears the headsets: so no wait for a client is without
  * them, and every client has an end. */
@@ -439,7 +468,7 @@ static int send_all(int fd, const void *data, size_t size)
         if (!wait_client(fd, POLLOUT))
             return -1;
         ssize_t sent = send(fd, at, size, MSG_NOSIGNAL);
-        if (sent < 0 && (errno == EAGAIN || errno == EINTR))
+        if (sent < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
             continue;
         if (sent <= 0)
             return -1;
@@ -458,8 +487,8 @@ static void reply(int fd, int code, const char *type, const void *data, size_t s
                           "X-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
                           code, code == 200 ? "OK" : "Error", type, size,
                           cache ? "max-age=86400" : "no-store");
-    send_all(fd, head, (size_t)length);
-    send_all(fd, data, size);
+    if (length > 0 && (size_t)length < sizeof(head) && !send_all(fd, head, (size_t)length) && size)
+        send_all(fd, data, size);
 }
 
 static void reply_text(int fd, int code, const char *message)
@@ -537,12 +566,15 @@ int service_game_open(void)
         return 1;
     read_file(FOLDER "/state.txt", state, sizeof(state));
     const char *at = strstr(state, "time=");
-    return at && time(0) - atoll(at + 5) < 10;
+    if (!at)
+        return 0;
+    long long age = (long long)time(0) - atoll(at + 5);
+    return age >= -60 && age < 10;
 }
 
 int service_leaving(void)
 {
-    return g_quit;
+    return __atomic_load_n(&g_quit, __ATOMIC_ACQUIRE);
 }
 
 /* What the headset app needs, as "key=value" lines. Only the app itself (?app=1) takes the request. */
@@ -557,7 +589,8 @@ static void send_summary(int fd, const char *path)
     const char *at = strstr(state, "time="), *game = strstr(state, "title=");
     if (at)
         written = atoll(at + 5);
-    if (game && time(0) - written < 10)
+    long long age = (long long)time(0) - written;
+    if (game && age >= -60 && age < 10)
         sscanf(game, "title=%15[A-Z0-9]", title);
     if (valid_title(title))
         game_name(title, name, sizeof(name));
@@ -703,19 +736,28 @@ static void send_app(int fd)
     struct stat info;
     const char *path = update_app();
     int file = path ? open(path, O_RDONLY) : -1;
-    if (file < 0 || fstat(file, &info)) {
+    if (file < 0 || fstat(file, &info) || !S_ISREG(info.st_mode) || info.st_size < 0) {
         if (file >= 0)
             close(file);
         reply_text(fd, 404, "no app");
         return;
     }
+    size_t remaining = (size_t)info.st_size;
     int length = snprintf(data, sizeof(data),
                           "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\n"
-                          "Content-Length: %lld\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-                          (long long)info.st_size);
-    int lost = send_all(fd, data, (size_t)length);
-    for (ssize_t got; !lost && (got = read(file, data, sizeof(data))) > 0;)
+                          "Content-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                          remaining);
+    int lost = length <= 0 || (size_t)length >= sizeof(data) || send_all(fd, data, (size_t)length);
+    while (!lost && remaining) {
+        size_t chunk = remaining < sizeof(data) ? remaining : sizeof(data);
+        ssize_t got = read(file, data, chunk);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
         lost = send_all(fd, data, (size_t)got);
+        remaining -= (size_t)got;
+    }
     close(file);
 }
 
@@ -728,12 +770,15 @@ static int take_line(const char *path, uint64_t device, char *name, size_t size)
     text out = {kept, sizeof(kept), 0};
     int found = 0;
     *kept = '\0';
+    if (!device)
+        return 0;
     read_file(path, data, sizeof(data));
     for (char *line = strtok(data, "\n"); line; line = strtok(0, "\n")) {
         char *rest = 0;
-        if (strtoull(line, &rest, 16) == device && rest != line) {
+        if (strtoull(line, &rest, 16) == device && rest != line &&
+            (*rest == ' ' || *rest == '\0' || *rest == '\r')) {
             if (name)
-                snprintf(name, size, "%s", *rest == ' ' ? rest + 1 : rest);
+                snprintf(name, size, "%s", *rest == ' ' ? rest + 1 : "");
             found = 1;
         } else if (*line) {
             add(&out, "%s\n", line);
@@ -797,15 +842,38 @@ static int drop_shortcut(void)
     return result;
 }
 
+#define CONFIG_LIMIT 16384
+
+static int parse_hex_id(const char *value, uint64_t *out)
+{
+    size_t digits = strspn(value, "0123456789abcdefABCDEF");
+    if (!digits || digits > 16 || value[digits] != '\0')
+        return 0;
+    uint64_t id = strtoull(value, 0, 16);
+    if (!id)
+        return 0;
+    *out = id;
+    return 1;
+}
+
 static void change(int fd, const char *path, const char *body, size_t size)
 {
     char value[32], file[160];
+    uint64_t id = 0;
     int result = -1;
-    if (!strncmp(path, "/api/config", 11)) {
+    if (!strcmp(path, "/api/config") || !strncmp(path, "/api/config?", 12)) {
+        if (size >= CONFIG_LIMIT) {
+            reply_text(fd, 413, "too large");
+            return;
+        }
         result = write_file(FOLDER "/config.ini", body, size);
         settings_update_names(FOLDER "/config.ini");
         screen_reload();
     } else if (!strcmp(path, "/api/adjust")) {
+        if (size >= CONFIG_LIMIT) {
+            reply_text(fd, 413, "too large");
+            return;
+        }
         result = settings_merge(body);
         screen_reload();
     } else if (!strncmp(path, "/api/level?", 11)) {
@@ -823,7 +891,11 @@ static void change(int fd, const char *path, const char *body, size_t size)
         snprintf(g_test_result, sizeof(g_test_result), "%s", body);
         g_test_done = time(0);
         result = 0;
-    } else if (!strncmp(path, "/api/profile", 12)) {
+    } else if (!strncmp(path, "/api/profile?", 13) || !strcmp(path, "/api/profile")) {
+        if (size >= CONFIG_LIMIT) {
+            reply_text(fd, 413, "too large");
+            return;
+        }
         if (!query(path, "title", value, sizeof(value)) || !valid_title(value)) {
             reply_text(fd, 400, "invalid title");
             return;
@@ -832,23 +904,32 @@ static void change(int fd, const char *path, const char *body, size_t size)
         snprintf(file, sizeof(file), FOLDER "/profiles/%s.ini", value);
         result = size ? write_file(file, body, size) : unlink(file) && errno != ENOENT ? -1 : 0;
         settings_update_names(file);
-    } else if (!strncmp(path, "/api/allow", 10)) {
-        if (query(path, "id", value, sizeof(value)))
-            result = allow(strtoull(value, 0, 16));
-    } else if (!strncmp(path, "/api/deny", 9)) {
-        if (query(path, "id", value, sizeof(value)))
-            result = take_line(FOLDER "/request.txt", strtoull(value, 0, 16), 0, 0) ? 0 : -1;
-    } else if (!strncmp(path, "/api/forget", 11)) {
-        if (query(path, "id", value, sizeof(value)))
-            result = take_line(FOLDER "/paired.txt", strtoull(value, 0, 16), 0, 0) ? 0 : -1;
-    } else if (!strncmp(path, "/api/shortcut", 13)) {
+    } else if (!strncmp(path, "/api/allow?", 11) || !strcmp(path, "/api/allow")) {
+        if (!query(path, "id", value, sizeof(value)) || !parse_hex_id(value, &id)) {
+            reply_text(fd, 400, "invalid id");
+            return;
+        }
+        result = allow(id);
+    } else if (!strncmp(path, "/api/deny?", 10) || !strcmp(path, "/api/deny")) {
+        if (!query(path, "id", value, sizeof(value)) || !parse_hex_id(value, &id)) {
+            reply_text(fd, 400, "invalid id");
+            return;
+        }
+        result = take_line(FOLDER "/request.txt", id, 0, 0) ? 0 : -1;
+    } else if (!strncmp(path, "/api/forget?", 12) || !strcmp(path, "/api/forget")) {
+        if (!query(path, "id", value, sizeof(value)) || !parse_hex_id(value, &id)) {
+            reply_text(fd, 400, "invalid id");
+            return;
+        }
+        result = take_line(FOLDER "/paired.txt", id, 0, 0) ? 0 : -1;
+    } else if (!strcmp(path, "/api/shortcut") || !strncmp(path, "/api/shortcut?", 14)) {
         result = query(path, "remove", value, sizeof(value)) ? drop_shortcut() : make_shortcut();
-    } else if (!strncmp(path, "/api/update", 11)) {
+    } else if (!strcmp(path, "/api/update") || !strncmp(path, "/api/update?", 12)) {
         query(path, "only", value, sizeof(value)); /* check, app or nothing */
         update_ask(value);
         result = 0;
     } else if (!strcmp(path, "/api/quit")) {
-        g_quit = 1;
+        __atomic_store_n(&g_quit, 1, __ATOMIC_RELEASE);
         result = 0;
     } else if (!strcmp(path, "/api/open")) {
         screen_page_open();
@@ -893,11 +974,113 @@ static const char *find_header(const char *head, const char *name)
     for (const char *line = strstr(head, "\r\n"); line; line = strstr(line + 2, "\r\n"))
         if (!strncasecmp(line + 2, name, length) && line[2 + length] == ':') {
             line += 3 + length;
-            while (*line == ' ')
+            while (*line == ' ' || *line == '\t')
                 line++;
             return line;
         }
     return 0;
+}
+
+static char *find_header_end(char *data, size_t size)
+{
+    for (size_t i = 0; i + 4 <= size; i++)
+        if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
+            return data + i;
+    return 0;
+}
+
+/* 0 = absent or valid, 2 = valid syntax but larger than limit, -1 = invalid or conflicting. */
+static int parse_content_length(const char *head, size_t limit, size_t *out)
+{
+    int seen = 0, oversized = 0;
+    size_t value = 0;
+    for (const char *line = strstr(head, "\r\n"); line; line = strstr(line + 2, "\r\n")) {
+        if (strncasecmp(line + 2, "Content-Length", 14) || line[16] != ':')
+            continue;
+        const char *at = line + 17;
+        while (*at == ' ' || *at == '\t')
+            at++;
+        if (*at < '0' || *at > '9')
+            return -1;
+        size_t current = 0;
+        int too_big = 0;
+        while (*at >= '0' && *at <= '9') {
+            unsigned digit = (unsigned)(*at - '0');
+            if (current > (limit - digit) / 10)
+                too_big = 1;
+            else
+                current = current * 10 + digit;
+            at++;
+        }
+        while (*at == ' ' || *at == '\t')
+            at++;
+        if (*at != '\0' && *at != '\r')
+            return -1;
+        if (seen && (oversized != too_big || (!too_big && current != value)))
+            return -1;
+        seen = 1;
+        oversized = too_big;
+        value = current;
+    }
+    if (oversized)
+        return 2;
+    *out = value;
+    return 0;
+}
+
+/* 0 = ok, 400 = malformed, 414 = path too long. */
+static int parse_request_line(const char *head, char *method, size_t method_size, char *path, size_t path_size)
+{
+    const char *eol = strstr(head, "\r\n");
+    if (!eol)
+        eol = head + strlen(head);
+    const char *sp1 = memchr(head, ' ', (size_t)(eol - head));
+    if (!sp1)
+        return 400;
+    size_t mlen = (size_t)(sp1 - head);
+    if (!mlen || mlen >= method_size)
+        return 400;
+    for (size_t i = 0; i < mlen; i++)
+        if (head[i] < 'A' || head[i] > 'Z')
+            return 400;
+    const char *pstart = sp1 + 1;
+    const char *sp2 = memchr(pstart, ' ', (size_t)(eol - pstart));
+    if (!sp2)
+        return 400;
+    size_t plen = (size_t)(sp2 - pstart);
+    if (!plen || pstart[0] != '/')
+        return 400;
+    if (plen >= path_size)
+        return 414;
+    for (size_t i = 0; i < plen; i++) {
+        unsigned char c = (unsigned char)pstart[i];
+        if (c <= 0x20 || c >= 0x7f)
+            return 400;
+    }
+    const char *ver = sp2 + 1;
+    if ((size_t)(eol - ver) != 8 || strncmp(ver, "HTTP/1.", 7) || (ver[7] != '0' && ver[7] != '1'))
+        return 400;
+    memcpy(method, head, mlen);
+    method[mlen] = '\0';
+    memcpy(path, pstart, plen);
+    path[plen] = '\0';
+    return 0;
+}
+
+static int valid_host_end(const char *at)
+{
+    while (*at == ' ' || *at == '\t')
+        at++;
+    return *at == '\0' || *at == '\r';
+}
+
+static int valid_port(const char *at)
+{
+    size_t digits = strspn(at, "0123456789");
+    if (!digits || digits > 5 || !valid_host_end(at + digits))
+        return 0;
+    unsigned long port = strtoul(at, 0, 10);
+    return port >= 1 && port <= 65535;
 }
 
 /* Only by IP or localhost: an outside site that points its name here does not get in. */
@@ -905,10 +1088,26 @@ static int local_host(const char *host)
 {
     if (!host)
         return 1;
-    if (!strncmp(host, "localhost", 9))
-        return host[9] == '\0' || host[9] == ':' || host[9] == '\r';
-    size_t length = strspn(host, "0123456789.:");
-    return length && (host[length] == '\0' || host[length] == '\r');
+    if (!strncasecmp(host, "localhost", 9)) {
+        if (valid_host_end(host + 9))
+            return 1;
+        return host[9] == ':' && valid_port(host + 10);
+    }
+    const char *at = host;
+    for (int part = 0; part < 4; part++) {
+        size_t digits = strspn(at, "0123456789");
+        if (!digits || digits > 3 || strtoul(at, 0, 10) > 255)
+            return 0;
+        at += digits;
+        if (part < 3) {
+            if (*at != '.')
+                return 0;
+            at++;
+        }
+    }
+    if (valid_host_end(at))
+        return 1;
+    return *at == ':' && valid_port(at + 1);
 }
 
 static void serve(int fd)
@@ -920,21 +1119,38 @@ static void serve(int fd)
     g_until = now_ms() + REQUEST_MS;
     while (used < REQUEST_LIMIT && wait_client(fd, POLLIN)) {
         ssize_t got = recv(fd, data + used, REQUEST_LIMIT - used, 0);
-        if (got < 0 && (errno == EAGAIN || errno == EINTR))
+        if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
             continue;
         if (got <= 0)
             break;
         used += (size_t)got;
         data[used] = '\0';
-        if (!body && (body = strstr(data, "\r\n\r\n"))) {
-            *body = '\0';
-            body += 4;
-            const char *length = find_header(data, "Content-Length");
-            wanted = length ? strtoul(length, 0, 10) : 0;
-            if (wanted > REQUEST_LIMIT - (size_t)(body - data)) {
-                g_until = now_ms() + IDLE_MS;
-                reply_text(fd, 413, "too large");
-                return;
+        if (!body) {
+            char *end = find_header_end(data, used);
+            if (end) {
+                if (memchr(data, '\0', (size_t)(end - data))) {
+                    g_until = now_ms() + IDLE_MS;
+                    reply_text(fd, 400, "invalid request");
+                    return;
+                }
+                *end = '\0';
+                body = end + 4;
+                if (find_header(data, "Transfer-Encoding")) {
+                    g_until = now_ms() + IDLE_MS;
+                    reply_text(fd, 400, "invalid request");
+                    return;
+                }
+                int length_ok = parse_content_length(data, REQUEST_LIMIT - (size_t)(body - data), &wanted);
+                if (length_ok < 0) {
+                    g_until = now_ms() + IDLE_MS;
+                    reply_text(fd, 400, "invalid length");
+                    return;
+                }
+                if (length_ok > 0) {
+                    g_until = now_ms() + IDLE_MS;
+                    reply_text(fd, 413, "too large");
+                    return;
+                }
             }
         }
         if (body && used - (size_t)(body - data) >= wanted)
@@ -947,9 +1163,19 @@ static void serve(int fd)
         answer = atoll(getenv("OTHERVISOR_ANSWER_MS"));
 #endif
     g_until = now_ms() + answer;
-    if (!body || used - (size_t)(body - data) < wanted ||
-        sscanf(data, "%7s %255s", method, path) != 2) {
+    if (!body) {
+        reply_text(fd, used >= REQUEST_LIMIT ? 413 : 400,
+                   used >= REQUEST_LIMIT ? "too large" : "incomplete request");
+        return;
+    }
+    if (used - (size_t)(body - data) < wanted) {
         reply_text(fd, 400, "incomplete request");
+        return;
+    }
+    body[wanted] = '\0';
+    int line_error = parse_request_line(data, method, sizeof(method), path, sizeof(path));
+    if (line_error) {
+        reply_text(fd, line_error, line_error == 414 ? "path too long" : "invalid request");
         return;
     }
     rename_route(path, sizeof(path));
@@ -967,7 +1193,7 @@ static void serve(int fd)
         reply(fd, 200, "text/html; charset=utf-8", page_html, page_html_size, 0);
     } else if (!strcmp(path, "/api/state")) {
         send_state(fd);
-    } else if (!strncmp(path, "/api/summary", 12)) {
+    } else if (!strcmp(path, "/api/summary") || !strncmp(path, "/api/summary?", 13)) {
         send_summary(fd, path);
     } else if (!strncmp(path, "/api/profile?", 13)) {
         static char profile[16384];
@@ -998,6 +1224,7 @@ static int open_socket(int type, int port)
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
     if (fd < 0)
         return -1;
+    fcntl(fd, F_SETFL, O_NONBLOCK);
     setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
     if (bind(fd, (struct sockaddr *)&address, sizeof(address)) ||
         (type == SOCK_STREAM && listen(fd, 8))) {
@@ -1012,27 +1239,39 @@ static void ask_old_to_quit(void)
 {
     static const char request[] = "POST /api/sair HTTP/1.1\r\nHost: 127.0.0.1\r\nX-AnyVR: 1\r\n\r\n";
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(PORT)};
-    struct timeval limit = {2, 0};
     char answer[128];
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0)
         return;
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
     /* The PS5 does not refuse a connection to a closed port, it ignores it: with no limit, that is 75 s. */
     fcntl(fd, F_SETFL, O_NONBLOCK);
     int result = connect(fd, (struct sockaddr *)&address, sizeof(address)), error = 0;
-    socklen_t length = sizeof(error);
-    struct pollfd wait = {fd, POLLOUT, 0};
-    if (result && errno == EINPROGRESS && poll(&wait, 1, 1000) > 0 &&
-        !getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length))
-        result = error;
-    fcntl(fd, F_SETFL, 0);
+    if (result && errno == EINPROGRESS) {
+        long long end = now_ms() + 1000;
+        int ready = 0;
+        for (long long left; (left = end - now_ms()) > 0;) {
+            struct pollfd wait = {fd, POLLOUT, 0};
+            ready = poll(&wait, 1, (int)left);
+            if (ready >= 0 || errno != EINTR)
+                break;
+        }
+        socklen_t length = sizeof(error);
+        if (ready > 0 && !getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length))
+            result = error;
+    }
     if (!result) {
+        g_radio = -1;
         g_until = now_ms() + IDLE_MS;
-        send_all(fd, request, sizeof(request) - 1);
-        while (recv(fd, answer, sizeof(answer), 0) > 0)
-            ;
+        if (!send_all(fd, request, sizeof(request) - 1)) {
+            while (wait_client(fd, POLLIN)) {
+                ssize_t got = recv(fd, answer, sizeof(answer), MSG_DONTWAIT);
+                if (got < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+                    continue;
+                if (got <= 0)
+                    break;
+            }
+        }
     }
     close(fd);
 }
@@ -1046,7 +1285,7 @@ int main(void)
     umask(0); /* the game runs as another user and writes to the folder too */
 
     int web = -1, radio = -1, told = 0, failures = 0;
-    while (!g_quit) {
+    while (!__atomic_load_n(&g_quit, __ATOMIC_ACQUIRE)) {
         /* Rest mode takes the sockets down: they are opened again when they fail. */
         if (web < 0)
             web = open_socket(SOCK_STREAM, PORT);
@@ -1082,9 +1321,10 @@ int main(void)
             if (fd >= 0) {
                 g_radio = radio;
                 serve(fd);
+                g_radio = -1;
                 shutdown(fd, SHUT_WR);
                 close(fd);
-            } else if (errno != EINTR && errno != EAGAIN && errno != ECONNABORTED) {
+            } else if (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK && errno != ECONNABORTED) {
                 close(web);
                 web = -1;
                 sleep(1);
@@ -1093,13 +1333,17 @@ int main(void)
         for (int i = 0; i < 2; i++)
             if (wait[i].revents & (POLLERR | POLLHUP | POLLNVAL)) {
                 int *fd = i ? &radio : &web;
-                close(*fd);
-                *fd = -1;
+                if (*fd >= 0) {
+                    close(*fd);
+                    *fd = -1;
+                }
             }
     }
     if (told)
         screen_stop();
-    close(web);
-    close(radio);
+    if (web >= 0)
+        close(web);
+    if (radio >= 0)
+        close(radio);
     return 0;
 }

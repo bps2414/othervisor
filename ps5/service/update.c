@@ -180,9 +180,16 @@ static int read_release(const char *text, release *out)
                 return -1;
             out->file[i].hash[k] = (unsigned char)byte;
         }
-        out->file[i].size = *at == ' ' ? strtoul(at + 1, 0, 10) : 0;
-        if (!out->file[i].size || out->file[i].size > LARGEST)
+        if (*at != ' ' || at[1] < '0' || at[1] > '9')
             return -1;
+        char *end = 0;
+        errno = 0;
+        unsigned long bytes = strtoul(at + 1, &end, 10);
+        if (errno || !end || end == at + 1 || (*end != '\n' && *end != '\r' && *end != '\0'))
+            return -1;
+        if (!bytes || bytes > LARGEST)
+            return -1;
+        out->file[i].size = (size_t)bytes;
     }
     return 0;
 }
@@ -299,11 +306,30 @@ static void bring_back(size_t count)
 
 /* ---- the new service ---- */
 
+static long long update_now_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (long long)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static int poll_until(int fd, short what, long long until)
+{
+    for (long long left; (left = until - update_now_ms()) > 0;) {
+        struct pollfd wait = {fd, what, 0};
+        int ready = poll(&wait, 1, (int)left);
+        if (ready > 0)
+            return 1;
+        if (ready == 0 || errno != EINTR)
+            return 0;
+    }
+    return 0;
+}
+
 static int send_to_loader(const char *path)
 {
     static char data[65536];
     struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(LOADER_PORT)};
-    struct timeval limit = {5, 0};
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int in = open(path, O_RDONLY), fd = in < 0 ? -1 : socket(AF_INET, SOCK_STREAM, 0), result = -1;
     if (fd >= 0) {
@@ -311,25 +337,44 @@ static int send_to_loader(const char *path)
         fcntl(fd, F_SETFL, O_NONBLOCK);
         int error = connect(fd, (struct sockaddr *)&address, sizeof(address)) ? errno : 0;
         socklen_t length = sizeof(error);
-        struct pollfd wait = {fd, POLLOUT, 0};
         if (error == EINPROGRESS &&
-            (poll(&wait, 1, 3000) <= 0 || getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length)))
+            (!poll_until(fd, POLLOUT, update_now_ms() + 3000) ||
+             getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &length)))
             error = ETIMEDOUT;
-        fcntl(fd, F_SETFL, 0);
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof(limit));
         ssize_t got = -1;
-        while (!error && (got = read(in, data, sizeof(data))) > 0)
-            for (ssize_t sent = 0, done; sent < got; sent += done)
-                if ((done = send(fd, data + sent, (size_t)(got - sent), MSG_NOSIGNAL)) <= 0) {
+        while (!error) {
+            got = read(in, data, sizeof(data));
+            if (got < 0 && errno == EINTR)
+                continue;
+            if (got <= 0)
+                break;
+            long long until = update_now_ms() + 5000;
+            for (ssize_t sent = 0; sent < got;) {
+                ssize_t done = send(fd, data + sent, (size_t)(got - sent), MSG_NOSIGNAL);
+                if (done > 0) {
+                    sent += done;
+                    until = update_now_ms() + 5000;
+                } else if (done < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) {
+                    if (!poll_until(fd, POLLOUT, until)) {
+                        error = ETIMEDOUT;
+                        break;
+                    }
+                } else {
                     error = EIO;
                     break;
                 }
+            }
+        }
         result = error || got ? -1 : 0;
         shutdown(fd, SHUT_WR);
-        limit.tv_sec = 2; /* closing too early may cut it short */
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof(limit));
-        while (!result && recv(fd, data, sizeof(data), 0) > 0)
-            ;
+        long long drain_until = update_now_ms() + 3000; /* closing too early may cut it short */
+        while (!result && poll_until(fd, POLLIN, drain_until)) {
+            ssize_t tail = recv(fd, data, sizeof(data), MSG_DONTWAIT);
+            if (tail < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))
+                continue;
+            if (tail <= 0)
+                break;
+        }
         close(fd);
     }
     if (in >= 0)

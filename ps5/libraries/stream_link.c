@@ -125,15 +125,19 @@ static int seen_recently(void)
         return 0;
     sceKernelGettimeofday(now);
     for (const char *at = text; *at;) {
-        int64_t time = 0;
+        uint64_t time = 0;
+        int digits = 0;
         for (int field = 0; field < 2; at++)
             if (!*at || *at == '\n')
                 break;
             else
                 field += *at == ' ';
-        while (*at >= '0' && *at <= '9')
-            time = time * 10 + *at++ - '0';
-        if (time + 30 >= now[0])
+        while (*at >= '0' && *at <= '9') {
+            uint64_t digit = (uint64_t)(*at++ - '0');
+            time = time > (UINT64_MAX - digit) / 10 ? UINT64_MAX : time * 10 + digit;
+            digits = 1;
+        }
+        if (digits && (now[0] <= 0 || time >= (uint64_t)now[0] || (uint64_t)now[0] - time <= 30))
             return 1;
         while (*at && *at++ != '\n')
             ;

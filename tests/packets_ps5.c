@@ -185,12 +185,95 @@ static void marks(void)
     CHECK(host_marks == 2);
 }
 
+static void edge_cases(void)
+{
+    enter(1);
+    uint32_t session = g_session;
+
+    /* Overflowing net_video sizes must be rejected cleanly without wrapping size + sizeof(frame). */
+    avr_frame frame = {.frame = 1};
+    uint8_t tiny[4] = {0};
+    g_sent = 0;
+    net_video(&frame, tiny, 0xFFFFFFF0u);
+    net_video(&frame, tiny, 0xFFFFFFFFu);
+    CHECK(!g_sent, "overflowing video size sent %u packets", g_sent);
+
+    /* AVR_STATS with huge packet/loss counts must not overflow bitrate adaptation or loss checks. */
+    avr_stats stats = PACKET(avr_stats, AVR_STATS);
+    stats.packets = 0xFFFFFFFFu;
+    stats.lost_packets = 0xFFFFFFFFu;
+    stats.lost_frames = 0xFFFFFFFFu;
+    stats.frames = 0xFFFFFFFFu;
+    DELIVER(stats);
+    CHECK(net_bitrate() >= 4000 && net_bitrate() <= 30000);
+    (void)net_losing();
+
+    /* AVR_VIEW with NaN/Inf/out-of-range must be ignored; valid tangents accepted. */
+    float view[4] = {0};
+    avr_view bad_view = PACKET(avr_view, AVR_VIEW);
+    bad_view.tangents[0] = 0.0f / 0.0f;
+    bad_view.tangents[1] = 1.0f / 0.0f;
+    bad_view.tangents[2] = -1.0f;
+    bad_view.tangents[3] = 10.0f;
+    DELIVER(bad_view);
+    CHECK(!net_view(view), "accepted NaN/Inf view");
+    avr_view good_view = PACKET(avr_view, AVR_VIEW);
+    good_view.tangents[0] = 1.1f;
+    good_view.tangents[1] = 0.95f;
+    good_view.tangents[2] = 1.05f;
+    good_view.tangents[3] = 1.0f;
+    DELIVER(good_view);
+    CHECK(net_view(view) && view[0] > 1.0f);
+
+    /* AVR_PACE extreme values, AVR_DEVICE, AVR_STALL, AVR_PAD. */
+    avr_pace pace = PACKET(avr_pace, AVR_PACE);
+    pace.later_us = INT32_MIN;
+    DELIVER(pace);
+    pace.later_us = INT32_MAX;
+    DELIVER(pace);
+    avr_device dev = PACKET(avr_device, AVR_DEVICE);
+    dev.battery = 255;
+    dev.charging = 1;
+    DELIVER(dev);
+    avr_device out_dev = {0};
+    uint32_t out_lat = 0;
+    CHECK(net_headset(&out_dev, &out_lat) && out_dev.battery == 255);
+    avr_stall stall = PACKET(avr_stall, AVR_STALL);
+    stall.late = 0xFFFF;
+    stall.game = 0xFFFF;
+    stall.longest_us = 0xFFFFFFFFu;
+    DELIVER(stall);
+    avr_pad pad = PACKET(avr_pad, AVR_PAD);
+    pad.sequence = 1;
+    pad.buttons = 0xFFFFFFFFu;
+    DELIVER(pad);
+
+    /* AVR_STATE sequence wrap-around across UINT32_MAX -> 0 -> 1. */
+    g_last_state = 0xFFFFFFFEu;
+    avr_state st = PACKET(avr_state, AVR_STATE);
+    st.sequence = 0xFFFFFFFDu; /* stale: ignored */
+    DELIVER(st);
+    CHECK(g_last_state == 0xFFFFFFFEu);
+    st.sequence = 0xFFFFFFFFu;
+    DELIVER(st);
+    CHECK(g_last_state == 0xFFFFFFFFu);
+    st.sequence = 0; /* wrapped newer */
+    DELIVER(st);
+    CHECK(g_last_state == 0);
+    st.sequence = 1;
+    DELIVER(st);
+    CHECK(g_last_state == 1);
+    CHECK(g_session == session);
+}
+
 static void random_packets(void)
 {
     static const struct { uint8_t type; uint16_t size; } kinds[] = {
         {AVR_JOIN, sizeof(avr_join)}, {AVR_STATE, sizeof(avr_state)}, {AVR_LOST, sizeof(avr_lost)},
         {AVR_KEY, sizeof(avr_key)}, {AVR_ASK_CLOCK, sizeof(avr_clock)}, {AVR_STATS, sizeof(avr_stats)},
-        {AVR_BYE, sizeof(avr_header)}};
+        {AVR_BYE, sizeof(avr_header)}, {AVR_PAD, sizeof(avr_pad)}, {AVR_DEVICE, sizeof(avr_device)},
+        {AVR_VIEW, sizeof(avr_view)}, {AVR_PACE, sizeof(avr_pace)}, {AVR_STALL, sizeof(avr_stall)},
+        {AVR_MARK, sizeof(avr_mark)}};
     static uint8_t video[60000];
     uint8_t data[2048], result[0x1A8] = {0};
     stream_hand hand;
@@ -206,7 +289,8 @@ static void random_packets(void)
             avr_frame frame = {.frame = ++frame_number};
             net_video(&frame, video, (uint32_t)rand() % sizeof(video));
         }
-        size_t kind = (size_t)rand() % 7, size = rand() % 8 ? kinds[kind].size : (size_t)rand() % sizeof(data);
+        size_t kind = (size_t)rand() % (sizeof(kinds) / sizeof(*kinds));
+        size_t size = rand() % 8 ? kinds[kind].size : (size_t)rand() % sizeof(data);
         for (size_t i = 0; i < size; i++)
             data[i] = rand() % 3 ? (uint8_t)rand() : (uint8_t)(rand() % 2 * 255);
         avr_header head = {AVR_MAGIC, AVR_VERSION, kinds[kind].type, (uint16_t)size, g_session};
@@ -230,7 +314,9 @@ static void lists(void)
 {
     static const char *const texts[] = {
         "", "\n\n", "1", "1.2.3.4", "1.2.3.4 ", "999999999999.1.1.1 AB 99999999999999999999 x\n",
-        "....", "1.2.3.4 ZZ zz\n5.6.7.8", "192.168.0.9 1234 99999999999 Quest 2\n"};
+        "....", "1.2.3.4 ZZ zz\n5.6.7.8", "192.168.0.9 1234 99999999999 Quest 2\n",
+        "256.1.1.1 1234 99999999999 bad\n", "1.2.3.4.5 1234 99999999999 bad\n",
+        "10.0.0.5 1234 999999999999999999999999999 huge\n"};
     uint32_t out[8];
     for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); i++) {
         os_write_file(SEEN, texts[i], strlen(texts[i]));
@@ -238,6 +324,8 @@ static void lists(void)
         CHECK(count <= 1, "%u", count);
         if (i == 8)
             CHECK(count == 1 && out[0] == 0x0900A8C0, "%u %x", count, out[0]);
+        if (i == 9 || i == 10)
+            CHECK(count == 0, "accepted invalid IP at %zu", i);
     }
     char many[4096] = "";
     for (int i = 0; i < 90; i++)
@@ -264,6 +352,7 @@ int main(void)
     run_case("another session, address and version", strangers);
     run_case("crooked headset lists", lists);
     run_case("marked moments", marks);
+    run_case("overflow, NaN and wrap edge cases", edge_cases);
     run_case("random packets", random_packets);
     return finish("packets on the PS5");
 }

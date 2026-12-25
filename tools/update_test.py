@@ -108,10 +108,11 @@ def serve(case):
     class Answer(BaseHTTPRequestHandler):
         def do_GET(self):
             name = self.path.rsplit("/", 1)[-1]
-            file = ROOT / "dist" / name
+            # Only a name found in the folder: on Windows "..\\" and "C:\\" would leave it.
+            file = next((f for f in (ROOT / "dist").iterdir() if f.name == name and f.is_file()), None)
             if self.path == "/update.txt":
                 data = listed
-            elif self.path == f"/v{OFFERED}/{name}" and file.is_file():
+            elif self.path == f"/v{OFFERED}/{name}" and file:
                 data = file.read_bytes()
             else:
                 return self.send_error(404)

@@ -27,24 +27,45 @@ static void *g_thread;
 static int g_running;
 
 static os_address g_peer;
+static uint64_t g_peer_ep; /* atomic ip | (port << 32), read by video/sound/rumble threads */
 static uint32_t g_session; /* 0 = nobody connected */
 static uint64_t g_device, g_heard;
-static char g_name[33];
+static char g_name[33];    /* network thread only */
 static int g_want_key;
 static uint32_t g_last_state;
 static uint32_t g_kbits;
-static avr_stats g_stats;
+static avr_stats g_stats;  /* network thread only */
+static uint64_t g_stats_pkts; /* atomic (lost_packets << 32) | packets */
+static uint32_t g_stats_lost_frames, g_stats_latency, g_stats_decode;
 static uint32_t g_late; /* pictures shown late, for the next STATS */
 static uint64_t g_sent_bytes;
-static avr_view g_view;       /* what it shows; the same */
 static uint8_t g_depth;      /* bits a colour it decodes */
 static uint64_t g_paced;     /* when it last said how late the pictures may come; 0 = nothing to undo */
-static avr_device g_headset; /* what the headset said about itself; header.session = whose it is */
 static avr_mark g_mark;      /* the last moment marked, for notes_thread to write */
 static int g_mark_new;
 static void *g_notes; /* thread that writes state.txt: the disk may take long, and poses cannot wait */
 static uint32_t g_refused; /* sends in a row the system did not take */
 static uint64_t g_rest_until; /* with the network gone, no point in trying each packet */
+static uint64_t g_renewed;    /* when the socket was last replaced */
+
+typedef struct {
+    uint32_t session;
+    char name[36];
+} net_name_copy;
+typedef struct {
+    avr_device device __attribute__((aligned(4)));
+} net_device_copy;
+typedef struct {
+    avr_view view __attribute__((aligned(4)));
+} net_view_copy;
+_Static_assert(sizeof(net_name_copy) % 4 == 0, "net_name_copy");
+_Static_assert(sizeof(net_device_copy) % 4 == 0, "net_device_copy");
+_Static_assert(sizeof(net_view_copy) % 4 == 0, "net_view_copy");
+
+static stream_pass g_name_pass, g_headset_pass, g_view_pass;
+static uint32_t g_name_copies[STREAM_COPIES(net_name_copy)];
+static uint32_t g_headset_copies[STREAM_COPIES(net_device_copy)];
+static uint32_t g_view_copies[STREAM_COPIES(net_view_copy)];
 
 /* ---- sending ---- */
 
@@ -53,18 +74,38 @@ static os_address address_of(uint32_t ip, uint16_t port)
     return (os_address){OS_INET_SIZE, OS_INET, (uint16_t)(port << 8 | port >> 8), ip, {0}};
 }
 
+static os_address peer_address(void)
+{
+    uint64_t ep = __atomic_load_n(&g_peer_ep, __ATOMIC_ACQUIRE);
+    return (os_address){OS_INET_SIZE, OS_INET, (uint16_t)(ep >> 32), (uint32_t)ep, {0}};
+}
+
+static void set_peer(const os_address *peer)
+{
+    g_peer = *peer;
+    __atomic_store_n(&g_peer_ep, (uint64_t)peer->address | (uint64_t)peer->port << 32, __ATOMIC_RELEASE);
+}
+
 #define REFUSED_LIMIT 64u
 #define REST_US 100000u
 
-static void send_to(const os_address *to, const void *data, size_t size)
+static void send_raw(const os_address *to, const void *data, size_t size, int track_errors)
 {
     int fd = __atomic_load_n(&g_socket, __ATOMIC_ACQUIRE);
     if (fd < 0)
         return;
-    if (sendto(fd, data, size, OS_NO_WAIT, to, sizeof(*to)) >= 0)
+    int64_t done = sendto(fd, data, size, OS_NO_WAIT, to, sizeof(*to));
+    if (!track_errors)
+        return;
+    if (done >= 0)
         __atomic_store_n(&g_refused, 0, __ATOMIC_RELAXED);
     else if (__atomic_add_fetch(&g_refused, 1, __ATOMIC_RELAXED) % REFUSED_LIMIT == 0)
         __atomic_store_n(&g_rest_until, vr_time_us() + REST_US, __ATOMIC_RELEASE);
+}
+
+static void send_to(const os_address *to, const void *data, size_t size)
+{
+    send_raw(to, data, size, 1);
 }
 
 static int resting(void)
@@ -72,31 +113,35 @@ static int resting(void)
     return vr_time_us() < __atomic_load_n(&g_rest_until, __ATOMIC_ACQUIRE);
 }
 
+static avr_header header_of(uint8_t type, size_t size, uint32_t session)
+{
+    return (avr_header){AVR_MAGIC, AVR_VERSION, type, (uint16_t)size, session};
+}
+
 static avr_header header(uint8_t type, size_t size)
 {
-    return (avr_header){AVR_MAGIC, AVR_VERSION, type, (uint16_t)size, g_session};
+    return header_of(type, size, __atomic_load_n(&g_session, __ATOMIC_ACQUIRE));
 }
 
 static void send_hello(uint32_t ip)
 {
-    avr_hello hello = {.header = header(AVR_HELLO, sizeof(hello))};
-    hello.header.session = 0;
+    avr_hello hello = {.header = header_of(AVR_HELLO, sizeof(hello), 0)};
     for (int i = 0; i < 15 && g_api->title[i]; i++)
         hello.title[i] = g_api->title[i];
     os_address to = address_of(ip, AVR_PORT_HEADSET);
     send_to(&to, &hello, sizeof(hello));
 }
 
-/* The service has to know at once: it is the one that stops showing the PS5 screen. */
+/* The service has to know at once: it is the one that stops showing the PS5 screen.
+ * Loopback sends must not reset external send failure tracking during a network drop. */
 static void send_game(void)
 {
-    avr_game game = {.header = header(AVR_GAME, sizeof(game)), .vr = (uint8_t)net_may_call(),
+    avr_game game = {.header = header_of(AVR_GAME, sizeof(game), 0), .vr = (uint8_t)net_may_call(),
                      .linked = (uint8_t)net_connected()};
-    game.header.session = 0;
     for (int i = 0; i < 15 && g_api->title[i]; i++)
         game.title[i] = g_api->title[i];
     os_address to = address_of(0x0100007F, AVR_PORT_DAEMON);
-    send_to(&to, &game, sizeof(game));
+    send_raw(&to, &game, sizeof(game), 0);
 }
 
 static void send_session(const os_address *to, int state)
@@ -161,21 +206,40 @@ static uint32_t seen_headsets(uint32_t *out, uint32_t capacity, uint64_t max_age
     uint64_t now = os_unix_time();
     for (const char *at = text; *at && count < capacity; at = skip_line(at)) {
         uint32_t ip = 0;
-        for (int part = 0; part < 4; part++) {
+        int ok = 1;
+        for (int part = 0; part < 4 && ok; part++) {
             uint32_t value = 0;
-            while (*at >= '0' && *at <= '9')
-                value = value * 10 + (uint32_t)(*at++ - '0');
-            ip |= (value & 255) << part * 8;
-            at += *at == '.';
+            int digits = 0;
+            while (*at >= '0' && *at <= '9') {
+                if (value <= 255)
+                    value = value * 10 + (uint32_t)(*at - '0');
+                at++;
+                digits = 1;
+            }
+            if (!digits || value > 255 || (part < 3 && *at != '.'))
+                ok = 0;
+            else
+                ip |= value << part * 8;
+            if (part < 3 && *at == '.')
+                at++;
         }
-        at += *at == ' ';
+        if (!ok || *at != ' ')
+            continue;
+        at++;
+        int hex_digits = 0;
         while (hex_value(*at) >= 0)
-            at++;
-        at += *at == ' ';
+            at++, hex_digits = 1;
+        if (!hex_digits || *at != ' ')
+            continue;
+        at++;
         uint64_t time = 0;
-        while (*at >= '0' && *at <= '9')
-            time = time * 10 + (uint64_t)(*at++ - '0');
-        if (ip && time + max_age >= now)
+        int time_digits = 0;
+        while (*at >= '0' && *at <= '9') {
+            uint64_t digit = (uint64_t)(*at++ - '0');
+            time = time > (UINT64_MAX - digit) / 10 ? UINT64_MAX : time * 10 + digit;
+            time_digits = 1;
+        }
+        if (ip && time_digits && (time >= now || now - time <= max_age))
             out[count++] = ip;
     }
     return count;
@@ -186,29 +250,39 @@ static uint32_t seen_headsets(uint32_t *out, uint32_t capacity, uint64_t max_age
 #define RING 2048u
 #define FRAMES 64u
 typedef struct {
-    uint32_t holds; /* the frame it is of; 0 = being written */
+    uint32_t lock;  /* 0 = idle, 1 = writer or reader holds this slot */
+    uint32_t holds; /* the frame it is of; 0 = empty */
     avr_video video;
     uint8_t data[AVR_CHUNK];
 } packet;
 static packet g_ring[RING];
-static struct { uint32_t frame, start, count; } g_frames[FRAMES];
+/* Packed atomically: bits [53:22] frame, [21:11] start % RING, [10:0] count. */
+static uint64_t g_frames[FRAMES];
 static uint32_t g_next;
 
 static void resend(const avr_lost *lost)
 {
-    uint32_t frame = lost->frame, start = g_frames[frame % FRAMES].start;
-    if (!g_frames[frame % FRAMES].count || g_frames[frame % FRAMES].frame != frame ||
-        lost->count > 64)
+    uint32_t frame = lost->frame;
+    uint64_t entry = __atomic_load_n(&g_frames[frame % FRAMES], __ATOMIC_ACQUIRE);
+    uint32_t f = (uint32_t)(entry >> 22), start = (uint32_t)((entry >> 11) & (RING - 1));
+    uint32_t count = (uint32_t)(entry & 0x7FFu);
+    if (!count || f != frame || lost->count > 64)
         return;
     static packet copy; /* network thread only */
     for (uint32_t i = 0; i < lost->count; i++) {
-        const packet *p = &g_ring[(start + lost->index[i]) % RING];
-        if (__atomic_load_n(&p->holds, __ATOMIC_ACQUIRE) != frame)
+        uint16_t idx = lost->index[i];
+        if (idx >= count)
             continue;
-        memcpy(&copy, p, sizeof(copy));
-        __atomic_thread_fence(__ATOMIC_ACQUIRE);
-        /* The video thread may have reused the place meanwhile: it clears the number first. */
-        if (__atomic_load_n(&p->holds, __ATOMIC_RELAXED) == frame && copy.video.index == lost->index[i])
+        packet *p = &g_ring[(start + idx) % RING];
+        if (__atomic_exchange_n(&p->lock, 1, __ATOMIC_ACQUIRE))
+            continue; /* writer is overwriting this slot right now */
+        int hit = p->holds == frame && p->video.index == idx &&
+                  p->video.header.size >= sizeof(avr_video) &&
+                  p->video.header.size <= sizeof(avr_video) + AVR_CHUNK;
+        if (hit)
+            memcpy(&copy.video, &p->video, p->video.header.size);
+        __atomic_store_n(&p->lock, 0, __ATOMIC_RELEASE);
+        if (hit)
             send_to(&g_peer, &copy.video, copy.video.header.size);
     }
 }
@@ -226,20 +300,22 @@ static uint32_t g_gap = GAP_US;
 static void spread(const avr_stats *stats)
 {
     static uint32_t clean, logged;
-    uint32_t total = stats->packets + stats->lost_packets, gap = g_gap;
+    uint64_t lost = stats->lost_packets, total = lost + stats->packets;
+    uint32_t current = __atomic_load_n(&g_gap, __ATOMIC_RELAXED), gap = current;
     if (total < 100)
         return; /* too few to say anything */
-    if (stats->lost_frames || stats->lost_packets * 50 > total) {
+    if (stats->lost_frames || lost * 50 > total) {
         clean = 0;
         gap = gap + gap / 2 > MAX_GAP_US ? MAX_GAP_US : gap + gap / 2;
-    } else if (stats->lost_packets * 200 > total) {
+    } else if (lost * 200 > total) {
         clean = 0;
     } else if (gap > GAP_US && ++clean >= GAP_CLEAN) {
         clean = 0;
         gap = gap - gap / 8 < GAP_US ? GAP_US : gap - gap / 8;
     }
-    if (gap > g_gap && vr_should_log(&logged))
-        vr_log("  net: %u of %u packets lost, bursts %u us apart\n", stats->lost_packets, total, gap);
+    if (gap > current && vr_should_log(&logged))
+        vr_log("  net: %u of %u packets lost, bursts %u us apart\n", stats->lost_packets,
+               total > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)total, gap);
     __atomic_store_n(&g_gap, gap, __ATOMIC_RELAXED);
 }
 
@@ -252,62 +328,77 @@ static uint32_t gap_for(uint32_t packets)
 
 void net_video(const avr_frame *frame, const uint8_t *data, uint32_t size)
 {
-    uint32_t total = size + sizeof(*frame), count = (total + AVR_CHUNK - 1) / AVR_CHUNK;
-    if (!net_connected())
+    uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    os_address peer = peer_address();
+    if (!session || !peer.address)
         return;
     if (resting()) { /* the headset lost what comes next anyway */
         __atomic_store_n(&g_want_key, 1, __ATOMIC_RELEASE);
         return;
     }
-    if (count > AVR_MAX_CHUNKS) {
+    if (size > AVR_MAX_CHUNKS * AVR_CHUNK - sizeof(*frame)) {
         vr_log("  net: a picture of %u bytes does not fit\n", size);
         __atomic_store_n(&g_want_key, 1, __ATOMIC_RELEASE);
         return;
     }
+    uint32_t total = size + (uint32_t)sizeof(*frame), count = (total + AVR_CHUNK - 1) / AVR_CHUNK;
     uint32_t start = g_next, done = 0, gap = gap_for(count);
-    g_frames[frame->frame % FRAMES].frame = 0;
-    g_frames[frame->frame % FRAMES].start = start;
-    g_frames[frame->frame % FRAMES].count = count;
-    g_frames[frame->frame % FRAMES].frame = frame->frame;
+    uint64_t packed = ((uint64_t)frame->frame << 22) | ((uint64_t)(start & (RING - 1)) << 11) | (uint64_t)count;
+    __atomic_store_n(&g_frames[frame->frame % FRAMES], packed, __ATOMIC_RELEASE);
+    static packet fallback; /* video thread only: used if resend() holds a wrapped slot */
     for (uint32_t i = 0; i < count; i++) {
+        if (resting() || __atomic_load_n(&g_session, __ATOMIC_ACQUIRE) != session) {
+            __atomic_store_n(&g_want_key, 1, __ATOMIC_RELEASE);
+            break;
+        }
         packet *p = &g_ring[(start + i) % RING];
+        int locked = !__atomic_exchange_n(&p->lock, 1, __ATOMIC_ACQUIRE);
+        packet *dst = locked ? p : &fallback;
         uint32_t chunk = total - done < AVR_CHUNK ? total - done : AVR_CHUNK, at = 0;
-        __atomic_store_n(&p->holds, 0, __ATOMIC_RELAXED);
-        __atomic_thread_fence(__ATOMIC_RELEASE);
         if (!i) {
-            memcpy(p->data, frame, sizeof(*frame));
+            memcpy(dst->data, frame, sizeof(*frame));
             at = sizeof(*frame);
         }
-        memcpy(p->data + at, data + done + at - sizeof(*frame), chunk - at);
-        p->video = (avr_video){header(AVR_VIDEO, sizeof(avr_video) + chunk), frame->frame,
-                               (uint16_t)i, (uint16_t)count, total, vr_time_us()};
-        __atomic_store_n(&p->holds, frame->frame, __ATOMIC_RELEASE);
-        send_to(&g_peer, &p->video, sizeof(avr_video) + chunk);
+        memcpy(dst->data + at, data + done + at - sizeof(*frame), chunk - at);
+        dst->video = (avr_video){header_of(AVR_VIDEO, sizeof(avr_video) + chunk, session), frame->frame,
+                                 (uint16_t)i, (uint16_t)count, total, vr_time_us()};
+        if (locked) {
+            dst->holds = frame->frame;
+            __atomic_store_n(&p->lock, 0, __ATOMIC_RELEASE);
+        }
+        send_to(&peer, &dst->video, sizeof(avr_video) + chunk);
         done += chunk;
         if (i % BURST == BURST - 1 && i + 1 < count)
             sceKernelUsleep(gap);
     }
     g_next = start + count;
-    __atomic_fetch_add(&g_sent_bytes, total, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&g_sent_bytes, done, __ATOMIC_RELAXED);
 }
 
 void net_sound(const int16_t *samples, uint32_t sequence, uint64_t time)
 {
-    avr_sound sound = {.header = header(AVR_SOUND, sizeof(sound)), .sequence = sequence,
-                       .time = time};
-    if (!net_connected() || resting())
+    uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    os_address peer = peer_address();
+    if (!session || !peer.address || resting())
         return;
+    avr_sound sound = {.header = header_of(AVR_SOUND, sizeof(sound), session), .sequence = sequence,
+                       .time = time};
     memcpy(sound.samples, samples, sizeof(sound.samples));
-    send_to(&g_peer, &sound, sizeof(sound));
+    send_to(&peer, &sound, sizeof(sound));
 }
 
 void net_rumble(int hand, uint8_t strength)
 {
     static uint8_t now[2];
-    now[hand & 1] = strength;
-    avr_rumble rumble = {header(AVR_RUMBLE, sizeof(rumble)), {now[0], now[1]}};
-    if (net_connected())
-        send_to(&g_peer, &rumble, sizeof(rumble));
+    __atomic_store_n(&now[hand & 1], strength, __ATOMIC_RELAXED);
+    uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    os_address peer = peer_address();
+    if (!session || !peer.address || resting())
+        return;
+    avr_rumble rumble = {header_of(AVR_RUMBLE, sizeof(rumble), session),
+                         {__atomic_load_n(&now[0], __ATOMIC_RELAXED),
+                          __atomic_load_n(&now[1], __ATOMIC_RELAXED)}};
+    send_to(&peer, &rumble, sizeof(rumble));
 }
 
 /* ---- receiving ---- */
@@ -330,12 +421,15 @@ uint32_t net_bitrate(void)
 int net_headset(avr_device *device, uint32_t *latency_us)
 {
     uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
-    *device = g_headset;
-    *latency_us = g_stats.latency_us;
-    if (!session || device->header.session != session) {
-        memset(device, 0, sizeof(*device));
-        device->battery = 255;
+    net_device_copy copy;
+    *latency_us = __atomic_load_n(&g_stats_latency, __ATOMIC_RELAXED);
+    if (session && stream_take(&g_headset_pass, g_headset_copies, &copy, sizeof(copy)) &&
+        copy.device.header.session == session) {
+        *device = copy.device;
+        return 1;
     }
+    memset(device, 0, sizeof(*device));
+    device->battery = 255;
     return session != 0;
 }
 
@@ -347,10 +441,12 @@ int net_depth(void)
 int net_view(float tangents[4])
 {
     uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
-    if (!session || g_view.header.session != session)
+    net_view_copy copy;
+    if (!session || !stream_take(&g_view_pass, g_view_copies, &copy, sizeof(copy)) ||
+        copy.view.header.session != session)
         return 0;
     for (int i = 0; i < 4; i++) {
-        tangents[i] = g_view.tangents[i];
+        tangents[i] = copy.view.tangents[i];
         if (!(tangents[i] > 0.5f && tangents[i] < 4.0f))
             return 0;
     }
@@ -359,7 +455,9 @@ int net_view(float tangents[4])
 
 int net_losing(void)
 {
-    return g_stats.lost_frames || g_stats.lost_packets * 25 > g_stats.packets + g_stats.lost_packets;
+    uint64_t pkts = __atomic_load_n(&g_stats_pkts, __ATOMIC_RELAXED);
+    uint64_t packets = (uint32_t)pkts, lost = pkts >> 32;
+    return __atomic_load_n(&g_stats_lost_frames, __ATOMIC_RELAXED) || lost * 25 > packets + lost;
 }
 
 /* ---- automatic bitrate ----
@@ -413,10 +511,11 @@ static int above_usual(uint32_t *usual, uint32_t value, uint32_t margin)
 }
 
 /* Two steps for each doubling: 4, 6, 8, 12, 16, 24... packets. */
-static uint32_t size_of(uint32_t packets, uint32_t frames)
+static uint32_t size_of(uint64_t packets, uint32_t frames)
 {
-    uint32_t each = packets / (frames ? frames : 1), step = 0;
-    for (uint32_t limit = 4; step < SIZES - 1; limit *= 2, step += 2) {
+    uint64_t each = packets / (frames ? frames : 1);
+    uint32_t step = 0;
+    for (uint64_t limit = 4; step < SIZES - 1; limit *= 2, step += 2) {
         if (each < limit)
             return step;
         if (each < limit + limit / 2)
@@ -432,11 +531,11 @@ static usual_delay *usual_of(uint32_t size, uint32_t delay, uint32_t decode)
     usual_delay *own = &g_adapt.usual[size];
     if (own->delay || !delay)
         return own;
-    uint32_t most = 0xFFFFFFFFu, most_decode = 0xFFFFFFFFu;
+    uint64_t most = 0xFFFFFFFFu, most_decode = 0xFFFFFFFFu;
     for (uint32_t i = size; i-- > 0;)
         if (g_adapt.usual[i].delay) {
-            most = g_adapt.usual[i].delay + HEAVIER;
-            most_decode = g_adapt.usual[i].decode + DECODE_MARGIN;
+            most = (uint64_t)g_adapt.usual[i].delay + HEAVIER;
+            most_decode = (uint64_t)g_adapt.usual[i].decode + DECODE_MARGIN;
             break;
         }
     for (uint32_t i = size + 1; i < SIZES; i++)
@@ -445,14 +544,15 @@ static usual_delay *usual_of(uint32_t size, uint32_t delay, uint32_t decode)
             most_decode = g_adapt.usual[i].decode < most_decode ? g_adapt.usual[i].decode : most_decode;
             break;
         }
-    own->delay = delay < most ? delay : most;
-    own->decode = decode < most_decode ? decode : most_decode;
+    own->delay = delay < most ? delay : (uint32_t)(most > 0xFFFFFFFFu ? 0xFFFFFFFFu : most);
+    own->decode = decode < most_decode ? decode : (uint32_t)(most_decode > 0xFFFFFFFFu ? 0xFFFFFFFFu : most_decode);
     return own;
 }
 
 static void adapt(const avr_stats *stats)
 {
-    uint32_t limit = (uint32_t)CONFIG->bitrate, now = g_kbits, late = g_late;
+    uint32_t limit = (uint32_t)CONFIG->bitrate, current = __atomic_load_n(&g_kbits, __ATOMIC_RELAXED);
+    uint32_t now = current, late = g_late;
     g_late = 0;
     if (!CONFIG->adaptive || (!stats->packets && !stats->lost_packets && !stats->lost_frames))
         return; /* no video in this report */
@@ -462,7 +562,7 @@ static void adapt(const avr_stats *stats)
     int heavy = stats->lost_frames > 2 || lost * 10 > total;
     /* A black screen takes a few packets: how fast those arrive says nothing about a real picture. */
     int slow = 0;
-    usual_delay *usual = &g_adapt.usual[size_of((uint32_t)total, stats->frames)];
+    usual_delay *usual = &g_adapt.usual[size_of(total, stats->frames)];
     if (stats->frames && total * AVR_CHUNK * 16 / 1000 >= now / 3) {
         usual = usual_of((uint32_t)(usual - g_adapt.usual), stats->latency_us, stats->decode_us);
         slow = above_usual(&usual->delay, stats->latency_us, late > 1 ? LATE_MARGIN : DELAY_MARGIN) |
@@ -483,8 +583,8 @@ static void adapt(const avr_stats *stats)
     if (g_adapt.cut_from && now <= low) {
         uint32_t before = g_adapt.cut_from;
         g_adapt.cut_from = 0;
-        if (stats->latency_us + 10000 > g_adapt.cut_delay &&
-            stats->decode_us + DECODE_MARGIN / 2 > g_adapt.cut_decode) {
+        if ((uint64_t)stats->latency_us + 10000 > g_adapt.cut_delay &&
+            (uint64_t)stats->decode_us + DECODE_MARGIN / 2 > g_adapt.cut_decode) {
             /* Even the lowest rate changed nothing: this is what the game takes, not the network. */
             memset(g_adapt.usual, 0, sizeof(g_adapt.usual));
             *usual = (usual_delay){stats->latency_us, stats->decode_us};
@@ -507,18 +607,19 @@ static void adapt(const avr_stats *stats)
         now = trying ? now - now / 8 : now - now / 4;
         now = now < low ? low : now;
         g_adapt.bad = 0;
-        if (!g_adapt.cut_from && !heavy && stats->lost_frames <= 1 && lost * 25 <= total && now != g_kbits) {
-            g_adapt.cut_from = g_kbits;
+        if (!g_adapt.cut_from && !heavy && stats->lost_frames <= 1 && lost * 25 <= total && now != current) {
+            g_adapt.cut_from = current;
             g_adapt.cut_delay = stats->latency_us;
             g_adapt.cut_decode = stats->decode_us;
         }
         g_adapt.wait = SETTLE;
         g_adapt.since_raise = TRY;
         static uint32_t logged;
-        if (now != g_kbits && vr_should_log(&logged))
+        if (now != current && vr_should_log(&logged))
             vr_log("  net: bitrate %u -> %u (frames lost %u, packets %u of %u, delay %u us, usual %u, "
-                   "decode %u us, usual %u)\n", g_kbits, now, stats->lost_frames, stats->lost_packets,
-                   (uint32_t)total, stats->latency_us, usual->delay, stats->decode_us, usual->decode);
+                   "decode %u us, usual %u)\n", current, now, stats->lost_frames, stats->lost_packets,
+                   total > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)total, stats->latency_us, usual->delay,
+                   stats->decode_us, usual->decode);
     } else {
         g_adapt.bad = 0;
         if (slow || stats->lost_frames || now >= limit)
@@ -536,6 +637,15 @@ static void adapt(const avr_stats *stats)
     __atomic_store_n(&g_kbits, now > limit ? limit : now, __ATOMIC_RELAXED);
 }
 
+static void reset_stats_live(void)
+{
+    memset(&g_stats, 0, sizeof(g_stats));
+    __atomic_store_n(&g_stats_pkts, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_stats_lost_frames, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_stats_latency, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_stats_decode, 0, __ATOMIC_RELAXED);
+}
+
 static void join(const avr_join *join_, const os_address *from, uint64_t now)
 {
     char name[33];
@@ -544,8 +654,9 @@ static void join(const avr_join *join_, const os_address *from, uint64_t now)
         name[length] = join_->name[length] >= ' ' && join_->name[length] < 127
                            ? join_->name[length] : '?';
     name[length] = '\0';
-    int same = g_session && g_device == join_->device;
-    if (g_session && !same)
+    uint32_t current = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    int same = current && g_device == join_->device;
+    if (current && !same)
         return; /* another headset is in use */
     if (same && from->address != g_peer.address && now - g_heard < ALIVE_US)
         return; /* the same headset by another way: the first one stays */
@@ -553,16 +664,20 @@ static void join(const avr_join *join_, const os_address *from, uint64_t now)
         send_session(from, AVR_REFUSED);
         return;
     }
-    g_peer = *from;
+    set_peer(from);
     g_heard = now;
     g_last_state = 0; /* the app may have opened again and restarted the count */
     if (!same) {
+        uint32_t session = (uint32_t)(now ^ join_->device) | 1;
         memcpy(g_name, name, sizeof(name));
+        net_name_copy peer_name = {.session = session};
+        memcpy(peer_name.name, name, sizeof(name));
+        stream_publish(&g_name_pass.fresh, g_name_copies, &peer_name, sizeof(peer_name));
         g_device = join_->device;
+        reset_stats_live();
         __atomic_store_n(&g_depth, join_->depth, __ATOMIC_RELEASE);
         adapt_reset();
         __atomic_store_n(&g_gap, GAP_US, __ATOMIC_RELAXED);
-        uint32_t session = (uint32_t)(now ^ join_->device) | 1;
         __atomic_store_n(&g_session, session, __ATOMIC_RELEASE);
         vr_log("  headset connected: %s at %d.%d.%d.%d\n", name, from->address & 255,
                from->address >> 8 & 255, from->address >> 16 & 255, from->address >> 24);
@@ -611,6 +726,11 @@ static void leave(const char *why)
 {
     vr_log("  headset disconnected: %s\n", why);
     __atomic_store_n(&g_session, 0, __ATOMIC_RELEASE);
+    reset_stats_live();
+    if (g_paced && g_api->pace) {
+        g_paced = 0;
+        g_api->pace(0, 0);
+    }
     pose_forget();
     pad_forget();
 }
@@ -626,13 +746,15 @@ static void receive(const uint8_t *data, int64_t size, const os_address *from, u
         join((const avr_join *)data, from, now);
         return;
     }
-    if (!g_session || head->session != g_session || from->address != g_peer.address)
+    uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    if (!session || head->session != session || from->address != g_peer.address)
         return;
     g_heard = now;
-    g_peer = *from;
+    if (from->address != g_peer.address || from->port != g_peer.port)
+        set_peer(from);
     if (IS(AVR_STATE, avr_state)) {
         const avr_state *state = (const avr_state *)data;
-        if (state->sequence <= g_last_state)
+        if (g_last_state && (int32_t)(state->sequence - g_last_state) <= 0)
             return; /* came out of order */
         g_last_state = state->sequence;
         pose_receive(state, now);
@@ -644,17 +766,24 @@ static void receive(const uint8_t *data, int64_t size, const os_address *from, u
     } else if (IS(AVR_KEY, avr_key)) {
         __atomic_store_n(&g_want_key, 1, __ATOMIC_RELEASE);
     } else if (IS(AVR_ASK_CLOCK, avr_clock)) {
-        avr_clock clock = {header(AVR_CLOCK, sizeof(clock)), ((const avr_clock *)data)->asked,
+        avr_clock clock = {header_of(AVR_CLOCK, sizeof(clock), session), ((const avr_clock *)data)->asked,
                            vr_time_us()};
         send_to(&g_peer, &clock, sizeof(clock));
     } else if (IS(AVR_STATS, avr_stats)) {
         g_stats = *(const avr_stats *)data;
+        __atomic_store_n(&g_stats_pkts, (uint64_t)g_stats.lost_packets << 32 | g_stats.packets,
+                         __ATOMIC_RELAXED);
+        __atomic_store_n(&g_stats_lost_frames, g_stats.lost_frames, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_stats_latency, g_stats.latency_us, __ATOMIC_RELAXED);
+        __atomic_store_n(&g_stats_decode, g_stats.decode_us, __ATOMIC_RELAXED);
         spread(&g_stats);
         adapt(&g_stats);
     } else if (IS(AVR_DEVICE, avr_device)) {
-        g_headset = *(const avr_device *)data;
+        net_device_copy copy = {*(const avr_device *)data};
+        stream_publish(&g_headset_pass.fresh, g_headset_copies, &copy, sizeof(copy));
     } else if (IS(AVR_VIEW, avr_view)) {
-        g_view = *(const avr_view *)data;
+        net_view_copy copy = {*(const avr_view *)data};
+        stream_publish(&g_view_pass.fresh, g_view_copies, &copy, sizeof(copy));
     } else if (IS(AVR_PACE, avr_pace)) {
         pace(((const avr_pace *)data)->later_us, now);
     } else if (IS(AVR_STALL, avr_stall)) {
@@ -663,7 +792,8 @@ static void receive(const uint8_t *data, int64_t size, const os_address *from, u
         g_late = stall->late;
         if (vr_should_log(&logged))
             vr_log("  headset: %u pictures late, %u the game was slow with, the longest wait %u us; delay %u us, "
-                   "%u kbit/s\n", stall->late, stall->game, stall->longest_us, g_stats.latency_us, g_kbits);
+                   "%u kbit/s\n", stall->late, stall->game, stall->longest_us, g_stats.latency_us,
+                   net_bitrate());
     } else if (IS(AVR_MARK, avr_mark)) {
         keep_mark((const avr_mark *)data);
     } else if (IS(AVR_BYE, avr_header)) {
@@ -675,14 +805,21 @@ static void write_status(uint64_t elapsed_us)
 {
     static uint64_t last_bytes;
     uint64_t bytes = __atomic_load_n(&g_sent_bytes, __ATOMIC_RELAXED);
+    uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    net_name_copy peer_name = {0};
+    int has_name = session && stream_take(&g_name_pass, g_name_copies, &peer_name, sizeof(peer_name)) &&
+                   peer_name.session == session;
+    uint64_t pkts = __atomic_load_n(&g_stats_pkts, __ATOMIC_RELAXED);
     char text[1024];
     size_t size = vr_text(text, sizeof(text), "time=%u\ntitle=%s\nconnected=%d\nheadset=%s\n"
                           "kbits=%u\ntarget_kbits=%u\nlost_frames=%u\nlost_packets=%u\n"
                           "latency_us=%u\ndecode_us=%u\n", (uint32_t)os_unix_time(),
-                          g_api->title, net_connected(), net_connected() ? g_name : "",
+                          g_api->title, session != 0, has_name ? peer_name.name : "",
                           (uint32_t)((bytes - last_bytes) * 8000 / (elapsed_us + 1)), net_bitrate(),
-                          g_stats.lost_frames, g_stats.lost_packets, g_stats.latency_us,
-                          g_stats.decode_us);
+                          __atomic_load_n(&g_stats_lost_frames, __ATOMIC_RELAXED),
+                          (uint32_t)(pkts >> 32),
+                          __atomic_load_n(&g_stats_latency, __ATOMIC_RELAXED),
+                          __atomic_load_n(&g_stats_decode, __ATOMIC_RELAXED));
     last_bytes = bytes;
     size += stream_status(text + size, sizeof(text) - size);
     os_write_file(STREAM_STATUS, text, size);
@@ -715,9 +852,10 @@ static int open_socket(void)
     int b = setsockopt(fd, OS_SOCKET, OS_SEND_BUFFER, &send_buffer, sizeof(send_buffer));
     int c = setsockopt(fd, OS_SOCKET, OS_RECEIVE_BUFFER, &receive_buffer, sizeof(receive_buffer));
     int d = setsockopt(fd, OS_SOCKET, OS_RECEIVE_TIMEOUT, &timeout, sizeof(timeout));
+    int f = setsockopt(fd, OS_SOCKET, OS_SEND_TIMEOUT, &timeout, sizeof(timeout));
     /* Class 5: the access point puts it in the queue of video, ahead of downloads. Refused = only that. */
     int service = 5 << 5, e = setsockopt(fd, OS_IP, OS_SERVICE, &service, sizeof(service));
-    vr_log("  net: socket %d, options %d %d %d %d %d\n", fd, a, b, c, d, e);
+    vr_log("  net: socket %d, options %d %d %d %d %d %d\n", fd, a, b, c, d, f, e);
     if (!d)
         return fd;
     close(fd); /* with no limit on the wait, the thread would never end */
@@ -728,18 +866,21 @@ static int open_socket(void)
  * replaced. The new one enters before the old one closes, so no other thread uses a closed number. */
 static void renew_socket(uint64_t now)
 {
-    static uint64_t last;
-    if (last && now - last < 5000000)
+    if (g_renewed && now - g_renewed < 5000000)
         return;
-    last = now;
+    g_renewed = now;
     int fresh = open_socket();
     if (fresh < 0)
         return;
     int old = __atomic_exchange_n(&g_socket, fresh, __ATOMIC_ACQ_REL);
     __atomic_store_n(&g_refused, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_rest_until, 0, __ATOMIC_RELEASE);
     sceKernelUsleep(20000);
-    close(old);
+    if (old >= 0)
+        close(old);
     send_game(); /* gives it a port */
+    if (__atomic_load_n(&g_session, __ATOMIC_ACQUIRE))
+        send_session(&g_peer, AVR_ACCEPTED); /* tells the headset the new port right away */
 }
 
 static void *net_thread(void *arg)
@@ -751,23 +892,34 @@ static void *net_thread(void *arg)
     uint32_t errors = 0;
     int could = 0;
     while (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE)) {
+        int fd = __atomic_load_n(&g_socket, __ATOMIC_ACQUIRE);
+        if (fd < 0) {
+            sceKernelUsleep(50000);
+            renew_socket(vr_time_us());
+            continue;
+        }
         os_address from;
         uint32_t length = sizeof(from);
         uint64_t before = vr_time_us();
-        int64_t size = recvfrom(g_socket, data, sizeof(data), 0, &from, &length);
+        int64_t size = recvfrom(fd, data, sizeof(data), 0, &from, &length);
         uint64_t now = vr_time_us();
-        int broken = size <= 0 && now - before < 1000;
+        int broken = size < 0 && now - before < 1000;
         if (broken)
             sceKernelUsleep(5000); /* an error at once: do not spin */
         errors = broken ? errors + 1 : 0;
-        if (errors > 200 || __atomic_load_n(&g_refused, __ATOMIC_RELAXED) > REFUSED_LIMIT * 8) {
+        uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+        uint32_t refused = __atomic_load_n(&g_refused, __ATOMIC_RELAXED);
+        if (errors > 200 || refused > REFUSED_LIMIT * 8 || (!session && refused >= 8)) {
             errors = 0;
             renew_socket(now);
         }
         if (size > 0)
             receive(data, size, &from, now);
-        if (g_session && now - g_heard > ALIVE_US)
+        session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+        if (session && now - g_heard > ALIVE_US) {
             leave("no answer");
+            session = 0;
+        }
         if (g_paced && now - g_paced > ALIVE_US) {
             g_paced = 0;
             g_api->pace(0, 0);
@@ -781,17 +933,18 @@ static void *net_thread(void *arg)
         if (may && !could)
             called = now;
         could = may;
-        if (g_session && !may) {
-            avr_header bye = header(AVR_BYE, sizeof(bye));
+        if (session && !may) {
+            avr_header bye = header_of(AVR_BYE, sizeof(bye), session);
             send_to(&g_peer, &bye, sizeof(bye));
             leave("it is the turn of the other side");
+            session = 0;
         }
-        if (g_session && now - last_session > SESSION_US) {
+        if (session && now - last_session > SESSION_US) {
             last_session = now;
             send_session(&g_peer, AVR_ACCEPTED);
         }
         /* A moment for the other side to let go of the encoder and the headset. */
-        if (!g_session && may && now - called > HANDOVER_US && now - last_hello > HELLO_US) {
+        if (!session && may && now - called > HANDOVER_US && now - last_hello > HELLO_US) {
             uint32_t seen[8], count = CONFIG->daemon ? seen_headsets(seen, 8, 30) : 0;
             last_hello = now;
             if (CONFIG->headset)
@@ -806,19 +959,27 @@ static void *net_thread(void *arg)
 
 int net_start(void)
 {
-    g_socket = open_socket();
-    if (g_socket < 0) {
+    int fd = open_socket();
+    if (fd < 0) {
         vr_log("  net: no socket\n");
         return -1;
     }
-    g_kbits = (uint32_t)CONFIG->bitrate;
-    g_running = 1;
+    __atomic_store_n(&g_socket, fd, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_kbits, (uint32_t)CONFIG->bitrate, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_refused, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_rest_until, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_peer_ep, 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_session, 0, __ATOMIC_RELEASE);
+    reset_stats_live();
+    g_renewed = 0;
+    __atomic_store_n(&g_running, 1, __ATOMIC_RELEASE);
     /* The first send gives the socket a port: before it nothing can arrive. */
     send_game();
     if (os_thread(&g_thread, net_thread, "othervisor-net")) {
-        close(g_socket);
-        g_socket = -1;
-        g_running = 0;
+        int old = __atomic_exchange_n(&g_socket, -1, __ATOMIC_ACQ_REL);
+        if (old >= 0)
+            close(old);
+        __atomic_store_n(&g_running, 0, __ATOMIC_RELEASE);
         return -1;
     }
     if (os_thread(&g_notes, notes_thread, "othervisor-notes"))
@@ -833,11 +994,14 @@ void net_stop(void)
     scePthreadJoin(g_thread, 0);
     if (g_notes)
         scePthreadJoin(g_notes, 0);
-    if (g_session) {
-        avr_header bye = header(AVR_BYE, sizeof(bye));
+    uint32_t session = __atomic_load_n(&g_session, __ATOMIC_ACQUIRE);
+    if (session) {
+        avr_header bye = header_of(AVR_BYE, sizeof(bye), session);
         send_to(&g_peer, &bye, sizeof(bye));
         leave("the game closed VR");
     }
-    close(g_socket);
-    g_socket = -1;
+    int old = __atomic_exchange_n(&g_socket, -1, __ATOMIC_ACQ_REL);
+    sceKernelUsleep(5000); /* any in-flight send_to() finishes before the descriptor closes */
+    if (old >= 0)
+        close(old);
 }

@@ -20,6 +20,8 @@ constexpr uint64_t KEY_AGAIN_US = 100000;
 constexpr size_t QUEUE_LIMIT = 8;
 constexpr size_t PLAIN_BYTES = 400; // a black picture takes 30 to 130; any scene, with the head moving, thousands
 constexpr uint32_t AHEAD_LIMIT = 120; // frames; more than this is another run
+constexpr size_t PENDING_MAX_FRAMES = 32;
+constexpr size_t PENDING_MAX_BYTES = 64u << 20;
 
 template <class T> bool is(const avr_header *head, uint8_t type, size_t size)
 {
@@ -37,23 +39,23 @@ uint64_t local_us()
 bool Client::start(uint64_t device, const std::string &name, const std::vector<uint16_t> &rates,
                    bool hevc, uint16_t port)
 {
-    socket_ = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (socket_ < 0)
+    int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
         return false;
     int on = 1, buffer = 4 << 20;
-    setsockopt(socket_, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
-    setsockopt(socket_, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
-    setsockopt(socket_, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer));
+    setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &buffer, sizeof(buffer));
     int service = 5 << 5; // the Wi-Fi queue of video, ahead of downloads
-    setsockopt(socket_, IPPROTO_IP, IP_TOS, &service, sizeof(service));
+    setsockopt(fd, IPPROTO_IP, IP_TOS, &service, sizeof(service));
     sockaddr_in address{};
     address.sin_family = AF_INET;
     address.sin_port = htons(port);
-    if (bind(socket_, reinterpret_cast<sockaddr *>(&address), sizeof(address))) {
-        close(socket_);
-        socket_ = -1;
+    if (bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address))) {
+        close(fd);
         return false;
     }
+    socket_.store(fd, std::memory_order_release);
     identity_ = {};
     identity_.device = device;
     strncpy(identity_.name, name.c_str(), sizeof(identity_.name) - 1);
@@ -76,8 +78,9 @@ void Client::stop()
     }
     queue_ready_.notify_all();
     thread_.join();
-    close(socket_);
-    socket_ = -1;
+    int fd = socket_.exchange(-1, std::memory_order_acq_rel);
+    if (fd >= 0)
+        close(fd);
     disconnect();
 }
 
@@ -102,12 +105,13 @@ avr_header Client::header(uint8_t type, size_t size) const
 
 void Client::send_to(const void *data, size_t size, uint32_t address, uint16_t port)
 {
+    int fd = socket_.load(std::memory_order_acquire);
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_addr.s_addr = address;
     to.sin_port = port;
-    if (address)
-        sendto(socket_, data, size, MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr *>(&to),
+    if (fd >= 0 && address)
+        sendto(fd, data, size, MSG_DONTWAIT | MSG_NOSIGNAL, reinterpret_cast<sockaddr *>(&to),
                sizeof(to));
 }
 
@@ -239,16 +243,21 @@ void Client::run()
     uint8_t data[2048];
     uint64_t announced = 0, clocked = 0, reported = local_us();
     while (running_) {
-        pollfd wait{socket_, POLLIN, 0};
+        int fd = socket_.load(std::memory_order_acquire);
+        if (fd < 0)
+            break;
+        pollfd wait{fd, POLLIN, 0};
         poll(&wait, 1, 2);
         uint64_t now = local_us();
         for (int i = 0; i < 256; i++) {
             sockaddr_in from{};
             socklen_t length = sizeof(from);
-            ssize_t size = recvfrom(socket_, data, sizeof(data), MSG_DONTWAIT,
+            ssize_t size = recvfrom(fd, data, sizeof(data), MSG_DONTWAIT,
                                     reinterpret_cast<sockaddr *>(&from), &length);
-            if (size <= 0)
+            if (size < 0)
                 break;
+            if (!size)
+                continue;
             now = local_us();
             receive(data, static_cast<size_t>(size), from.sin_addr.s_addr, from.sin_port, now);
         }
@@ -289,7 +298,9 @@ void Client::run()
             reported = now;
             uint32_t late = stalls_[0].exchange(0), game = stalls_[1].exchange(0), longest = longest_stall_.exchange(0);
             if (late || game) {
-                avr_stall stall{header(AVR_STALL, sizeof(stall)), static_cast<uint16_t>(late), static_cast<uint16_t>(game), longest};
+                avr_stall stall{header(AVR_STALL, sizeof(stall)),
+                                static_cast<uint16_t>(std::min<uint32_t>(late, 0xFFFFu)),
+                                static_cast<uint16_t>(std::min<uint32_t>(game, 0xFFFFu)), longest};
                 send(&stall, sizeof(stall));
             }
             stats_.header = header(AVR_STATS, sizeof(stats_));
@@ -350,7 +361,7 @@ void Client::receive(const uint8_t *data, size_t size, uint32_t address, uint16_
     if (is<avr_probe>(head, AVR_PROBE, size) && address == ps5_) {
         auto *packet = reinterpret_cast<const avr_probe *>(data);
         std::lock_guard lock(info_mutex_);
-        if (packet->id != probe_id_)
+        if (!probe_id_ || packet->id != probe_id_)
             return;
         if (!probe_.received++) {
             probe_first_ = now;
@@ -403,6 +414,7 @@ void Client::on_session(const avr_session &session, uint32_t address, uint16_t p
     pending_.clear();
     plain_since_ = 0;
     expected_ = last_seen_ = 0;
+    has_expected_ = has_last_seen_ = false;
     stats_ = {};
     waiting_key_ = true;
     key_asked_ = now; // the PS5 starts the session with a whole frame
@@ -416,8 +428,18 @@ void Client::disconnect()
     peer_ = 0;
     clock_known_ = false;
     pending_.clear();
+    expected_ = last_seen_ = 0;
+    has_expected_ = has_last_seen_ = false;
     std::lock_guard lock(queue_mutex_);
     queue_.clear();
+}
+
+size_t Client::pending_bytes() const
+{
+    size_t total = 0;
+    for (const auto &entry : pending_)
+        total += entry.second.data.size();
+    return total;
 }
 
 // ---- clock: the sample with the shortest round trip among the last ones counts ----
@@ -453,22 +475,53 @@ void Client::on_video(const avr_video &video, const uint8_t *chunk, size_t size,
     bytes_ += size;
     uint32_t number = video.frame, offset = static_cast<uint32_t>(video.index) * AVR_CHUNK;
     if (!video.count || video.count > AVR_MAX_CHUNKS || video.index >= video.count ||
+        video.bytes <= static_cast<uint32_t>(video.count - 1) * AVR_CHUNK ||
         video.bytes > static_cast<uint32_t>(video.count) * AVR_CHUNK || video.bytes <= sizeof(avr_frame) ||
         offset >= video.bytes ||
         size != std::min<size_t>(AVR_CHUNK, video.bytes - offset))
         return;
     // Asked again and then both copies came: it was late, not lost.
     auto late = [&] { stats_.lost_packets -= stats_.lost_packets > 0; };
-    if (expected_ && static_cast<int32_t>(number - expected_) < 0) {
+    if (has_expected_ && static_cast<int32_t>(number - expected_) < 0) {
         late();
         return; // already delivered or given up
     }
-    if (last_seen_ && static_cast<int32_t>(number - last_seen_) > static_cast<int32_t>(AHEAD_LIMIT)) {
-        pending_.clear();
-        lose_sync(now);
+    if (has_last_seen_) {
+        int32_t delta = static_cast<int32_t>(number - last_seen_);
+        if (delta < -static_cast<int32_t>(AHEAD_LIMIT)) {
+            late();
+            return;
+        }
+        if (delta > static_cast<int32_t>(AHEAD_LIMIT)) {
+            pending_.clear();
+            has_expected_ = false;
+            lose_sync(now);
+        }
     }
-    if (static_cast<int32_t>(number - last_seen_) > 0 || !last_seen_)
+    if (!has_last_seen_ || static_cast<int32_t>(number - last_seen_) > 0) {
         last_seen_ = number;
+        has_last_seen_ = true;
+    }
+    if (pending_.find(number) == pending_.end()) {
+        size_t held = pending_bytes();
+        while (!pending_.empty() &&
+               (pending_.size() >= PENDING_MAX_FRAMES || held + video.bytes > PENDING_MAX_BYTES)) {
+            auto oldest = pending_.begin();
+            for (auto it = std::next(oldest); it != pending_.end(); ++it)
+                if (static_cast<int32_t>(it->first - oldest->first) < 0)
+                    oldest = it;
+            if (static_cast<int32_t>(number - oldest->first) < 0)
+                return;
+            if (!waiting_key_ && has_expected_ && oldest->first == expected_) {
+                has_expected_ = false;
+                lose_sync(now);
+            }
+            held -= oldest->second.data.size();
+            pending_.erase(oldest);
+        }
+        if (video.bytes > PENDING_MAX_BYTES)
+            return;
+    }
     Pending &pending = pending_[number];
     if (!pending.count) {
         pending.count = video.count;
@@ -561,9 +614,10 @@ void Client::deliver(uint32_t number, Pending &pending)
     frame.data.assign(pending.data.begin() + sizeof(avr_frame), pending.data.end());
     frame.arrived = pending.last;
     stats_.frames++;
-    if (expected_ && static_cast<int32_t>(number - expected_) > 0)
+    if (has_expected_ && static_cast<int32_t>(number - expected_) > 0)
         missed_ += number - expected_;
     expected_ = number + 1;
+    has_expected_ = true;
     std::lock_guard lock(queue_mutex_);
     if (queue_.size() >= QUEUE_LIMIT) { // the decoder does not keep up: starts over from the current one
         missed_ += static_cast<uint32_t>(queue_.size());
@@ -590,11 +644,14 @@ void Client::check_frames(uint64_t now)
             auto found = pending_.end();
             for (auto it = pending_.begin(); it != pending_.end(); ++it)
                 if (complete(it->second) && is_key(it->second))
-                    found = it;
+                    if (found == pending_.end() || static_cast<int32_t>(it->first - found->first) > 0)
+                        found = it;
             if (found != pending_.end()) {
+                uint32_t delivered = found->first;
                 waiting_key_ = false;
-                deliver(found->first, found->second);
-                pending_.erase(pending_.begin(), std::next(found));
+                deliver(delivered, found->second);
+                for (auto it = pending_.begin(); it != pending_.end();)
+                    it = static_cast<int32_t>(it->first - delivered) <= 0 ? pending_.erase(it) : std::next(it);
                 continue;
             }
             for (auto it = pending_.begin(); it != pending_.end();) {

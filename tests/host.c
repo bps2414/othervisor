@@ -78,7 +78,8 @@ int64_t host_sendto(int fd, const void *data, size_t size, int flags, const void
                     uint32_t length)
 {
     static __thread unsigned seed = 7;
-    if (host_loss && rand_r(&seed) % 1000 < host_loss)
+    int loss = __atomic_load_n(&host_loss, __ATOMIC_RELAXED);
+    if (loss && rand_r(&seed) % 1000 < loss)
         return (int64_t)size;
     return sendto(fd, data, size, flags, to, length);
 }

@@ -397,6 +397,23 @@ static void game_open(void)
     CHECK(all("old") && !strcmp(g_error, "game"), "%s %s", g_state, g_error);
 }
 
+static void malformed_release_sizes(void)
+{
+    static const char *const bad_sizes[] = {"0", "-10", "100abc", "999999999999999999999999", " 100", ""};
+    for (size_t b = 0; b < sizeof(bad_sizes) / sizeof(*bad_sizes); b++) {
+        char text[2048];
+        size_t used = (size_t)snprintf(text, sizeof(text), "version=9.9.9\n");
+        for (size_t i = 0; i < COUNT; i++) {
+            const char *sz = i == 0 ? bad_sizes[b] : "123";
+            used += (size_t)snprintf(text + used, sizeof(text) - used,
+                                     "%s=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef %s\n",
+                                     FILES[i].name, sz);
+        }
+        release parsed;
+        CHECK(read_release(text, &parsed) == -1, "accepted malformed size '%s'", bad_sizes[b]);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const struct { const char *name; void (*test)(void); } cases[] = {
@@ -415,6 +432,7 @@ int main(int argc, char **argv)
         {"no payload loader", no_loader},
         {"the new service does not start", new_service_does_not_start},
         {"a game is open", game_open},
+        {"malformed release file sizes", malformed_release_sizes},
     };
     if (argc != 2)
         return 2;

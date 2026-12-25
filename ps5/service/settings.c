@@ -4,9 +4,12 @@
 #include "../libraries/stream_api.h"
 
 #include <ctype.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 
 #ifndef FOLDER
 #define FOLDER "/data/othervisor"
@@ -72,6 +75,8 @@ static size_t rename_keys(const char *from, char *out, size_t size)
                 value_size++;
             new_value = stream_config_new_name(at + value, value_size, 1);
         }
+        if (length >= size - used)
+            return 0;
         int wrote = !key ? snprintf(out + used, size - used, "%.*s\n", (int)length, at)
                          : snprintf(out + used, size - used, "%.*s=%.*s%.*s\n",
                                     new_key ? (int)strlen(new_key) : (int)key, new_key ? new_key : at + start,
@@ -86,7 +91,7 @@ static size_t rename_keys(const char *from, char *out, size_t size)
     return used;
 }
 
-void settings_update_names(const char *path)
+static void update_names_locked(const char *path)
 {
     static char old[LIMIT], renamed[LIMIT];
     if (read_file(path, old, sizeof(old)) <= 0 || strlen(old) >= sizeof(old) - 1)
@@ -96,14 +101,21 @@ void settings_update_names(const char *path)
         write_file(path, renamed, size);
 }
 
-int settings_merge(const char *changes)
+void settings_update_names(const char *path)
+{
+    pthread_mutex_lock(&g_lock);
+    update_names_locked(path);
+    pthread_mutex_unlock(&g_lock);
+}
+
+static int merge_locked(const char *changes)
 {
     static char renamed[LIMIT];
     if (*changes && !rename_keys(changes, renamed, sizeof(renamed)))
         return -1;
     if (*changes)
         changes = renamed;
-    settings_update_names(CONFIG_FILE);
+    update_names_locked(CONFIG_FILE);
     static char old[LIMIT], merged[LIMIT];
     size_t used = 0;
     read_file(CONFIG_FILE, old, sizeof(old));
@@ -119,6 +131,8 @@ int settings_merge(const char *changes)
             change += size + (change[size] == '\n');
         }
         if (!replaced && length) {
+            if (used + length + 1 > sizeof(merged))
+                return -1;
             memcpy(merged + used, at, length);
             used += length;
             merged[used++] = '\n';
@@ -128,7 +142,7 @@ int settings_merge(const char *changes)
     for (const char *change = changes; *change;) {
         size_t size = line_length(change), start;
         if (key_length(change, size, &start)) {
-            if (used + size + 2 > sizeof(merged))
+            if (used + size + 1 > sizeof(merged))
                 return -1;
             memcpy(merged + used, change, size);
             used += size;
@@ -139,7 +153,15 @@ int settings_merge(const char *changes)
     return write_file(CONFIG_FILE, merged, used);
 }
 
-int settings_set_level(const char *name)
+int settings_merge(const char *changes)
+{
+    pthread_mutex_lock(&g_lock);
+    int result = merge_locked(changes);
+    pthread_mutex_unlock(&g_lock);
+    return result;
+}
+
+static int set_level_locked(const char *name)
 {
     char text[320];
     for (size_t i = 0; i < LEVELS; i++) {
@@ -150,13 +172,21 @@ int settings_set_level(const char *name)
                  "codec=h265\nconversion=gpu\nfps=60\nadaptive=%d\nscreen_height=%d\nscreen_bitrate=%d\n",
                  g_levels[i].width, g_levels[i].height, g_levels[i].kbits, g_levels[i].memory, CENTER,
                  g_levels[i].adaptive, g_levels[i].height, SCREEN_KBITS(i));
-        return settings_merge(text);
+        return merge_locked(text);
     }
     return -1;
 }
 
+int settings_set_level(const char *name)
+{
+    pthread_mutex_lock(&g_lock);
+    int result = set_level_locked(name);
+    pthread_mutex_unlock(&g_lock);
+    return result;
+}
+
 /* 0 = there is no config.ini. */
-static int load(stream_config *config)
+static int load_locked(stream_config *config)
 {
     static char text[LIMIT];
     stream_config_defaults(config);
@@ -181,21 +211,29 @@ static const char *level_of(const stream_config *c)
 const char *settings_level(void)
 {
     stream_config config;
-    return load(&config) ? level_of(&config) : "";
+    pthread_mutex_lock(&g_lock);
+    const char *level = load_locked(&config) ? level_of(&config) : "";
+    pthread_mutex_unlock(&g_lock);
+    return level;
 }
 
 int settings_first_time(void)
 {
-    if (!access(CONFIG_FILE, F_OK))
-        return 0;
-    return !settings_merge("video=1\nhead=1\ncontrollers=1\naudio=both\napp=1\n") &&
-           !settings_set_level("recommended");
+    pthread_mutex_lock(&g_lock);
+    int wrote = 0;
+    if (access(CONFIG_FILE, F_OK))
+        wrote = !merge_locked("video=1\nhead=1\ncontrollers=1\naudio=both\napp=1\n") &&
+                !set_level_locked("recommended");
+    pthread_mutex_unlock(&g_lock);
+    return wrote;
 }
 
 size_t settings_summary(char *out, size_t size)
 {
     stream_config c;
-    int exists = load(&c);
+    pthread_mutex_lock(&g_lock);
+    int exists = load_locked(&c);
+    pthread_mutex_unlock(&g_lock);
     int wrote = snprintf(out, size, "level=%s\nvideo=%d\nwidth=%d\nheight=%d\nbitrate=%d\n"
                          "screen_height=%d\nscreen_bitrate=%d\n", exists ? level_of(&c) : "", c.video,
                          c.width, c.height, c.bitrate, c.screen_height, c.screen_bitrate);

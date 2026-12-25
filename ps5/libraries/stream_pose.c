@@ -92,9 +92,16 @@ static uint32_t g_copies[STREAM_COPIES(pose_sample)];
 static uint64_t g_received;
 static int32_t g_extra_us;
 
-static pose g_origin; /* origin of the local system, in the headset's room */
-static int g_origin_known;
-static uint32_t g_resets;
+typedef struct {
+    pose origin; /* origin of the local system, in the headset's room */
+    uint32_t resets;
+    int known;
+} origin_state;
+_Static_assert(sizeof(origin_state) % 4 == 0, "origin_state");
+static origin_state g_origin_cur;
+static int g_origin_lock;
+static stream_pass g_origin_pass;
+static uint32_t g_origin_copies[STREAM_COPIES(origin_state)];
 
 static int usable(const float *values, int count)
 {
@@ -287,9 +294,13 @@ static float height_offset(void)
     return (float)CONFIG->height_cm * 0.01f;
 }
 
-static pose origin_of(uint32_t system)
+static int read_origin(origin_state *out)
 {
-    pose origin = g_origin;
+    return stream_take(&g_origin_pass, g_origin_copies, out, sizeof(*out)) && out->known;
+}
+
+static pose origin_of(pose origin, uint32_t system)
+{
     if (system == SYSTEM_FLOOR)
         origin.position.y = 0;
     return system <= SYSTEM_LOCAL ? origin : (pose){{0, 0, 0}, {0, 0, 0, 1}};
@@ -301,27 +312,40 @@ static pose seen_from(pose origin, pose p)
     return (pose){rotate(back, add(p.position, origin.position, -1)), multiply(back, p.orientation)};
 }
 
-static pose to_game(pose p, uint32_t system)
+static pose to_game(pose p, pose origin, uint32_t system)
 {
     p.position.y += height_offset();
-    return seen_from(origin_of(system), p);
+    return seen_from(origin_of(origin, system), p);
 }
 
-static void set_origin(pose head)
+static int set_origin(pose head, uint32_t resets, int check_resets, origin_state *out)
 {
-    g_origin.position = head.position;
-    g_origin.position.y += height_offset();
-    g_origin.orientation = heading(head.orientation);
-    g_origin_known = 1;
+    while (__atomic_exchange_n(&g_origin_lock, 1, __ATOMIC_ACQUIRE))
+        __builtin_ia32_pause();
+    int changed = !g_origin_cur.known || (check_resets && resets != g_origin_cur.resets);
+    if (changed) {
+        g_origin_cur.origin.position = head.position;
+        g_origin_cur.origin.position.y += height_offset();
+        g_origin_cur.origin.orientation = heading(head.orientation);
+        if (check_resets)
+            g_origin_cur.resets = resets;
+        g_origin_cur.known = 1;
+        stream_publish(&g_origin_pass.fresh, g_origin_copies, &g_origin_cur, sizeof(g_origin_cur));
+    }
+    if (out)
+        *out = g_origin_cur;
+    __atomic_store_n(&g_origin_lock, 0, __ATOMIC_RELEASE);
+    return changed;
 }
 
 int pose_locate(uint32_t system, uint32_t current, float out[8])
 {
-    if (!pose_active() || !CONFIG->head || !g_origin_known)
+    origin_state orig;
+    if (!pose_active() || !CONFIG->head || !read_origin(&orig))
         return 0;
     pose p = {{0, 0, 0}, {0, 0, 0, 1}};
     if (system != current)
-        p = seen_from(origin_of(current), origin_of(system));
+        p = seen_from(origin_of(orig.origin, current), origin_of(orig.origin, system));
     memcpy(out, &p.position, 12);
     out[3] = 0;
     memcpy(out + 4, &p.orientation, 16);
@@ -382,10 +406,14 @@ void pose_trace_write(void)
 /* ---- poses handed to the game, to match with the picture that comes back ---- */
 
 #define HISTORY 128
-static struct {
+typedef struct {
     uint64_t time;
     pose room, game;
     int32_t residual_us;
+} history_entry;
+static struct {
+    uint32_t lock; /* 0 = idle, 1 = writer or reader holds this slot */
+    history_entry data;
 } g_history[HISTORY];
 static uint32_t g_history_next;
 static uint32_t g_matches[POSE_MATCHES]; /* video thread only */
@@ -416,25 +444,26 @@ int pose_tracker(int device, uint32_t system, uint8_t *result)
     if (device == 0 && CONFIG->prediction_order != 1) /* 0 = the sample as it came, 2 = with the changes */
         room = CONFIG->prediction_order ? bend(room, &seen, ahead) : predict(sample, 0);
 
+    origin_state orig = {0};
+    int have_origin = read_origin(&orig);
     if (device == 0) {
         uint32_t resets = *(const uint32_t *)(result + 0x08); /* goes up at each recentering */
-        if (!g_origin_known || resets != g_resets) {
-            g_resets = resets;
-            set_origin(room);
-            vr_log("  head: center at %d %d %d cm, coordinates=%u\n",
-                   (int)(room.position.x * 100), (int)(room.position.y * 100),
-                   (int)(room.position.z * 100), system);
+        if (!have_origin || resets != orig.resets) {
+            if (set_origin(room, resets, 1, &orig))
+                vr_log("  head: center at %d %d %d cm, coordinates=%u\n",
+                       (int)(room.position.x * 100), (int)(room.position.y * 100),
+                       (int)(room.position.z * 100), system);
         }
     } else {
-        if (!g_origin_known)
-            set_origin(predict(&state.head, 0));
+        if (!have_origin)
+            set_origin(predict(&state.head, 0), 0, 0, &orig);
         if (CONFIG->hand_angle) {
             vec3 tilt = {(float)CONFIG->hand_angle * 0.01745329f, 0, 0};
             room.orientation = normalize(multiply(room.orientation, from_rotation(tilt)));
         }
     }
 
-    pose p = to_game(room, system);
+    pose p = to_game(room, orig.origin, system);
     put(result + 0x60, p.position, p.orientation);
     if (device)
         return 1;
@@ -447,11 +476,13 @@ int pose_tracker(int device, uint32_t system, uint8_t *result)
     put(result + 0x160, p.position, p.orientation);
 
     uint32_t slot = __atomic_fetch_add(&g_history_next, 1, __ATOMIC_RELAXED) % HISTORY;
-    g_history[slot].time = time;
-    g_history[slot].room = room;
-    g_history[slot].game = p;
-    g_history[slot].residual_us = (int32_t)(ahead > 1000000 ? 1000000 : ahead < -1000000 ? -1000000
-                                                                                          : ahead);
+    if (!__atomic_exchange_n(&g_history[slot].lock, 1, __ATOMIC_ACQUIRE)) {
+        g_history[slot].data = (history_entry){
+            .time = time, .room = room, .game = p,
+            .residual_us = (int32_t)(ahead > 1000000 ? 1000000 : ahead < -1000000 ? -1000000 : ahead),
+        };
+        __atomic_store_n(&g_history[slot].lock, 0, __ATOMIC_RELEASE);
+    }
     trace_entry *entry = trace(1, time);
     if (entry) {
         entry->sample_time = state.time;
@@ -470,15 +501,20 @@ int pose_of_frame(uint64_t time, avr_frame *frame)
 {
     const float *q = frame->orientation, *p = frame->position;
     float best = 1e9f;
-    int found = -1, match = POSE_LOST;
+    int found = 0, match = POSE_LOST;
+    history_entry best_entry = {0};
     for (int i = 0; i < HISTORY; i++) {
-        if (!g_history[i].time)
+        if (__atomic_exchange_n(&g_history[i].lock, 1, __ATOMIC_ACQUIRE))
             continue;
-        int64_t late = (int64_t)(g_history[i].time - time);
+        history_entry item = g_history[i].data;
+        __atomic_store_n(&g_history[i].lock, 0, __ATOMIC_RELEASE);
+        if (!item.time)
+            continue;
+        int64_t late = (int64_t)(item.time - time);
         if (late < -50000 || late > 50000)
             continue;
-        quat o = g_history[i].game.orientation;
-        vec3 at = g_history[i].game.position;
+        quat o = item.game.orientation;
+        vec3 at = item.game.position;
         float sign = q[0] * o.x + q[1] * o.y + q[2] * o.z + q[3] * o.w < 0 ? -1.0f : 1.0f;
         float turn[4] = {q[0] - sign * o.x, q[1] - sign * o.y, q[2] - sign * o.z, q[3] - sign * o.w};
         float dx = p[0] - at.x, dy = p[1] - at.y, dz = p[2] - at.z;
@@ -487,43 +523,46 @@ int pose_of_frame(uint64_t time, avr_frame *frame)
         score = score > 0.0001f ? 1.0f + far * 0.00001f : score + far * 1e-13f;
         if (score < best) {
             best = score;
-            found = i;
+            found = 1;
+            best_entry = item;
         }
     }
     trace_entry *entry = trace(2, time);
     if (entry) {
         memcpy(&entry->game, p, sizeof(vec3));
         memcpy(&entry->game.orientation, q, sizeof(quat));
-        if (found >= 0) {
-            entry->sample_time = g_history[found].time;
-            entry->room = g_history[found].room;
+        if (found) {
+            entry->sample_time = best_entry.time;
+            entry->room = best_entry.room;
         }
     }
     pose room;
-    if (found >= 0) {
-        room = g_history[found].room;
-        frame->residual_us = g_history[found].residual_us;
+    origin_state orig;
+    if (found) {
+        room = best_entry.room;
+        frame->residual_us = best_entry.residual_us;
         match = best < 1e-8f ? POSE_EXACT : best < 1.0f ? POSE_NEAR : POSE_FAR;
         /* The game drew with a pose that is close to ours but not ours (its own prediction, or one between
          * two answers): the same small difference, carried to the room. */
         if (match == POSE_NEAR && CONFIG->exact_pose) {
-            pose drawn, answered = g_history[found].game;
+            pose drawn, answered = best_entry.game;
             memcpy(&drawn.position, p, sizeof(drawn.position));
             memcpy(&drawn.orientation, q, sizeof(drawn.orientation));
             pose step = seen_from(answered, (pose){drawn.position, normalize(drawn.orientation)});
             room.position = add(room.position, rotate(room.orientation, step.position), 1);
             room.orientation = normalize(multiply(room.orientation, step.orientation));
         }
-    } else if (g_origin_known) {
-        room = g_origin; /* no head: the picture stays still in the room */
+    } else if (read_origin(&orig)) {
+        room = orig.origin; /* no head: the picture stays still in the room */
         room.position.y -= height_offset();
     } else if (pose_active()) {
         pose_sample seen;
         if (!stream_take(&g_pass, g_copies, &seen, sizeof(seen)))
             return 0;
         avr_pose head = seen.state.head;
-        set_origin(predict(&head, 0));
-        return pose_of_frame(time, frame);
+        set_origin(predict(&head, 0), 0, 0, &orig);
+        room = orig.origin;
+        room.position.y -= height_offset();
     } else {
         return 0;
     }

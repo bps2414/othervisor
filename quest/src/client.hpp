@@ -99,13 +99,14 @@ private:
     void deliver(uint32_t number, Pending &pending);
     void lose_sync(uint64_t now);
     void disconnect();
+    size_t pending_bytes() const;
     void send_join(uint32_t address, uint16_t port, uint8_t type);
     uint32_t next_sequence();
     void send(const void *data, size_t size);
     void send_to(const void *data, size_t size, uint32_t address, uint16_t port);
     avr_header header(uint8_t type, size_t size) const;
 
-    int socket_ = -1;
+    std::atomic<int> socket_{-1};
     std::thread thread_;
     std::atomic<bool> running_{false};
     std::atomic<Link> link_{Link::Searching};
@@ -124,9 +125,11 @@ private:
 
     std::map<uint32_t, Pending> pending_;
     uint32_t expected_ = 0; // next frame the decoder expects
+    bool has_expected_ = false;
     std::atomic<bool> waiting_key_{true};
     uint64_t key_asked_ = 0;
     uint32_t last_seen_ = 0;
+    bool has_last_seen_ = false;
 
     std::mutex queue_mutex_;
     std::condition_variable queue_ready_;

@@ -6,6 +6,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <mbedtls/ctr_drbg.h>
 #include <mbedtls/entropy.h>
 #include <mbedtls/ssl.h>
@@ -48,9 +49,18 @@ static long long now_ms(void)
 
 static int wait_for(int fd, short what, long long until)
 {
-    long long left = until - now_ms();
-    struct pollfd wait = {fd, what, 0};
-    return left > 0 && poll(&wait, 1, (int)left) > 0;
+    for (;;) {
+        long long left = until - now_ms();
+        if (left <= 0)
+            return 0;
+        int ms = left > INT_MAX ? INT_MAX : (int)left;
+        struct pollfd wait = {fd, what, 0};
+        int ready = poll(&wait, 1, ms);
+        if (ready > 0)
+            return (wait.revents & (what | POLLERR | POLLHUP)) != 0;
+        if (ready == 0 || errno != EINTR)
+            return 0;
+    }
 }
 
 static int bio_send(void *context, const unsigned char *data, size_t size)
@@ -59,7 +69,7 @@ static int bio_send(void *context, const unsigned char *data, size_t size)
     ssize_t sent = send(c->fd, data, size, MSG_NOSIGNAL);
     if (sent >= 0)
         return (int)sent;
-    return errno == EAGAIN || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : -1;
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_WRITE : -1;
 }
 
 static int bio_receive(void *context, unsigned char *data, size_t size)
@@ -68,7 +78,7 @@ static int bio_receive(void *context, unsigned char *data, size_t size)
     ssize_t got = recv(c->fd, data, size, 0);
     if (got >= 0)
         return (int)got;
-    return errno == EAGAIN || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : -1;
+    return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR ? MBEDTLS_ERR_SSL_WANT_READ : -1;
 }
 
 /* 1 = try the call again, now that the socket is ready. */
@@ -85,29 +95,54 @@ static int again(connection *c, int result)
     return 0;
 }
 
+static int skip_dns_name(const unsigned char *data, size_t size, size_t *at)
+{
+    size_t pos = *at;
+    while (pos < size) {
+        unsigned char tag = data[pos];
+        if (!tag) {
+            *at = pos + 1;
+            return 1;
+        }
+        if ((tag & 0xc0u) == 0xc0u) {
+            if (pos + 2 > size)
+                return 0;
+            *at = pos + 2;
+            return 1;
+        }
+        if (tag & 0xc0u)
+            return 0;
+        if (pos + 1u + tag > size)
+            return 0;
+        pos += 1u + tag;
+    }
+    return 0;
+}
+
 /* The addresses in the answer of a DNS server, at most max. */
 static int read_addresses(const unsigned char *data, size_t size, struct in_addr *out, int max)
 {
     size_t at = 12;
     int found = 0;
-    if (size < at || (data[3] & 15))
+    if (size < at || max <= 0 || (data[3] & 15))
         return 0;
-    for (int left = 1 + (data[6] << 8 | data[7]), question = 1; left > 0 && found < max; left--, question = 0) {
-        while (at < size && data[at] && data[at] < 0xc0)
-            at += 1u + data[at];
-        at += at < size && data[at] ? 2 : 1; /* a name ends with a zero or points to another */
-        if (question) {
-            at += 4;
-            continue;
-        }
-        if (at + 10 > size)
+    int questions = (data[4] << 8) | data[5];
+    int answers = (data[6] << 8) | data[7];
+    for (int i = 0; i < questions; i++) {
+        if (!skip_dns_name(data, size, &at) || at + 4 > size)
+            return 0;
+        at += 4;
+    }
+    for (int i = 0; i < answers && found < max; i++) {
+        if (!skip_dns_name(data, size, &at) || at + 10 > size)
             break;
-        size_t length = (size_t)(data[at + 8] << 8 | data[at + 9]);
-        int address = !data[at] && data[at + 1] == 1 && length == 4;
+        uint16_t type = (uint16_t)((data[at] << 8) | data[at + 1]);
+        uint16_t klass = (uint16_t)((data[at + 2] << 8) | data[at + 3]);
+        size_t length = (size_t)((data[at + 8] << 8) | data[at + 9]);
         at += 10;
         if (at + length > size)
             break;
-        if (address)
+        if (type == 1 && klass == 1 && length == 4)
             memcpy(&out[found++], data + at, 4);
         at += length;
     }
@@ -137,11 +172,22 @@ static int ask_server(uint32_t server, const char *host, struct in_addr *out, in
     int fd = socket(AF_INET, SOCK_DGRAM, 0), found = 0;
     if (fd < 0)
         return 0;
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    long long end = now_ms() + DNS_MS;
     if (!connect(fd, (struct sockaddr *)&address, sizeof(address)) &&
-        send(fd, data, used, MSG_NOSIGNAL) == (ssize_t)used && wait_for(fd, POLLIN, now_ms() + DNS_MS)) {
-        ssize_t got = recv(fd, data, sizeof(data), 0);
-        if (got > 12 && !memcmp(data, &id, 2))
-            found = read_addresses(data, (size_t)got, out, max);
+        send(fd, data, used, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)used) {
+        while (wait_for(fd, POLLIN, end)) {
+            ssize_t got = recv(fd, data, sizeof(data), MSG_DONTWAIT);
+            if (got < 0) {
+                if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+                    continue;
+                break;
+            }
+            if (got > 12 && !memcmp(data, &id, 2)) {
+                found = read_addresses(data, (size_t)got, out, max);
+                break;
+            }
+        }
     }
     close(fd);
     return found;
@@ -275,10 +321,38 @@ static const char *header(const char *head, const char *name)
     for (const char *line = strstr(head, "\r\n"); line; line = strstr(line + 2, "\r\n"))
         if (!strncasecmp(line + 2, name, length) && line[2 + length] == ':') {
             line += 3 + length;
-            while (*line == ' ')
+            while (*line == ' ' || *line == '\t')
                 line++;
             return line;
         }
+    return 0;
+}
+
+static char *find_header_end(char *data, size_t size)
+{
+    for (size_t i = 0; i + 4 <= size; i++)
+        if (data[i] == '\r' && data[i + 1] == '\n' && data[i + 2] == '\r' && data[i + 3] == '\n')
+            return data + i;
+    return 0;
+}
+
+static int parse_length(const char *text, size_t limit, size_t *out)
+{
+    if (*text < '0' || *text > '9')
+        return -1;
+    size_t value = 0;
+    while (*text >= '0' && *text <= '9') {
+        unsigned digit = (unsigned)(*text - '0');
+        if (value > (limit - digit) / 10)
+            return -1;
+        value = value * 10 + digit;
+        text++;
+    }
+    while (*text == ' ' || *text == '\t')
+        text++;
+    if (*text != '\0' && *text != '\r')
+        return -1;
+    *out = value;
     return 0;
 }
 
@@ -300,8 +374,10 @@ static int exchange(connection *c, const char *host, const char *path, char *nex
             return -1;
         used += (size_t)got;
         data[used] = '\0';
-        body = strstr(data, "\r\n\r\n");
+        body = find_header_end(data, used);
     }
+    if (memchr(data, '\0', (size_t)(body - data)))
+        return -1;
     *body = '\0';
     body += 4;
     int status = 0;
@@ -321,8 +397,10 @@ static int exchange(connection *c, const char *host, const char *path, char *nex
         return -1;
     }
     const char *told = header(data, "Content-Length");
-    size_t expected = told ? strtoull(told, 0, 10) : 0, total = used - (size_t)(body - data);
-    if (expected > limit || total > limit || (total && sink(context, body, total)))
+    size_t expected = 0, total = used - (size_t)(body - data);
+    if (told && parse_length(told, limit, &expected))
+        return -1;
+    if (total > limit || (told && total > expected) || (total && sink(context, body, total)))
         return -1;
     while (!told || total < expected) {
         int got = read_some(c, data, HEAD_LIMIT);
@@ -330,8 +408,10 @@ static int exchange(connection *c, const char *host, const char *path, char *nex
             return -1;
         if (!got)
             break;
+        if ((size_t)got > limit - total)
+            return -1;
         total += (size_t)got;
-        if (total > limit || sink(context, data, (size_t)got))
+        if ((told && total > expected) || sink(context, data, (size_t)got))
             return -1;
     }
     return told && total != expected ? -1 : 0;
@@ -371,6 +451,9 @@ int https_get(const char *url, int (*sink)(void *context, const void *data, size
                 return -1;
             memcpy(port, path + 1, digits);
             port[digits] = '\0';
+            unsigned long number = strtoul(port, 0, 10);
+            if (!number || number > 65535)
+                return -1;
             path += 1 + digits;
         }
         if (*path != '/')

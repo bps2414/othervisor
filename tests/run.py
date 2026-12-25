@@ -66,6 +66,7 @@ OBJECTS = {
     "t_sound": ("tests/sound.c", [*KERNEL, "-fno-pie"]), "t_memory": ("tests/memory.c", KERNEL),
     "t_encoder": ("tests/encoder.c", ["-Dvenc_size=own_venc_size"]), "t_bitrate": ("tests/bitrate.c", ["-Dsendto=host_sendto"]),
     "t_packets_ps5": ("tests/packets_ps5.c", KERNEL), "t_packets_headset": ("tests/packets_headset.cpp", []),
+    "t_net_drop": ("tests/net_drop.c", KERNEL),
     "t_network": ("tests/network.cpp", []), "t_simulators": ("tests/simulators.cpp", []),
     "t_jitter": ("tests/jitter.cpp", []), "t_tv": ("tests/tv.c", []), "t_image": ("tests/image.c", []),
     "t_lens": ("tests/lens.c", []), "t_menu": ("tests/menu.cpp", []), "t_over": ("tests/over.c", []),
@@ -122,6 +123,24 @@ def make_service():
     return WORK / "service"
 
 
+_tls_lock = threading.Lock()
+
+
+def make_service_fuzz():
+    """Minimal embedded.h plus Mbed TLS for service_fuzz.c (settings.c + https.c)."""
+    import build
+    fuzz = WORK / "fuzz"
+    fuzz.mkdir(exist_ok=True)
+    (fuzz / "embedded.h").write_text(
+        'static const unsigned char authorities_pem[] = "";\n'
+        'static const unsigned authorities_pem_size = 1;\n'
+    )
+    with _tls_lock:
+        include, objects = build.tls_objects("clang-18", ["-g"], "host")
+    OBJECTS["t_service_fuzz"] = ("tests/service_fuzz.c", [*KERNEL, f"-I{include}", f"-I{fuzz}", "-D_GNU_SOURCE"])
+    TESTS["service_fuzz"].link = objects
+
+
 def make_update():
     """update.c with keys of this computer, only for this test, and Mbed TLS as the service uses it."""
     import build
@@ -134,7 +153,8 @@ def make_update():
                 subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)
     (keys / "both.pub").write_text((keys / "main.pub").read_text() + (keys / "reserve.pub").read_text())
     (keys / "update_keys.h").write_text(build.keys_header(build.update_keys(keys / "both.pub")))
-    include, objects = build.tls_objects("clang-18", ["-g"], "host")
+    with _tls_lock:
+        include, objects = build.tls_objects("clang-18", ["-g"], "host")
     OBJECTS["t_update"] = ("tests/update.c", [*KERNEL, f"-I{include}", f"-I{keys}", "-D_GNU_SOURCE",
                                               '-DOTHERVISOR_VERSION="0.2.2"', '-DOTHERVISOR_APP="0.2.1"'])
     TESTS["update"].link = objects
@@ -154,6 +174,8 @@ TESTS = {
     "bitrate": Test("t_bitrate", "pose", "pad", "config", "common", "host"),
     "packets_ps5": Test("t_packets_ps5", "pose", "pad_loose", "config", "common", "host"),
     "packets_headset": Test("t_packets_headset"),
+    "net_drop": Test("t_net_drop", "pose", "pad", "config", "common", "host", cost=2),
+    "service_fuzz": Test("t_service_fuzz", "config", "common", "host", prepare=make_service_fuzz),
     "network_video": Test(*NETWORK, run=network("video"), network=True, cost=2),
     "network_rest": Test(*NETWORK, run=network("rest"), network=True, cost=2),
     "simulators_app": Test(*SIMULATED, run=simulator("app"), files=SIMULATORS, network=True, cost=2),

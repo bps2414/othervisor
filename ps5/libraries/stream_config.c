@@ -81,9 +81,13 @@ static const struct {
 static int same(const char *text, size_t length, const char *name)
 {
     size_t i = 0;
-    for (; i < length && name[i]; i++)
-        if (text[i] != name[i] && (text[i] | 0x20) != name[i])
+    for (; i < length && name[i]; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (c >= 'A' && c <= 'Z')
+            c = (unsigned char)(c + 32);
+        if (c != (unsigned char)name[i])
             return 0;
+    }
     return i == length && !name[i];
 }
 

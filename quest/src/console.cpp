@@ -20,9 +20,17 @@ constexpr int QUIET_AFTER = 3; // failures in a row before the summary is no lon
 
 bool wait_socket(int fd, short what, std::chrono::steady_clock::time_point until)
 {
-    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
-    pollfd wait{fd, what, 0};
-    return left.count() > 0 && poll(&wait, 1, static_cast<int>(left.count())) > 0;
+    for (;;) {
+        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+        if (left.count() <= 0)
+            return false;
+        pollfd wait{fd, what, 0};
+        int ready = poll(&wait, 1, static_cast<int>(left.count()));
+        if (ready > 0)
+            return true;
+        if (ready == 0 || errno != EINTR)
+            return false;
+    }
 }
 } // namespace
 
@@ -80,7 +88,7 @@ bool Console::request(const char *method, const std::string &path, const std::st
         if (done > 0)
             sent += static_cast<size_t>(done);
         else
-            fine = errno == EAGAIN && wait_socket(fd, POLLOUT, until);
+            fine = (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && wait_socket(fd, POLLOUT, until);
     }
     std::string in;
     while (fine && in.size() < LARGEST) {
@@ -91,7 +99,7 @@ bool Console::request(const char *method, const std::string &path, const std::st
         else if (!got)
             break;
         else
-            fine = errno == EAGAIN && wait_socket(fd, POLLIN, until);
+            fine = (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) && wait_socket(fd, POLLIN, until);
     }
     close(fd);
     size_t start = in.find("\r\n\r\n");
@@ -139,7 +147,7 @@ void Console::run()
         std::string answer;
         if (!next.first.empty())
             request("POST", next.first, next.second, answer);
-        else if (!*awake_ || !address_)
+        else if ((awake_ && !*awake_) || !address_)
             continue;
         if (refresh()) {
             failures = 0;

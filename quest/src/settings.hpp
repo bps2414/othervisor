@@ -50,8 +50,11 @@ struct Settings {
                 number(value, MIN_DISTANCE, MAX_DISTANCE, distance);
             else if (!strcmp(line, "curve"))
                 number(value, 0, 1, curve);
-            else if (!strcmp(line, "hz"))
-                hz = atoi(value);
+            else if (!strcmp(line, "hz")) {
+                int v = atoi(value);
+                if (v == 0 || (v >= 60 && v <= 144))
+                    hz = v;
+            }
             else if (!strcmp(line, "left_dpad"))
                 left_dpad = !strcmp(value, "1");
             else if (!strcmp(line, "ps5"))

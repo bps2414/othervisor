@@ -85,7 +85,8 @@ static void invalid(void)
         "", "=", "=5", "fps", "fps=", "fps= ", "fps=-", "fps=abc", "fps=3x", "fps=60.5", "fps=0x40",
         "fps=--30", "fps=+30", "fps=99999999999999999999", "fps=-99999999999999999999",
         "f ps=30", "fps_=30", "fp=30", "made_up=30", "[fps=30", "\xEF\xBB\xBF; only a comment",
-        ";fps=30", "# fps=30", "[fps]", "fps:30", "==", "fps==30"};
+        ";fps=30", "# fps=30", "[fps]", "fps:30", "==", "fps==30",
+        "codec=h\x12\x16\x15", "codec=h\x12\x16\x14"};
     stream_config defaults;
     stream_config_defaults(&defaults);
     for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); i++) {
@@ -243,6 +244,16 @@ static void big_file(void)
     unlink(CONFIG_FILE);
 }
 
+static void seen_overflow(void)
+{
+    write_text(STREAM_FOLDER "/headsets.txt",
+               "192.168.0.10 1234 99999999999999999999999999999 Quest\n");
+    (void)seen_recently();
+    write_text(STREAM_FOLDER "/headsets.txt", "192.168.0.10 1234 0 Quest\n");
+    CHECK(seen_recently() == 0);
+    unlink(STREAM_FOLDER "/headsets.txt");
+}
+
 int main(void)
 {
     mkdir(STREAM_FOLDER "/profiles", 0777);
@@ -255,5 +266,6 @@ int main(void)
     run_case("random text", random_text);
     run_case("game profile over the general one", files);
     run_case("big file", big_file);
+    run_case("headsets timestamp overflow", seen_overflow);
     return finish("config");
 }

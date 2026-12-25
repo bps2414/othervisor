@@ -36,7 +36,7 @@ static int has_state(const uint8_t *data, const char *state, size_t size)
 
 static void on_arbiter(uint32_t resource, uint32_t kind, void *data)
 {
-    if (resource != g_resource || !data)
+    if (resource != __atomic_load_n(&g_resource, __ATOMIC_ACQUIRE) || !data)
         return;
     if (kind == ARBITER_ANSWER && has_state(data, "RUNNING", 8)) {
         __atomic_store_n(&g_granted, *(const uint8_t *)data == 1, __ATOMIC_RELEASE);
@@ -60,27 +60,28 @@ static int wait_answer(uint32_t *counter, uint32_t before, int milliseconds)
 
 static int arbiter_take(uint32_t wanted)
 {
-    g_resource = wanted;
+    __atomic_store_n(&g_resource, wanted, __ATOMIC_RELEASE);
     __atomic_store_n(&g_granted, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_taken_back, 0, __ATOMIC_RELEASE);
-    int result = sceResourceArbitratorSetCallback(g_resource, on_arbiter, 0);
+    int result = sceResourceArbitratorSetCallback(wanted, on_arbiter, 0);
     if (result < 0) {
         vr_log("  encoder: the arbiter refused the callback (0x%x)\n", (uint32_t)result);
         return -1;
     }
     g_callback_set = 1;
     uint32_t before = __atomic_load_n(&g_run_answers, __ATOMIC_ACQUIRE);
-    result = sceResourceArbitratorChangeState(g_resource, "RUNNING", 0, (uint32_t)getpid());
+    result = sceResourceArbitratorChangeState(wanted, "RUNNING", 0, (uint32_t)getpid());
     int answered = result >= 0 && wait_answer(&g_run_answers, before, 5000);
+    int granted = __atomic_load_n(&g_granted, __ATOMIC_ACQUIRE);
     vr_log("  encoder: resource %u, arbiter 0x%x, answer=%d, granted=%d\n", wanted,
-           (uint32_t)result, answered, g_granted);
-    return answered && __atomic_load_n(&g_granted, __ATOMIC_ACQUIRE) ? 0 : -1;
+           (uint32_t)result, answered, granted);
+    return answered && granted ? 0 : -1;
 }
 
 /* Holding a slot that gets only part of the encoder. */
 int venc_weak(void)
 {
-    return g_callback_set && g_resource != g_resources[0];
+    return g_callback_set && __atomic_load_n(&g_resource, __ATOMIC_RELAXED) != g_resources[0];
 }
 
 static void arbiter_give_back(void)
@@ -208,7 +209,10 @@ static void add_set(const uint8_t *data, uint64_t size)
     static const uint8_t start[4] = {0, 0, 0, 1};
     if (size < 4 || size > 0x80)
         return;
-    if (memcmp(data, start, 4) && memcmp(data, start + 1, 3)) {
+    uint32_t prefix = memcmp(data, start, 4) && memcmp(data, start + 1, 3) ? 4u : 0u;
+    if (g.sets_size + prefix + size > sizeof(g.sets))
+        return;
+    if (prefix) {
         memcpy(g.sets + g.sets_size, start, 4);
         g.sets_size += 4;
     }
@@ -266,6 +270,8 @@ static int announce_sdr(uint8_t *data, uint32_t *size, uint32_t capacity)
     }
     zeros = 0;
     for (uint32_t i = 0; i < count; i++) {
+        if (length + 2 > sizeof(out))
+            return 0;
         if (zeros >= 2 && plain[i] <= 3) {
             out[length++] = 3;
             zeros = 0;

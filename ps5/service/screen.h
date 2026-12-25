@@ -13,7 +13,7 @@ void screen_stop(void);
 /* Messages that arrive at the port of the service; address in network order. */
 void screen_game(const avr_game *game);
 void screen_hub(const avr_hub *hub);
-void screen_probe(const avr_ask_probe *ask, uint32_t address, int socket);
+void screen_probe(const avr_ask_probe *ask, uint32_t address);
 /* The page is open on the PS5 itself: it gets out of the way when the headset connects. */
 void screen_page_open(void);
 void screen_reload(void); /* config.ini changed */

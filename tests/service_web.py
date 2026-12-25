@@ -28,17 +28,31 @@ def check(name, good, detail=""):
         print(f"  FAILED: {name} {detail}")
 
 
-def request(path, limit):
-    """The status line and body of a GET, or None if it did not come within the limit."""
+def raw_request(payload, limit=2.0):
+    """Sends raw bytes over TCP and returns the raw response, or None on socket error."""
     try:
         with socket.create_connection(("127.0.0.1", WEB), timeout=limit) as client:
-            client.sendall(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode())
+            client.sendall(payload)
             answer = b""
             while part := client.recv(65536):
                 answer += part
             return answer
     except OSError:
         return None
+
+
+def status_of(answer):
+    if not answer or not answer.startswith(b"HTTP/1.1 "):
+        return 0
+    try:
+        return int(answer.split(b" ", 2)[1])
+    except (IndexError, ValueError):
+        return 0
+
+
+def request(path, limit):
+    """The status line and body of a GET, or None if it did not come within the limit."""
+    return raw_request(f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".encode(), limit)
 
 
 def find(limit=1.0):
@@ -91,7 +105,12 @@ def main():
     service, folder = sys.argv[1], Path(sys.argv[2])
     (folder / "update").mkdir(parents=True, exist_ok=True)
     (folder / "update/app.txt").write_text("0.0.1")
-    (folder / "update/Othervisor.apk").write_bytes(b"A" * (32 << 20))
+    apk = folder / "update/Othervisor.apk"
+    if not apk.exists() or apk.stat().st_size != (32 << 20):
+        with open(apk, "wb") as f:
+            f.write(b"A" * (32 << 20))
+            f.flush()
+            os.fsync(f.fileno())
     log = open(folder / "service.out", "wb")
     running = subprocess.Popen([service], env=os.environ | {"OTHERVISOR_ANSWER_MS": str(ANSWER_MS),
                                "ASAN_OPTIONS": "detect_leaks=0"}, stdout=log, stderr=log)
@@ -130,6 +149,60 @@ def main():
             time.sleep(0.2)
             announce(0xB1)
             check("announcement heard with a silent client", heard(folder, 0xB1, 1.0))
+
+        # Abrupt TCP reset right after connecting does not hang or break accept().
+        for _ in range(5):
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            s.connect(("127.0.0.1", WEB))
+            s.close()
+        check("service responds after abrupt TCP RSTs", status_of(request("/api/summary", 2)) == 200)
+
+        # Malformed and hostile HTTP requests.
+        bad_http = [
+            ("embedded NUL in header", b"GET / HTTP/1.1\r\nHost: 127.0.0.1\x00evil\r\n\r\n", 400),
+            ("overlong path", b"GET /" + b"a" * 300 + b" HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", 414),
+            ("missing HTTP version", b"GET /\r\nHost: 127.0.0.1\r\n\r\n", 400),
+            ("negative content-length", b"POST /api/test HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\nContent-Length: -5\r\n\r\n", 400),
+            ("garbage content-length", b"POST /api/test HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\nContent-Length: 4abc\r\n\r\nabcd", 400),
+            ("conflicting duplicate content-length", b"POST /api/test HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\nContent-Length: 2\r\nContent-Length: 4\r\n\r\nabcd", 400),
+            ("transfer-encoding rejected", b"POST /api/test HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", 400),
+            ("oversized content-length", b"POST /api/config HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\nContent-Length: 100000\r\n\r\n", 413),
+            ("oversized config body", b"POST /api/config HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\nContent-Length: 20000\r\n\r\n" + b";" * 20000, 413),
+            ("foreign Host header", b"GET /api/state HTTP/1.1\r\nHost: evil.example\r\n\r\n", 403),
+            ("localhost evil port", b"GET /api/state HTTP/1.1\r\nHost: localhost:evil\r\n\r\n", 403),
+            ("POST without X-Othervisor", b"POST /api/test HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", 403),
+            ("invalid hex id", b"POST /api/allow?id=xyz HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\n\r\n", 400),
+            ("zero hex id", b"POST /api/allow?id=0 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\n\r\n", 400),
+            ("path traversal profile", b"GET /api/profile?title=../../etc/passwd HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", 400),
+        ]
+        for label, payload, expected in bad_http:
+            got_code = status_of(raw_request(payload, 2.0))
+            check(label, got_code == expected, f"got {got_code}, expected {expected}")
+
+        # Pipelined bytes after Content-Length must not leak into body handlers.
+        pipelined = (b"POST /api/result HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Othervisor: 1\r\n"
+                     b"Content-Length: 4\r\n\r\nGOODEXTRA_LEAKED")
+        check("pipelined POST accepted", status_of(raw_request(pipelined, 2.0)) == 200)
+        st_after = json.loads(request("/api/state", 2).partition(b"\r\n\r\n")[2])
+        check("pipelined bytes did not leak into body", st_after["test"]["text"] == "GOOD",
+              repr(st_after["test"]["text"]))
+
+        # Malformed UDP packets on port 9778 must not crash or jam the service.
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as radio:
+            for pkt in (
+                b"",
+                b"AVR",
+                struct.pack("<IBBHI", 0xDEADBEEF, 2, 48, 12, 0),
+                struct.pack("<IBBHI", 0x31525641, 99, 48, 12, 0),
+                struct.pack("<IBBHI", 0x31525641, 2, 39, 999, 0),
+                struct.pack("<IBBHI4f", 0x31525641, 2, 45, 28, 0, float("nan"), float("inf"), -1.0, 9.0),
+                struct.pack("<IBBHIQ32s8HB3x", 0x31525641, 2, 39, 72, 0, 0, b"zero", *[72] * 8, 1),
+                struct.pack("<IBBHIQIII", 0x31525641, 2, 47, 32, 0, 0x9999, 1, 999999, 5000),
+            ):
+                radio.sendto(pkt, ("127.0.0.1", RADIO))
+        check("service still answers find after malformed UDP", bool(find(1.5)))
+        check("service still serves state after malformed UDP", status_of(request("/api/state", 2)) == 200)
     finally:
         state["stop"] = True
         try:
